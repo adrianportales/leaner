@@ -38,3 +38,21 @@ Exclude development projects, forks, reductions and shared test origins from
 that pool. Record the manifest digest before the candidate build. Reveal and
 run it only during qualification. Retain failures as regressions and replace
 exposed holdouts through the same review. No holdout is registered in M0.
+
+## Worker boundary
+
+`test/workers/run.mjs` runs a fixed, trusted synthetic control in a fresh
+Node process and private temporary directory, with an empty environment and
+bounded time, output and V8 heap. The capture control checks the installed
+TypeScript 5.9.3 compiler bytes before loading it. It parses only two regular
+test files under a 64 KiB per-file limit. The execution controls receive
+neither of those paths. Node permissions limit filesystem access and disable
+child processes, worker threads and native addons. The observer tags numbers
+and object identities in explicitly reported synchronous events. It cannot
+discover unreported mutations or inspect an arbitrary object graph.
+
+Use only the repository's benign controls. These checks do not enforce OS
+isolation, network denial, total process memory limits or race-free snapshots.
+No control needs network access. External JS, packages and Lean submissions
+remain blocked pending separate disposable workers satisfying
+[QA-06](../../specs/08-qualification.md).

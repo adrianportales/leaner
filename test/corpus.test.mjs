@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { cases, account, inventory, paths } from './corpus/inventory.mjs';
+import { compare, trace } from './workers/observe.mjs';
+import { probe } from './workers/run.mjs';
 
 test('W03 locks all seed inputs, their harnesses and independent expectations', () => {
   assert.equal(cases.length, 11);
@@ -52,5 +57,90 @@ test('harness data and derived controls cannot raise upstream coverage', () => {
     assert.equal(lane.executed, 0);
     assert.throws(() => account(cases.flatMap(c => c.variants),
       [{ id: lane.id, status: 'pass' }]), /unknown/);
+  }
+});
+
+test('capture parses the synthetic package without running its hooks or initializer', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'leaner-π-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = name => join(dir, name);
+  const hook = "node -e \"require('node:fs').writeFileSync('hook', 'ran')\"";
+  const manifest = JSON.stringify({ scripts: { postinstall: hook } });
+  const source = "import { writeFileSync } from 'node:fs';\n" +
+    "writeFileSync(" + JSON.stringify(file('init')) + ", 'ran');\nexport const x = 1;";
+  writeFileSync(file('package.json'), manifest);
+  assert.equal(probe('capture', dir).status, 'missing-file');
+  writeFileSync(file('index.ts'), source);
+  writeFileSync(file('private'), 'canary');
+  assert.deepEqual(probe('capture', dir), {
+    status: 'ok', version: '5.9.3', scripts: 1, statements: 3,
+    read: 'ERR_ACCESS_DENIED', write: 'ERR_ACCESS_DENIED',
+  });
+  for (const name of ['hook', 'init', 'write']) assert.equal(existsSync(file(name)), false);
+  assert.equal(readFileSync(file('package.json'), 'utf8'), manifest);
+  assert.equal(readFileSync(file('index.ts'), 'utf8'), source);
+  writeFileSync(file('index.ts'), 'export const = ;');
+  assert.equal(probe('capture', dir).status, 'parse-failure');
+  writeFileSync(file('index.ts'), Buffer.from([0xff]));
+  assert.equal(probe('capture', dir).status, 'malformed');
+  writeFileSync(file('index.ts'), Buffer.alloc(65537));
+  assert.equal(probe('capture', dir).status, 'oversize');
+});
+
+test('workers discard environment and globals and classify failures before matching', t => {
+  const previous = process.env.LEANER_PROBE_ENV;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LEANER_PROBE_ENV;
+    else process.env.LEANER_PROBE_ENV = previous;
+  });
+  process.env.LEANER_PROBE_ENV = 'canary';
+  for (const [action, status] of Object.entries({
+    leak: 'leaked-global', fresh: 'ok', harness: 'missing-harness',
+    suppressed: 'async-timeout', crash: 'worker-crash', uncaught: 'worker-crash',
+    extra: 'extra-output', noisy: 'output-limit', truncated: 'malformed-output',
+  })) assert.deepEqual(probe(action), { status }, action);
+});
+
+test('a negative must match the phase, constructor and absence of evaluation', () => {
+  const expected = cases.find(c => c.expected.error).expected;
+  const result = { phase: 'resolution', error: 'SyntaxError', evaluated: false };
+  assert.equal(compare(expected, result), 'pass');
+  for (const mutation of [{ phase: 'runtime' }, { error: 'TypeError' }, { evaluated: true }]) {
+    assert.equal(compare(expected, { ...result, ...mutation }), 'mismatch');
+  }
+  const async = cases.find(c => c.options === 'async').expected;
+  const { status, ...completion } = probe('async');
+  assert.equal(status, 'ok');
+  assert.equal(compare(async, completion), 'pass');
+  assert.equal(compare(async, { phase: 'runtime' }), 'mismatch');
+  assert.equal(compare(async, { phase: 'runtime', result: '$DONE(error)' }), 'mismatch');
+});
+
+test('explicit observations preserve aliases, hidden writes, errors and both zeros', () => {
+  let reads = 0;
+  const target = { get field() { reads++; } };
+  const error = new Error('sentinel');
+  const actual = trace(record => {
+    record('alias', target);
+    Object.defineProperty(target, 'hidden', { value: -0 });
+    record('write', target, target.hidden);
+    record('before-throw', error);
+    throw error;
+  });
+  assert.equal(reads, 0);
+  const expected = [
+    ['alias', { ref: 0 }], ['write', { ref: 0 }, { number: '8000000000000000' }],
+    ['before-throw', { ref: 1 }], ['throw', { ref: 1 }],
+  ];
+  assert.equal(compare(expected, actual), 'pass');
+  assert.deepEqual(trace(record => record('numbers', 0, NaN)),
+    [['numbers', { number: '0000000000000000' }, { number: 'NaN' }]]);
+  for (const mutate of [
+    events => { events[1][1].ref = 2; }, events => { events.splice(1, 1); },
+    events => { events[1][2].number = '0000000000000000'; }, events => events.pop(),
+  ]) {
+    const changed = structuredClone(actual);
+    mutate(changed);
+    assert.equal(compare(expected, changed), 'mismatch');
   }
 });
