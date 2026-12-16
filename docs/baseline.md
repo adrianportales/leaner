@@ -77,6 +77,32 @@ against `docker ps` for surviving workers. Keep any leftover `source.bundle`
 private. Preserve the original diagnostics and start a fresh pair after
 addressing the cause.
 
+## Check isolation with synthetic inputs
+
+After `npm ci --ignore-scripts` and the Linux replay, pass the path to the
+local replay image ID. Use a trusted local Docker engine with cgroup v2 and
+the repository's toolchain image. No image is pulled by this command.
+
+```sh
+npm run baseline:isolation -- path/to/image.id
+```
+
+Three disposable containers separately parse a synthetic TypeScript package,
+run a fixed async JavaScript control and check a small Lean example.
+Only the role's own temporary input directory is mounted read-only. The
+driver compares input digests before, inside and after each run. The worker
+checks its UID, effective capabilities, privilege restrictions, loopback-only
+network, read-only filesystems and cgroup limits. Each gets a 64 MiB private
+scratch directory, 1 CPU, 512 MiB RAM, no swap, 64 tasks and a 20-second
+command limit. The driver records progress in `target/isolation/`. Check the
+worker statuses and stderr on failure. A missing image blocks the first
+worker and leaves subsequent checks skipped.
+
+This exercises trusted probes on a shared kernel. The containers can read
+the shared toolchain image. The driver accepts no external submissions.
+Corpus execution, adversarial isolation review and production qualification
+remain separate work.
+
 ## Read a report
 
 The runner saves `BaselineReport` after each lane. A failed command exits
