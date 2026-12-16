@@ -30,7 +30,7 @@ def inspectRoot (env : Environment) (mod : Name) (t : TheoremVal) : MetaM Json :
     return premises
   return Json.mkObj [
     ("name", toJson t.name), ("module", toJson mod),
-    -- Compare up to binder renaming only. Unfolding definitions here would
+    -- Ignore binder names and annotations. Unfolding definitions here would
     -- allow an unused sibling with a definitionally equal implementation.
     ("matches", toJson (expected.bind (·.value?) == some t.type)),
     ("type", toJson (toString t.type)),
