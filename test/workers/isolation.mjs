@@ -7,6 +7,7 @@ import {
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digestFile, sha256 } from '../baseline/observe.mjs';
+import { readImageId } from '../baseline/linux/image.mjs';
 import profile from '../../specs/coverage/profile.json' with { type: 'json' };
 
 const expected = {
@@ -73,8 +74,6 @@ function runProbe(dir, role, image, script) {
 
 function main() {
   assert.equal(process.argv.length, 3, 'supply the image.id path from baseline:linux');
-  const image = readFileSync(process.argv[2], 'utf8').trim();
-  assert.match(image, /^sha256:[a-f0-9]{64}$/);
   const script = readFileSync(new URL('isolated.mjs', import.meta.url));
   const parent = fileURLToPath(new URL('../../target/isolation/', import.meta.url));
   mkdirSync(parent, { recursive: true });
@@ -84,17 +83,18 @@ function main() {
   const report = {
     kind: 'IsolationReport', version: 1, scope: 'synthetic controls only', status: 'incomplete',
     revision: git('rev-parse', 'HEAD'), dirty: !!git('status', '--porcelain', '--untracked-files=no'),
-    image, scriptSha256: sha256(script), driverSha256: digestFile(fileURLToPath(import.meta.url)),
+    scriptSha256: sha256(script), driverSha256: digestFile(fileURLToPath(import.meta.url)),
     workers: Object.fromEntries(Object.keys(expected).map(role => [role, { status: 'skipped' }])),
   };
   const save = () => writeFileSync(file, JSON.stringify(report, null, 2) + '\n');
   console.log('IsolationReport', file);
   try {
+    report.image = readImageId(process.argv[2]);
     const seen = new Set();
     for (const role of Object.keys(expected)) {
       report.workers[role] = { status: 'running' };
       save();
-      const observed = runProbe(dir, role, image, script);
+      const observed = runProbe(dir, role, report.image, script);
       assert.ok(!seen.has(observed.container), 'reused worker');
       seen.add(observed.container);
       report.workers[role] = { status: 'passed', ...observed };

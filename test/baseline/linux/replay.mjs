@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { compareReports } from '../compare.mjs';
 import { digestFile } from '../observe.mjs';
 import { capturePair } from './capture.mjs';
+import { readImageId } from './image.mjs';
 
+const args = process.argv.slice(2);
+assert.ok(!args.length || (args.length === 2 && args[0] === '--image-id'),
+  'usage: npm run baseline:linux -- [--image-id path/to/image.id]');
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const revision = git('rev-parse', 'HEAD');
@@ -19,10 +23,13 @@ const dir = mkdtempSync(join(parent, revision.slice(0, 8) + '-'));
 const bundle = join(dir, 'source.bundle');
 const imageFile = join(dir, 'image.id');
 console.log('Linux replay', revision, dir);
-execFileSync('docker', ['build', '--file', 'test/baseline/linux/Dockerfile', '--iidfile', imageFile, '.'],
-  { cwd: root, stdio: 'inherit' });
-const image = readFileSync(imageFile, 'utf8').trim();
-assert.match(image, /^sha256:[0-9a-f]{64}$/);
+if (args.length) {
+  writeFileSync(imageFile, readImageId(args[1]), { flag: 'wx' });
+} else {
+  execFileSync('docker', ['build', '--file', 'test/baseline/linux/Dockerfile', '--iidfile', imageFile, '.'],
+    { cwd: root, stdio: 'inherit' });
+}
+const image = readImageId(imageFile);
 
 const run = `
   cat > source.bundle
@@ -47,7 +54,8 @@ git('bundle', 'create', bundle, 'HEAD');
 try {
   console.log('Follow first.log and second.log in', dir);
   const results = await capturePair(dir, 'docker', label => [
-    'run', '--rm', '--init', '--cidfile', join(dir, label + '.cid'), '--network=none', '--cap-drop=ALL',
+    'run', '--pull=never', '--rm', '--init', '--cidfile', join(dir, label + '.cid'),
+    '--network=none', '--cap-drop=ALL',
     '--security-opt=no-new-privileges', '--pids-limit=1024', '--cpus=4', '--memory=6g',
     '-i', image, 'timeout', '-k', '10s', '25m', 'sh', '-ec', run,
   ]);

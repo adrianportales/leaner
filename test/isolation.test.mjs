@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { checkProbe } from './workers/isolation.mjs';
+import { readImageId } from './baseline/linux/image.mjs';
+
+test('offline replay accepts only a single local image digest', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'image-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'image.id');
+  assert.throws(() => readImageId(file), { code: 'ENOENT' });
+  const id = 'sha256:' + 'a'.repeat(64);
+  for (const value of ['', 'ubuntu:latest', id.slice(0, -1), id + '\n' + id]) {
+    writeFileSync(file, value);
+    assert.throws(() => readImageId(file));
+  }
+  writeFileSync(file, id + '\r\n');
+  assert.equal(readImageId(file), id);
+});
 
 const analysis = {
   role: 'analysis', uid: 1000, privileges: '1', caps: '0000000000000000',

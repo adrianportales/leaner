@@ -55,6 +55,12 @@ on the host. Use only trusted repository code.
 npm run baseline:linux
 ```
 
+For an offline repeat with a trusted, previously built local image, use
+`npm run baseline:linux -- --image-id path/to/image.id`. This skips the
+build, disables pulls and copies the image digest into the new run directory.
+Use an image with the required tools and cached dependencies. If they have
+changed, build a fresh image and review the difference.
+
 The [image build](../test/baseline/linux/Dockerfile) uses the network for
 tools and locked dependencies. The base images and Lean archive have digest
 pins. Ubuntu packages can change between builds. Docker retains the image
@@ -96,7 +102,8 @@ network, read-only filesystems and cgroup limits. Each gets a 64 MiB private
 scratch directory, 1 CPU, 512 MiB RAM, no swap, 64 tasks and a 20-second
 command limit. The driver records progress in `target/isolation/`. Check the
 worker statuses and stderr on failure. A missing image blocks the first
-worker and leaves subsequent checks skipped.
+worker and leaves subsequent checks skipped. A missing or malformed ID file
+stops the run before any worker starts. Its report records the error.
 
 This exercises trusted probes on a shared kernel. The containers can read
 the shared toolchain image. The driver accepts no external submissions.
