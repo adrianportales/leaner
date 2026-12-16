@@ -74,6 +74,10 @@ test('matching proof reports still need fresh modules, reviewed roots and approv
   const tools = { lean: { version: 'lean' }, lake: { version: 'lake' } };
   const proof = {
     kind: 'ProofReport', version: 1, scope: 'generated-definition', status: 'passed',
+    anchor: 'SHA-256 of the reviewed Lean sources and matching Lake modules',
+    observation: 'Only the quantified Lean property in each statement, conditional on its premises.',
+    limits: 'No TypeScript, emitted JavaScript or deployment correspondence.',
+    trust: ['Lean 4.19.0 kernel and library', 'Lake', 'Lean elaborator', 'proof audit scripts'],
     replay: 'passed', cleanup: 'passed', freshness: 'passed', errors: [],
     sources, toolchain: { lean: 'lean', lake: 'lake' },
     checkerSha256: hash, challengeSha256: sha256(challenge),
@@ -81,13 +85,22 @@ test('matching proof reports still need fresh modules, reviewed roots and approv
     allowedAxioms: ['propext', 'Classical.choice', 'Quot.sound'],
     requested: claims.map(c => c.name),
     roots: claims.map(c => ({ ...c, status: 'passed', typeSha256: hash,
-      assumptions: [], axioms: ['propext'], dependencies: [] })),
+      assumptions: c.statement.split(' → ').slice(0, -1)
+        .map(statement => ({ statement, disposition: 'external' })),
+      axioms: ['propext'], dependencies: ['Quota.grant'] })),
   };
-  checkProofReport({ proof, inputs, tools });
+  const commandsFor = p => [{ lane: 'proofs', stdoutSha256: sha256(JSON.stringify(p) + '\n') }];
+  const commands = commandsFor(proof);
+  checkProofReport({ proof, inputs, tools, commands });
+  const mismatched = structuredClone(proof);
+  mismatched.roots[0].typeSha256 = sha256('other');
+  assert.throws(() => checkProofReport({ proof: mismatched, inputs, tools, commands }));
   for (const change of [
     p => p.roots[0].axioms.push('unapproved'), p => p.allowedAxioms.push('unapproved'),
     p => p.roots[0].module = 'Numbers', p => p.roots[0].statement = 'True',
     p => p.roots[0].assumptions = null, p => p.roots[0].dependencies = null,
+    p => p.roots[0].assumptions = [], p => p.roots[0].dependencies = [],
+    p => delete p.trust, p => delete p.limits,
     p => p.roots.pop(), p => p.freshness = 'failed', p => p.errors.push('replay failed'),
     p => p.compiled = {}, p => p.compiled['Quota.olean'] = '', p => p.sources = {},
     p => p.checkerSha256 = sha256('other'), p => p.challengeSha256 = hash,
@@ -95,7 +108,9 @@ test('matching proof reports still need fresh modules, reviewed roots and approv
   ]) {
     const altered = structuredClone(proof);
     change(altered);
-    assert.throws(() => checkProofReport({ proof: altered, inputs, tools }), String(change));
+    assert.throws(() => checkProofReport({
+      proof: altered, inputs, tools, commands: commandsFor(altered),
+    }), String(change));
   }
 });
 

@@ -10,6 +10,13 @@ import sources from './sources.json' with { type: 'json' };
 
 const checkout = fileURLToPath(new URL('../../', import.meta.url));
 const allowedAxioms = ['propext', 'Classical.choice', 'Quot.sound'];
+const boundary = {
+  scope: 'generated-definition',
+  anchor: 'SHA-256 of the reviewed Lean sources and matching Lake modules',
+  observation: 'Only the quantified Lean property in each statement, conditional on its premises.',
+  limits: 'No TypeScript, emitted JavaScript or deployment correspondence.',
+  trust: ['Lean 4.19.0 kernel and library', 'Lake', 'Lean elaborator', 'proof audit scripts'],
+};
 const library = '.lake/build/lib/lean';
 export const compiledFiles = Object.keys(sources).filter(p => p.endsWith('.lean'))
   .map(path => path.replace(/^examples\/(vscode\/)?/, '').replace(/\.lean$/, '.olean'));
@@ -67,10 +74,10 @@ export function compareBuild(src, fresh) {
 
 // Apply the reviewed policy to each report before comparing two workers.
 // This checks the record for inconsistencies. The live replay checks Lean.
-export function checkProofReport({ proof, inputs, tools }) {
+export function checkProofReport({ proof, inputs, tools, commands }) {
   assert.equal(proof.kind, 'ProofReport');
   assert.equal(proof.version, 1);
-  assert.equal(proof.scope, 'generated-definition');
+  for (const [key, value] of Object.entries(boundary)) assert.deepEqual(proof[key], value, key);
   for (const key of ['status', 'replay', 'freshness', 'cleanup']) {
     assert.equal(proof[key], 'passed', 'proof ' + key);
   }
@@ -92,10 +99,17 @@ export function checkProofReport({ proof, inputs, tools }) {
     assert.match(root.typeSha256, /^[a-f0-9]{64}$/);
     assert.ok(Array.isArray(root.axioms) && root.axioms.every(a => allowedAxioms.includes(a)),
       root.name + ' has missing or unapproved axioms');
-    assert.ok(Array.isArray(root.dependencies) && root.dependencies.every(d => typeof d === 'string'));
+    assert.ok(Array.isArray(root.dependencies) && root.dependencies.length > 0 &&
+      root.dependencies.every(d => typeof d === 'string' && d.length > 0), root.name);
     assert.ok(Array.isArray(root.assumptions) && root.assumptions.every(a =>
-      a.disposition === 'external' && typeof a.statement === 'string'));
+      a.disposition === 'external' && typeof a.statement === 'string' && a.statement.length > 0));
+    // Every arrow in the fixed M0 statements introduces a top-level premise.
+    // This inventory check is specific to those requests, not a Lean parser.
+    assert.equal(root.assumptions.length, root.statement.split('→').length - 1, root.name);
   }
+  const audits = commands.filter(c => c.lane === 'proofs');
+  assert.equal(audits.length, 1, 'expected one proof audit');
+  assert.equal(audits[0].stdoutSha256, sha256(JSON.stringify(proof) + '\n'), 'audit output digest');
 }
 
 function pendingRoots() {
@@ -140,11 +154,7 @@ export function evaluate(rows) {
 
 export function auditProofs() {
   const report = {
-    kind: 'ProofReport', version: 1, status: 'blocked', scope: 'generated-definition',
-    anchor: 'SHA-256 of the reviewed Lean sources and matching Lake modules',
-    observation: 'Only the quantified Lean property in each statement, conditional on its premises.',
-    limits: 'No TypeScript, emitted JavaScript or deployment correspondence.',
-    trust: ['Lean 4.19.0 kernel and library', 'Lake', 'Lean elaborator', 'proof audit scripts'],
+    kind: 'ProofReport', version: 1, status: 'blocked', ...boundary,
     toolchain: {}, allowedAxioms, requested: claims.map(c => c.name),
     roots: pendingRoots(), errors: [], replay: 'blocked', freshness: 'blocked', cleanup: 'skipped',
   };
