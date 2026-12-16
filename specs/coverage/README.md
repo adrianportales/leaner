@@ -62,3 +62,22 @@ to require the separate Lean samples. Even when both comparisons and
 elaboration pass, the requested translation remains blocked. W09–W11 still
 need the byte witness, independent operational semantics and checked
 translation. Deployment, source erasure and a full clause inventory are open.
+
+## M0 severity policy
+
+Record the check outcome separately from the severity of any finding. A
+negative control passes only when it detects the intended fault in the
+expected phase. A worker crash cannot satisfy an expected resolution error.
+
+| Severity | Examples | Action |
+| --- | --- | --- |
+| Critical | Wrong answer on an admitted input, audit accepts an unapproved axiom, package hook runs during capture | Stop the affected path immediately. Trace dependent claims and suspend affected attestations if false certification is suspected. Require a regression, reproof where applicable and independent replay. |
+| Blocking | Missing Lean in a required run, empty selection, stale fixture caught by the checker, missing upstream mode | Report the failure or gap. Block the affected baseline or claim until its required checks pass. A verified cache leaves unexecuted variants missing. |
+| Advisory | Optional Linux memory sample unavailable or incomplete | Record the limitation and withhold any metric it cannot support. Required checks still apply. |
+
+Keep the first witness, revision, digests and retry history. The owner of the
+affected row reproduces the discrepancy in a clean worker. Review expectation
+changes independently. Count every applicable variant once, including skips,
+timeouts and quarantines. Any required variant without a pass blocks
+qualification under [SU-03 and SU-11](../07-external-suites.md) and
+[QA-08 and QA-09](../08-qualification.md).
