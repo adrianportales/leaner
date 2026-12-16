@@ -16,5 +16,6 @@ dist/
 
 # Test coverage
 coverage/
+!specs/coverage/
 *.profraw
 *.profdata
