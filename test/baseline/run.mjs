@@ -14,6 +14,7 @@ import sources from '../proofs/sources.json' with { type: 'json' };
 import expected from './expected.json' with { type: 'json' };
 import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules, readTraces } from './check.mjs';
 import { digestFile, sha256 } from './observe.mjs';
+import { startTreeMemory } from './process-memory.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const exe = name => process.platform === 'win32' ? name + '.exe' : name;
@@ -34,7 +35,8 @@ const report = {
   lanes: Object.fromEntries(required.map(name => [name, 'skipped'])),
   commands: [], tools: {}, limitations: [
     'Fresh source and output trees share an installed toolchain and dependency cache.',
-    'Memory is maximum RSS per Node test process in KiB. Combined process peak is unknown.',
+    'peakKiB records individual Node test process maxima, excluding their children.',
+    'Linux tree RSS samples include runner, sampler and descendants. Non-atomic scans can miss peaks and count shared pages repeatedly.',
     'No upstream conformance, translation preservation or release qualification.',
   ],
 };
@@ -198,6 +200,7 @@ function reproduce() {
   report.status = 'passed';
 }
 
+const finishMemory = await startTreeMemory();
 try {
   reproduce();
 } catch (error) {
@@ -207,6 +210,7 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
+  report.processTreeMemory = await finishMemory();
   report.finished = new Date().toISOString();
   save();
   if (scratch) rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
