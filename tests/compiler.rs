@@ -59,8 +59,9 @@ fn number_modes_are_explicit_and_preserve_literal_spelling_checks() {
             ..Default::default()
         };
         let errors = compile(source, &options).unwrap_err();
+        assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].code, code);
-        assert_eq!(errors[0].column, 11);
+        assert_eq!((errors[0].line, errors[0].column), (1, 11));
     }
     let lean = compile(source, &CompileOptions::default()).unwrap();
     assert!(lean.contains("JS.Number.ofBits 0x0000000000000000"));
@@ -68,17 +69,20 @@ fn number_modes_are_explicit_and_preserve_literal_spelling_checks() {
 
 #[test]
 fn cycles_and_indirect_reads_before_initialization_fail_closed() {
-    for (source, code) in [
-        ("function f(): bigint { return f(); }", "L300"),
+    for (source, code, position) in [
+        ("function f(): bigint { return f(); }", "L300", (1, 31)),
         (
             "const x = f(); function f(): bigint { return g(); } const g = () => 3n;",
             "L301",
+            (1, 7),
         ),
-        ("const s = '\\ud800';", "L204"),
-        ("// @ts-ignore\nconst b: boolean = 3;", "L101"),
+        ("const s = '\\ud800';", "L204", (1, 11)),
+        ("// @ts-ignore\nconst b: boolean = 3;", "L101", (1, 1)),
     ] {
         let errors = compile(source, &CompileOptions::default()).unwrap_err();
+        assert_eq!(errors.len(), 1, "{source}");
         assert_eq!(errors[0].code, code);
+        assert_eq!((errors[0].line, errors[0].column), position, "{source}");
     }
 }
 
@@ -86,7 +90,9 @@ fn cycles_and_indirect_reads_before_initialization_fail_closed() {
 fn deep_syntax_is_diagnosed_before_recursive_lowering() {
     let source = format!("const a = {}1n{};", "(".repeat(300), ")".repeat(300));
     let errors = compile(&source, &CompileOptions::default()).unwrap_err();
+    assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "L003");
+    assert_eq!((errors[0].line, errors[0].column), (1, 1));
 }
 
 #[test]
