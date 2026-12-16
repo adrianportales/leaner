@@ -7,6 +7,9 @@ import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules } from '
 import { sha256 } from './baseline/observe.mjs';
 import { compareReports } from './baseline/compare.mjs';
 import { capturePair } from './baseline/linux/capture.mjs';
+import { checkProofReport, compiledFiles } from './proofs/audit.mjs';
+import { claims, challenge } from './proofs/claims.mjs';
+import sources from './proofs/sources.json' with { type: 'json' };
 
 test('a successful process alone is insufficient for either test lane', () => {
   const tap = n => '# tests ' + n + '\n# pass ' + n + '\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
@@ -63,6 +66,37 @@ test('reproduction requires two distinct, complete reports from clean trees', ()
   assert.throws(() => compareReports({ ...a, status: 'incomplete' }, b), /unsuccessful/);
   assert.throws(() => compareReports({ ...a, dirty: true }, b), /uncommitted/);
   assert.throws(() => compareReports(a, b), /missing lane/);
+});
+
+test('matching proof reports still need fresh modules, reviewed roots and approved axioms', () => {
+  const hash = sha256('synthetic');
+  const inputs = { 'test/proofs/Check.lean': hash };
+  const tools = { lean: { version: 'lean' }, lake: { version: 'lake' } };
+  const proof = {
+    kind: 'ProofReport', version: 1, scope: 'generated-definition', status: 'passed',
+    replay: 'passed', cleanup: 'passed', freshness: 'passed', errors: [],
+    sources, toolchain: { lean: 'lean', lake: 'lake' },
+    checkerSha256: hash, challengeSha256: sha256(challenge),
+    compiled: Object.fromEntries(compiledFiles.map(file => [file, hash])),
+    allowedAxioms: ['propext', 'Classical.choice', 'Quot.sound'],
+    requested: claims.map(c => c.name),
+    roots: claims.map(c => ({ ...c, status: 'passed', typeSha256: hash,
+      assumptions: [], axioms: ['propext'], dependencies: [] })),
+  };
+  checkProofReport({ proof, inputs, tools });
+  for (const change of [
+    p => p.roots[0].axioms.push('unapproved'), p => p.allowedAxioms.push('unapproved'),
+    p => p.roots[0].module = 'Numbers', p => p.roots[0].statement = 'True',
+    p => p.roots[0].assumptions = null, p => p.roots[0].dependencies = null,
+    p => p.roots.pop(), p => p.freshness = 'failed', p => p.errors.push('replay failed'),
+    p => p.compiled = {}, p => p.compiled['Quota.olean'] = '', p => p.sources = {},
+    p => p.checkerSha256 = sha256('other'), p => p.challengeSha256 = hash,
+    p => p.toolchain.lean = 'other',
+  ]) {
+    const altered = structuredClone(proof);
+    change(altered);
+    assert.throws(() => checkProofReport({ proof: altered, inputs, tools }), String(change));
+  }
 });
 
 test('an interrupted worker keeps its log and both failures surface together', async t => {

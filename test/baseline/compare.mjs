@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { claims } from '../proofs/claims.mjs';
+import { checkProofReport } from '../proofs/audit.mjs';
 import sources from '../proofs/sources.json' with { type: 'json' };
 import expected from './expected.json' with { type: 'json' };
 import { checkTraces } from './check.mjs';
@@ -33,13 +33,7 @@ function evidence(report) {
   assert.equal(report.node.skipped, 0);
   assert.equal(report.nodeTests.length, report.node.tests);
   checkTraces(report.fixtures, expected, environment.platform);
-  assert.equal(proof.status, 'passed');
-  assert.equal(proof.scope, 'generated-definition');
-  assert.equal(proof.replay, 'passed');
-  assert.equal(proof.cleanup, 'passed');
-  assert.deepEqual(proof.requested, claims.map(c => c.name));
-  assert.deepEqual(proof.roots.map(r => r.name), proof.requested);
-  assert.ok(proof.roots.every(r => r.status === 'passed'));
+  checkProofReport(report);
   const { debug, release, ...toolchain } = tools;
   for (const tool of [debug, release, tools.node, tools.lean, tools.lake, tools.rustc, tools.cargo]) {
     assert.match(tool.sha256, /^[a-f0-9]{64}$/);

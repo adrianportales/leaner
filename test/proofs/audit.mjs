@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,6 +11,8 @@ import sources from './sources.json' with { type: 'json' };
 const checkout = fileURLToPath(new URL('../../', import.meta.url));
 const allowedAxioms = ['propext', 'Classical.choice', 'Quot.sound'];
 const library = '.lake/build/lib/lean';
+export const compiledFiles = Object.keys(sources).filter(p => p.endsWith('.lean'))
+  .map(path => path.replace(/^examples\/(vscode\/)?/, '').replace(/\.lean$/, '.olean'));
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 const configured = process.env.LEAN || 'lean';
 const lean = /[\\/]/.test(configured) ? resolve(configured) : configured;
@@ -52,8 +55,7 @@ export function replay(dir) {
 // file timestamps nor Lake's adjacent .hash files to establish freshness.
 export function compareBuild(src, fresh) {
   const compiled = {};
-  for (const path of Object.keys(sources).filter(p => p.endsWith('.lean'))) {
-    const file = path.replace(/^examples\/(vscode\/)?/, '').replace(/\.lean$/, '.olean');
+  for (const file of compiledFiles) {
     const digest = sha256(readFileSync(join(fresh, library, file)));
     if (sha256(readFileSync(join(src, library, file))) !== digest) {
       throw new Error('Stale compiled module ' + file);
@@ -61,6 +63,39 @@ export function compareBuild(src, fresh) {
     compiled[file] = digest;
   }
   return compiled;
+}
+
+// Apply the reviewed policy to each report before comparing two workers.
+// This checks the record for inconsistencies. The live replay checks Lean.
+export function checkProofReport({ proof, inputs, tools }) {
+  assert.equal(proof.kind, 'ProofReport');
+  assert.equal(proof.version, 1);
+  assert.equal(proof.scope, 'generated-definition');
+  for (const key of ['status', 'replay', 'freshness', 'cleanup']) {
+    assert.equal(proof[key], 'passed', 'proof ' + key);
+  }
+  assert.deepEqual(proof.errors, []);
+  assert.deepEqual(proof.sources, sources);
+  assert.deepEqual(proof.toolchain, { lean: tools.lean.version, lake: tools.lake.version });
+  assert.match(proof.checkerSha256, /^[a-f0-9]{64}$/);
+  assert.equal(proof.checkerSha256, inputs['test/proofs/Check.lean']);
+  assert.equal(proof.challengeSha256, sha256(challenge));
+  assert.deepEqual(Object.keys(proof.compiled).sort(), compiledFiles.toSorted());
+  for (const file of compiledFiles) assert.match(proof.compiled[file], /^[a-f0-9]{64}$/, file);
+  assert.deepEqual(proof.allowedAxioms, allowedAxioms);
+  assert.ok(claims.length > 0, 'empty proof requests');
+  assert.deepEqual(proof.requested, claims.map(c => c.name));
+  assert.deepEqual(proof.roots.map(({ name, module, statement }) =>
+    ({ name, module, statement })), claims);
+  for (const root of proof.roots) {
+    assert.equal(root.status, 'passed', root.name);
+    assert.match(root.typeSha256, /^[a-f0-9]{64}$/);
+    assert.ok(Array.isArray(root.axioms) && root.axioms.every(a => allowedAxioms.includes(a)),
+      root.name + ' has missing or unapproved axioms');
+    assert.ok(Array.isArray(root.dependencies) && root.dependencies.every(d => typeof d === 'string'));
+    assert.ok(Array.isArray(root.assumptions) && root.assumptions.every(a =>
+      a.disposition === 'external' && typeof a.statement === 'string'));
+  }
 }
 
 function pendingRoots() {

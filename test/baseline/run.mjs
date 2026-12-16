@@ -15,6 +15,7 @@ import expected from './expected.json' with { type: 'json' };
 import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules, readTraces } from './check.mjs';
 import { digestFile, sha256 } from './observe.mjs';
 import { startTreeMemory } from './process-memory.mjs';
+import { checkProofReport } from '../proofs/audit.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const exe = name => process.platform === 'win32' ? name + '.exe' : name;
@@ -190,11 +191,7 @@ function reproduce() {
     run(process.execPath, ['test/audit-proofs.mjs', '--json'], checkout, {}, stdout => {
       if (stdout) report.proof = JSON.parse(stdout);
     });
-    assert.equal(report.proof.status, 'passed');
-    assert.equal(report.proof.scope, 'generated-definition');
-    assert.ok(report.proof.requested.length > 0);
-    assert.deepEqual(report.proof.roots.map(r => r.name), report.proof.requested);
-    assert.ok(report.proof.roots.every(r => r.status === 'passed'));
+    checkProofReport(report);
   });
   assert.ok(required.every(name => report.lanes[name] === 'passed'));
   report.status = 'passed';
