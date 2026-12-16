@@ -49,7 +49,7 @@ test('tree RSS sums each reachable process once per sample, including children o
 });
 
 test('baseline memory covers the live runner tree or identifies unsupported platforms', async t => {
-  if (process.platform !== 'linux' || !existsSync(`/proc/self/task/${process.pid}/children`)) {
+  if (process.platform !== 'linux') {
     const finish = await startTreeMemory();
     const result = await finish();
     assert.equal(result.status, 'unavailable');
@@ -71,7 +71,20 @@ test('baseline memory covers the live runner tree or identifies unsupported plat
   assert.ok(child.stdout.read());
   const finish = await startTreeMemory();
   const result = await finish();
-  assert.equal(result.status, 'sampled');
+  // procfs may expose the runner's children file but deny descendant reads.
+  if (result.status === 'unavailable') {
+    const missingProc = result.reason === 'ENOENT' && !existsSync(`/proc/self/task/${process.pid}/children`);
+    assert.ok(missingProc || ['EACCES', 'EPERM', 'ERR_ACCESS_DENIED'].includes(result.reason), result.reason);
+    assert.ok(result.omittedSamples > 0);
+    assert.equal(result.samples, 0);
+    assert.equal(result.sampledPeakKiB, null);
+    assert.equal(result.processesAtPeak, null);
+    t.diagnostic('Linux procfs unavailable (' + result.reason + ')');
+    return;
+  }
+  // A thread exiting mid-scan can invalidate a walk. A complete walk must
+  // still have observed the two descendants held open by this test.
+  assert.equal(result.status, result.omittedSamples ? 'partial' : 'sampled');
   assert.ok(result.samples >= 1);
   assert.ok(result.sampledPeakKiB > 0);
   assert.ok(result.processesAtPeak >= 3);
