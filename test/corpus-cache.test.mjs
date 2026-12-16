@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+  copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
+  symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inventory } from './corpus/inventory.mjs';
 import sources from './corpus/sources.json' with { type: 'json' };
 
@@ -112,4 +113,65 @@ test('a denied cache read cannot be mistaken for an absent file', t => {
   const report = check(scratch(t), 1, script, ['--permission', '--allow-fs-read=' + dirname(script)]);
   assert.deepEqual(report.counts, { total: 24, verified: 0, missing: 0, failed: 24 });
   assert.ok(report.files.every(f => f.status === 'unreadable'));
+});
+
+test('the cache rejects hard links, file symlinks and linked directories before hashing', t => {
+  const dir = scratch(t);
+  const root = join(dir, 'cache');
+  const simulated = {};
+  function link(target, path, type) {
+    mkdirSync(dirname(path), { recursive: true });
+    try {
+      if (type === 'hard') linkSync(target, path);
+      else symlinkSync(target, path, type);
+    } catch (error) {
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES'].includes(error.code)) throw error;
+      t.diagnostic(type + ' link creation denied (' + error.code + '). Testing synthetic metadata.');
+      cpSync(target, path, { recursive: true });
+      simulated[path] = type;
+    }
+  }
+
+  const outside = join(dir, 'outside');
+  const canary = file(outside, sources.Test262, 'LICENSE');
+  mkdirSync(dirname(canary), { recursive: true });
+  writeFileSync(canary, 'private');
+  // Keep the symlink target singly linked so an accidental stat() could
+  // never reject it just because of the hard-link count.
+  const original = join(outside, 'original');
+  writeFileSync(original, 'private');
+  link(original, file(root, sources.TS, 'LICENSE.txt'), 'hard');
+  link(canary, file(root, sources.Node, 'LICENSE'), 'file');
+  link(join(outside, 'tc39'), join(root, 'tc39'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  // Restricted Windows workers may deny each operation independently. Override
+  // only the denied entries in lstat, leaving ordinary files underneath so
+  // following a link with stat instead of lstat still fails this test.
+  const args = [];
+  if (Object.keys(simulated).length) {
+    const preload = join(dir, 'link-metadata.mjs');
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const entries = ${JSON.stringify(simulated)};
+      const { lstatSync } = fs;
+      fs.lstatSync = (path, ...args) => {
+        const stat = lstatSync(path, ...args);
+        if (entries[path] === 'hard') stat.nlink = 2;
+        else if (entries[path]) stat.mode = fs.constants.S_IFLNK;
+        return stat;
+      };
+      syncBuiltinESMExports();
+    `);
+    args.push('--import', pathToFileURL(preload).href);
+  }
+
+  const report = check(root, 1, script, args);
+  assert.deepEqual(report.counts, { total: 24, verified: 0, missing: 10, failed: 14 });
+  for (const f of report.files) {
+    assert.equal(f.actualSha256, undefined);
+    if (f.repository === sources.Test262.repository) assert.equal(f.status, 'invalid-directory');
+    else if (f.path.startsWith('LICENSE')) assert.equal(f.status, 'invalid-file');
+    else assert.equal(f.status, 'missing');
+  }
 });
