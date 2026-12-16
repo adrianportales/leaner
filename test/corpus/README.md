@@ -107,8 +107,9 @@ child processes, worker threads and native addons. The observer tags numbers
 and object identities in explicitly reported synchronous events. It cannot
 discover unreported mutations or inspect an arbitrary object graph.
 
-Use only the repository's benign controls. These checks do not enforce OS
-isolation, network denial, total process memory limits or race-free snapshots.
-No control needs network access. External JS, packages and Lean submissions
-remain blocked pending separate disposable workers satisfying
+Use only the repository's benign controls. The Node process alone cannot
+enforce OS isolation, network denial, total process memory limits or race-free
+snapshots. The [local isolation probes](../../docs/baseline.md#check-isolation-with-synthetic-inputs)
+exercise disposable containers with fixed synthetic inputs. External JS,
+packages and Lean submissions remain blocked pending qualification under
 [QA-06](../../specs/08-qualification.md).

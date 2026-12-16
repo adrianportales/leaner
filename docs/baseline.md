@@ -40,8 +40,8 @@ observations, generated examples and proof reports. It rejects a repeated run
 ID, dirty tracked inputs, unsuccessful reports and missing evidence. Distinct
 IDs alone cannot establish worker independence. The comparison reports binary
 equality separately because the default TypeScript lookup embeds the build
-directory and executable metadata can vary. See the [Windows release
-experiment](binary-reproducibility.md). Treat reports as trusted build
+directory and executable metadata can vary. See the [Windows](binary-reproducibility.md)
+and [Linux](linux-binary-reproducibility.md) experiments. Treat reports as trusted build
 records. The comparison provides no authentication or deployment attestation.
 
 ## Replay in two local Ubuntu workers
@@ -120,12 +120,12 @@ incomplete check and say nothing about program termination.
 
 | Evidence | Execution and limits |
 | --- | --- |
-| Inputs and tools | Per-file SHA-256, revision, platform, locale, tool versions and executable digests. Timing is wall time per command. Release latency percentiles remain open. |
+| Inputs and tools | Per-file SHA-256, revision, platform, locale, tool versions and executable digests. Timing is wall time per command. Run `npm run baseline:latency` separately for [30 fresh Quota translations](latency.md) with the installed release. |
 | Memory | `peakKiB` records maximum resident memory for each Node test process, excluding children. On Linux, `processTreeMemory` samples the runner, sampler and descendants via procfs every 100 ms. Incomplete scans are discarded and counted. `partial` indicates omissions and `unavailable` means no estimate. Scans can miss short peaks and count shared pages repeatedly. |
 | Rust | Cargo tests the library and debug CLI. [Installation parity](../tests/installation.rs) compares the library to the installed release under aligned options, including Unicode paths and JSON diagnostic positions. Ordinary `cargo test` relocates the debug CLI unless an installed path is supplied. |
 | Node | The debug CLI runs the [compatibility fixtures](../test/support.mjs). Each trace records arguments, stdin and stdout digests, exit status and diagnostic codes with one-based UTF-16 positions. File-backed cases also have assertions in their test sources. Test inputs and reviewed expectations are distinct from observed runs. |
 | Examples | The installed release runs from an unrelated directory with explicit checker and Lean paths. `--verify --check` verifies Quota, Numbers and VS Code and compares exact bytes with checked-in files. The verifier embeds Binary64, Arithmetic, Bitwise and Number. |
-| Proofs | Lake builds the consuming projects. The [proof audit](../test/proofs/README.md) rebuilds in isolation, compares compiled modules and checks each requested proposition and axiom closure. |
+| Proofs | Lake builds the consuming projects. The [proof audit](../test/proofs/README.md) rebuilds in isolation, compares compiled modules and checks each requested proposition and axiom closure. The runner and comparator check each report against the expected roots, assumptions count, trust policy and audit output digest. |
 | External cases | `node test/corpus/inventory.mjs` lists missing variants. With a [separate cache](../test/corpus/README.md), `node test/corpus/verify-cache.mjs target/corpus-cache` checks the 24 pinned files without executing them. The 15 upstream variants remain blocked. |
 
 In ordinary `npm test` without Lean, the runtime build and Lean-dependent checks
