@@ -1,0 +1,136 @@
+# Leaner
+
+Leaner is a Rust library and command-line compiler that translates a closed, side-effect-free subset of TypeScript into Lean 4 definitions. It uses the pinned TypeScript compiler API for parsing and strict type checking. Rust validates the supported subset, lowers expressions and control flow, and prints deterministic Lean source. Leaner never runs the input program. It rejects unsupported constructs with a source location and emits no partial translation.
+
+**What the proof covers.** Lean checks theorems about the generated definitions. Applying them to TypeScript requires the [input assumptions](docs/semantics.md) and trust in the compiler. The compiler itself has no machine-checked correctness proof. Exact regeneration, tests against Node and Lean checks address different ways the workflow can go wrong.
+
+## Try the worked proofs
+
+Install stable Rust with Cargo, Node.js 22.13 or later and npm. Run `npm ci` once in this checkout to install TypeScript 5.9.3. Translation uses Node to call the checker through a [small adapter](src/typescript.cjs). Lean is optional for translation. For verification, put Lean and Lake on PATH. The repository pins Lean 4.19.0 in [lean-toolchain](lean-toolchain).
+
+```sh
+npm ci
+cargo build --locked
+cargo run --locked -- --namespace Numbers --verify examples/Numbers.ts
+npm run verify
+```
+
+On Windows, use the x64 Visual Studio Developer PowerShell with the MSVC C++ tools and Windows SDK available. If the linker cannot find `msvcrt.lib`, check that the shell initialized `LIB` for the installation containing those tools. With the local Lean toolchain under `.tools`, set PATH for the current session.
+
+```powershell
+$env:Path = (Resolve-Path .tools/lean-4.19.0-windows/bin).Path + ';' + $env:Path
+```
+
+### VS Code integer conversions
+
+Leaner translates an [unmodified TypeScript module from VS Code](examples/vscode/uint.ts), including its numeric `const enum`. The [Lean proofs](examples/vscode/VSCodeProofs.lean) establish that `toUint8` always returns a byte and is idempotent. They also establish that `toUint32` returns a negative value exactly for inputs in the closed interval from 2,147,483,648 through 4,294,967,295. The [case study](examples/vscode/README.md) includes the source revision, proof statements, test results and reproduction steps.
+
+### TypeScript numbers
+
+Leaner reads the original `.ts` file. Its type annotations select Lean operations. At execution time TypeScript's `number` has JavaScript's binary64 semantics, which is why the Lean type is called `JS.Number`.
+
+```ts
+export function difference(x: number): number {
+  return (x + 2) - x;
+}
+```
+
+The generated [Numbers.lean](examples/Numbers.lean) calls `JS.Number.add` and `JS.Number.sub` separately. Each operation rounds once. The [proofs](examples/NumberProofs.lean) establish both results for [Numbers.ts](examples/Numbers.ts).
+
+- Whenever the mathematical integers `x` and `x + 2` are safe, `difference(x)` returns `2`.
+- At `Number.MAX_SAFE_INTEGER`, it returns `1`. The intermediate sum rounds to 2⁵³.
+
+The example also proves that `x === x` is false exactly for NaN. See [the runtime and theorem guide](docs/numbers.md) for the supported operators, numeric representation and proof techniques.
+
+### Bigint quota allocation
+
+[Quota.ts](examples/Quota.ts) processes enabled requests in order. Negative requests get nothing and a request can consume at most the available balance. Leaner converts its loop into a fold in [Quota.lean](examples/Quota.lean). The separate [Proofs.lean](examples/Proofs.lean) imports those definitions and proves the bound by induction over the list.
+
+```lean
+theorem allocate_bounds (available : Int) (requests : List Request)
+    (h : 0 ≤ available) :
+    0 ≤ allocate available requests ∧ allocate available requests ≤ available
+```
+
+The theorem covers all finite request lists and all nonnegative budgets in the model. It gives no fairness guarantee. An allocator that always returns zero would also satisfy this bound. The differential tests check actual results on concrete inputs.
+
+After editing the TypeScript examples, run `npm run example` to rebuild the compiler, regenerate the Lean modules and rebuild their proofs. Keep your proofs in separate files. Run `npm run verify` to test, check the generated files for freshness, build the Lean project and audit proof dependencies.
+
+## Translate a module
+
+```sh
+cargo run -- --namespace Pricing --verify prices.ts -o Pricing.lean
+cargo run -- --namespace Pricing --verify --check prices.ts -o Pricing.lean
+cargo run --quiet -- --numbers int --json --check counters.ts
+```
+
+Use `cargo build --release --locked` for an optimized executable in `target/release`, or `cargo install --path . --locked` to put `leaner` on PATH. Keep Node on PATH. By default the executable loads TypeScript from the build checkout's `node_modules/typescript`. To relocate it, set `LEANER_TYPESCRIPT` to the absolute path of a trusted TypeScript 5.9.3 package directory.
+
+One UTF-8 path is required. Pass `-` for stdin. A named output is replaced atomically only after successful translation and any requested Lean check.
+
+| Option | Effect |
+| --- | --- |
+| `-o FILE`, `--output FILE` | Write the module to a file. By default the CLI writes to stdout. |
+| `--namespace NAME` | Choose a fresh Lean namespace. The default is `Generated`. Use an uppercase ASCII initial and alphanumeric characters. |
+| `--numbers js\|reject\|int` | Default `js` uses the binary64 runtime. Choose `reject` to forbid numbers or `int` for an explicit integer approximation. |
+| `--check` | Validate without writing. With `-o`, require a byte-for-byte match with the existing file, including the source hash. |
+| `--verify` | Run Lean on the fresh module before writing or comparing it. Set `LEAN` to override the executable. Timeout is 60 seconds. |
+| `--json` | Report failures as a JSON array on stderr. Diagnostics use one-based lines and UTF-16 columns. |
+| `--help`, `--version` | Print usage or package version. |
+
+Exit status 0 means success, 1 means translation, verification or freshness failed, and 2 means a usage, environment or I/O error. Choose a namespace unused by the surrounding Lean project. For example, generating `Nat.succ` would collide with the Lean prelude. Use `--verify` and build the actual proof project to catch collisions.
+
+## What translates
+
+| TypeScript | Lean |
+| --- | --- |
+| `number` | `JS.Number` including signed zeros, infinities, subnormals and NaN |
+| `bigint` and integer literals ending in `n` | `Int` with exact signed addition, subtraction, multiplication and comparison |
+| `boolean` | `Bool`, including `!`, `&&`, `\|\|` and boolean-only conditions |
+| Well-formed `string` | `String`, with concatenation and strict equality |
+| Named data-only interfaces and record type aliases | `structure`, typed construction, shorthand fields and projections |
+| Dense arrays, including readonly arrays | `List`, literals and iteration. Array length is a `number`. |
+| Functions, top-level arrow constants, direct calls and constants | Dependency-ordered `def` declarations |
+| Numeric `const enum` declarations and named member reads | Checked constants inlined as binary64 literals in the default `js` mode |
+| Local `const`, `let`, assignment and supported arithmetic and bitwise compound assignments | Pure `let` bindings |
+| Ternaries, blocks, `if`, `else` and early returns | Lean conditionals and shared local functions for branch continuations |
+| `for (const item of items)` updating one outer local | `List.foldl` |
+| `number` with `--numbers int` | `Int` under an explicit modeling assumption |
+
+Annotate every parameter. Return and local types can be inferred when unambiguous. Give object literals a named record context and empty arrays an element type. Every function path must return a value. Both sides of a scalar operation need compatible types. Strict equality and inequality are supported on scalars.
+
+The compiler rejects imports, arbitrary side effects, object mutation or identity checks, optional fields, array indexing, exceptions, promises, recursion, general loops, casts, coercions, exponentiation, and bigint division and remainder. It also rejects directives that suppress diagnostics. Extract a pure core into a standalone module and validate incoming values at its boundary.
+
+**Prefer `bigint` for integer proofs.** A `number` parameter with a safe input can still produce an unsafe intermediate. For example, at `x = 9007199254740991`, JavaScript computes `(x + 2) - x` as `1`. The integer model gives `2`. The CLI records the selected model in the generated module. See the [semantic contract](docs/semantics.md) before transferring a result back to the program.
+
+## Rust library API
+
+Add this checkout as a Cargo path dependency. The library uses the same checker as the CLI.
+
+```rust
+use leaner::{compile, CompileOptions};
+
+let options = CompileOptions {
+    file_name: "twice.ts".into(),
+    namespace: "Arithmetic".into(),
+    ..Default::default()
+};
+let source = "export const twice = (x: bigint) => x + x;";
+match compile(source, &options) {
+    Ok(code) => print!("{code}"),
+    Err(diagnostics) => {
+        for d in diagnostics {
+            eprintln!("{}:{}:{}: {} {}", d.file_name, d.line, d.column, d.code, d.message);
+        }
+    }
+}
+```
+
+The synchronous library returns `Result<String, Vec<Diagnostic>>`. The `numbers` option accepts `NumberMode::Js` (default), `NumberMode::Int` and `NumberMode::Reject`. The CLI adds file I/O, freshness and optional Lean verification. The same source bytes and options produce the same output with the pinned compiler. File names influence only diagnostics.
+
+## Development
+
+- `cargo test --locked` runs Rust unit, integration and documentation tests, including exact regeneration of all three examples. Run `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` for style and lint checks.
+- `npm test` runs the Rust tests, builds the CLI and runs the Node compatibility and differential tests against it. Lean-dependent checks skip if Lean is absent. Set `LEANER_REQUIRE_LEAN=1` to make a missing Lean executable fail the suite.
+- `npm run verify` also requires Lean and Lake. CI runs this command with Lean required.
+- [Compiler design](docs/design.md) explains the translation, the trust boundary, and the next steps toward a checked runtime and compiler.

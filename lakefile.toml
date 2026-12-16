@@ -1,0 +1,30 @@
+name = "leaner"
+version = "0.1.0"
+defaultTargets = ["Leaner", "Proofs", "NumberProofs", "VSCodeProofs"]
+
+[[lean_lib]]
+name = "Leaner"
+
+[[lean_lib]]
+name = "Quota"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "Proofs"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "Numbers"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "NumberProofs"
+srcDir = "examples"
+
+[[lean_lib]]
+name = "VSCodeUInt"
+srcDir = "examples/vscode"
+
+[[lean_lib]]
+name = "VSCodeProofs"
+srcDir = "examples/vscode"

@@ -1,0 +1,19 @@
+# Installed dependencies and local toolchains
+node_modules/
+.tools/
+
+# Cargo, TypeScript and package outputs
+target/
+dist/
+*.tsbuildinfo
+*.tgz
+
+# Lake dependencies and compiled Lean modules
+.lake/
+*.olean
+*.ilean
+
+# Test coverage
+coverage/
+*.profraw
+*.profdata

@@ -1,0 +1,152 @@
+//! A read-only view of the TypeScript syntax tree. Flat node indices avoid
+//! recursive JSON decoding, and symbols distinguish bindings with equal names.
+use crate::{Rejection, Result};
+use serde::Deserialize;
+use std::collections::HashMap;
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Child {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Syntax {
+    kind: String,
+    start: usize,
+    pub depth: usize,
+    children: HashMap<String, Child>,
+    text: String,
+    invalid_unicode: bool,
+    declaration: String,
+    operator: String,
+    symbol: Option<u32>,
+    library: Option<String>,
+    constant: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Node<'a> {
+    tree: &'a [Syntax],
+    data: &'a Syntax,
+}
+
+impl<'a> Node<'a> {
+    pub fn root(tree: &'a [Syntax]) -> Self {
+        Self {
+            tree,
+            data: &tree[0],
+        }
+    }
+
+    fn at(self, index: usize) -> Self {
+        Self {
+            tree: self.tree,
+            data: &self.tree[index],
+        }
+    }
+
+    pub fn child(self, key: &str) -> Option<Self> {
+        match self.data.children.get(key)? {
+            Child::One(i) => Some(self.at(*i)),
+            Child::Many(_) => None,
+        }
+    }
+
+    // Only for mandatory children on a syntax-checked node of a known kind.
+    pub fn get(self, key: &str) -> Self {
+        self.child(key).expect("required TypeScript child")
+    }
+
+    pub fn has(self, key: &str) -> bool {
+        self.data.children.contains_key(key)
+    }
+
+    pub fn list(self, key: &str) -> Vec<Self> {
+        match self.data.children.get(key) {
+            Some(Child::Many(ids)) => ids.iter().map(|i| self.at(*i)).collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn kind(self) -> &'a str {
+        &self.data.kind
+    }
+
+    pub fn text(self) -> &'a str {
+        &self.data.text
+    }
+
+    pub fn invalid_unicode(self) -> bool {
+        self.data.invalid_unicode
+    }
+
+    pub fn depth(self) -> usize {
+        self.data.depth
+    }
+
+    pub fn operator(self) -> &'a str {
+        &self.data.operator
+    }
+
+    pub fn declaration_kind(self) -> &'a str {
+        &self.data.declaration
+    }
+
+    pub fn symbol(self) -> Result<u32> {
+        self.data
+            .symbol
+            .ok_or_else(|| self.unsupported("Unresolved identifier."))
+    }
+
+    pub fn library(self) -> Option<&'a str> {
+        self.data.library.as_deref()
+    }
+
+    pub fn constant(self) -> Option<f64> {
+        self.data.constant
+    }
+
+    pub fn identifier(self) -> Result<&'a str> {
+        if self.kind() != "Identifier" || self.invalid_unicode() {
+            return Err(self.unsupported("Expected a simple identifier."));
+        }
+        Ok(self.text())
+    }
+
+    pub fn modifiers(self, allowed: &[&str]) -> Result<()> {
+        for modifier in self.list("modifiers") {
+            if !allowed.contains(&modifier.kind()) {
+                return Err(
+                    modifier.unsupported(format!("Unsupported modifier: {}.", modifier.text()))
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn reject(self, code: &str, message: impl Into<String>) -> Rejection {
+        Rejection {
+            code: code.into(),
+            message: message.into(),
+            offset: self.data.start,
+        }
+    }
+
+    pub fn unsupported(self, message: impl Into<String>) -> Rejection {
+        self.reject("L100", message)
+    }
+
+    pub fn unexpected(self) -> Rejection {
+        self.unsupported(format!(
+            "Unsupported TypeScript construct: {}.",
+            self.kind()
+        ))
+    }
+
+    pub fn limit(self) -> Rejection {
+        self.reject("L003", "Program nesting exceeds the compiler limit.")
+    }
+}

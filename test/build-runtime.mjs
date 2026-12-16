@@ -1,0 +1,18 @@
+// Build imports once before the parallel Node tests run Lean on the trusted fixtures.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+
+const lean = process.env.LEAN || 'lean';
+const options = { cwd: new URL('../', import.meta.url), timeout: 60_000, windowsHide: true };
+const probe = spawnSync(lean, ['--version'], { ...options, encoding: 'utf8' });
+if (probe.error?.code === 'ENOENT' && process.env.LEANER_REQUIRE_LEAN !== '1') {
+  process.exit(0);
+}
+assert.ifError(probe.error);
+assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+
+const lake = join(dirname(lean), 'lake');
+const build = spawnSync(lake, ['build', 'Leaner.Runtime.Number'], { ...options, stdio: 'inherit' });
+assert.ifError(build.error);
+assert.equal(build.status, 0, 'Lake failed to build the Leaner runtime');

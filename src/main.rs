@@ -1,0 +1,212 @@
+mod verify;
+
+use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
+use leaner::{CompileOptions, Diagnostic, NumberMode, compile};
+use same_file::Handle;
+use std::env;
+use std::fmt::Display;
+use std::fs::{self, Permissions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+/// Translate one UTF-8 TypeScript module to Lean 4. Use - to read stdin.
+#[derive(Parser)]
+#[command(
+    name = "leaner",
+    version,
+    disable_version_flag = true,
+    after_help = "Exit codes: 0 success, 1 translation, verification or freshness failed, 2 usage or environment error."
+)]
+struct Args {
+    #[arg(value_name = "INPUT.ts", value_parser = NonEmptyStringValueParser::new())]
+    input: String,
+
+    /// Write Lean to FILE atomically (default stdout)
+    #[arg(short, long, value_name = "FILE", value_parser = NonEmptyStringValueParser::new())]
+    output: Option<String>,
+
+    /// Validate without writing. With -o, compare exact output bytes
+    #[arg(long)]
+    check: bool,
+
+    /// Check generated code with Lean 4 (LEAN executable or lean)
+    #[arg(long)]
+    verify: bool,
+
+    /// Set the Lean namespace
+    #[arg(long, value_name = "NAME", default_value = "Generated")]
+    namespace: String,
+
+    /// Choose binary64 (js), forbid numbers (reject), or approximate integers (int)
+    #[arg(long, value_name = "MODE", default_value = "js", value_parser = parse_numbers)]
+    numbers: NumberMode,
+
+    /// Report failures as a JSON array on stderr
+    #[arg(long)]
+    json: bool,
+
+    /// Show the version
+    #[arg(short, long, action = clap::ArgAction::Version)]
+    version: (),
+}
+
+fn parse_numbers(mode: &str) -> Result<NumberMode, &'static str> {
+    match mode {
+        "js" => Ok(NumberMode::Js),
+        "int" => Ok(NumberMode::Int),
+        "reject" => Ok(NumberMode::Reject),
+        _ => Err("--numbers accepts js, reject or int."),
+    }
+}
+
+fn problem(code: &str, file: &str, message: impl Display) -> Vec<Diagnostic> {
+    vec![Diagnostic {
+        code: code.into(),
+        file_name: file.into(),
+        message: message.to_string(),
+        line: 1,
+        column: 1,
+    }]
+}
+
+fn report(diagnostics: &[Diagnostic], json: bool) -> ExitCode {
+    if json {
+        eprintln!("{}", serde_json::to_string(diagnostics).unwrap());
+    } else {
+        for d in diagnostics {
+            eprintln!(
+                "{}:{}:{}: {} {}",
+                d.file_name, d.line, d.column, d.code, d.message
+            );
+        }
+    }
+    match diagnostics[0].code.as_str() {
+        "CLI_VERIFY" | "CLI_STALE" => ExitCode::FAILURE,
+        code if code.starts_with("CLI_") => ExitCode::from(2),
+        _ => ExitCode::FAILURE,
+    }
+}
+
+fn output_permissions(input: &str, output: &str) -> io::Result<Option<Permissions>> {
+    let metadata = match fs::symlink_metadata(output) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !metadata.is_file() {
+        return Err(io::Error::other("Expected a regular output file."));
+    }
+    // Compare file identities even when the input comes from a redirected stdin.
+    let original = if input == "-" {
+        Handle::stdin()?
+    } else {
+        Handle::from_path(input)?
+    };
+    if original == Handle::from_path(output)? {
+        return Err(io::Error::other("Output refers to the input file."));
+    }
+    Ok(Some(metadata.permissions()))
+}
+
+fn write_atomic(target: &Path, code: &str, permissions: Option<Permissions>) -> io::Result<()> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".leaner-").suffix(".tmp");
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = permissions.map_or(0o666, |p| p.mode() & 0o777);
+        Some(Permissions::from_mode(mode))
+    };
+    if let Some(permissions) = permissions {
+        builder.permissions(permissions);
+    }
+    // The sibling temporary file is removed on error. The rename stays on one filesystem.
+    let mut temp = builder.tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
+    temp.write_all(code.as_bytes())?;
+    temp.persist(target)?;
+    Ok(())
+}
+
+fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
+    if args.check && args.output.as_deref() == Some("-") {
+        return Err(problem(
+            "CLI_USAGE",
+            "leaner",
+            "--check cannot compare against stdout. See leaner --help.",
+        ));
+    }
+    let stdin = args.input == "-";
+    let file_name = if stdin { "stdin.ts" } else { &args.input };
+    let source = if stdin {
+        io::read_to_string(io::stdin().lock())
+    } else {
+        fs::read_to_string(&args.input)
+    }
+    .map_err(|e| problem("CLI_IO", file_name, e))?;
+
+    let output = args.output.as_deref().filter(|path| *path != "-");
+    let permissions = match output {
+        Some(path) => {
+            output_permissions(&args.input, path).map_err(|e| problem("CLI_IO", path, e))?
+        }
+        None => None,
+    };
+    let options = CompileOptions {
+        file_name: file_name.into(),
+        namespace: args.namespace,
+        numbers: args.numbers,
+    };
+    let code = compile(&source, &options)?;
+    if args.verify {
+        let file = output.unwrap_or("<generated.lean>");
+        verify::check(&code).map_err(|e| match e {
+            verify::Error::Environment(e) => {
+                problem("CLI_LEAN", file, format!("Could not run Lean: {e}"))
+            }
+            verify::Error::Rejected(message) => problem("CLI_VERIFY", file, message),
+        })?;
+    }
+
+    match output {
+        Some(path) if args.check => {
+            if permissions.is_none() {
+                return Err(problem("CLI_STALE", path, "Generated file is missing."));
+            }
+            let existing = fs::read(path).map_err(|e| problem("CLI_IO", path, e))?;
+            if existing != code.as_bytes() {
+                return Err(problem("CLI_STALE", path, "Generated file is out of date."));
+            }
+        }
+        Some(path) => write_atomic(Path::new(path), &code, permissions)
+            .map_err(|e| problem("CLI_IO", path, e))?,
+        None if !args.check => io::stdout()
+            .lock()
+            .write_all(code.as_bytes())
+            .map_err(|e| problem("CLI_IO", "<stdout>", e))?,
+        None => (),
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args = match Args::try_parse() {
+        Ok(args) => args,
+        Err(e) if e.kind() == ErrorKind::DisplayVersion => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Err(e) if e.kind() == ErrorKind::DisplayHelp => e.exit(),
+        Err(e) => {
+            let json = env::args_os()
+                .take_while(|s| s != "--")
+                .any(|s| s == "--json");
+            return report(&problem("CLI_USAGE", "leaner", e.to_string().trim()), json);
+        }
+    };
+    let json = args.json;
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(diagnostics) => report(&diagnostics, json),
+    }
+}

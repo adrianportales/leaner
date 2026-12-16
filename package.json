@@ -1,0 +1,20 @@
+{
+  "name": "leaner",
+  "version": "0.1.0",
+  "description": "A deterministic compiler from a pure subset of TypeScript to Lean 4",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "cargo build --locked",
+    "test": "cargo test --locked && npm run build && node test/build-runtime.mjs && node --test test/*.test.mjs",
+    "example:quota": "cargo run --locked -- --verify --namespace Quota examples/Quota.ts -o examples/Quota.lean",
+    "example:numbers": "cargo run --locked -- --verify --namespace Numbers examples/Numbers.ts -o examples/Numbers.lean",
+    "example:vscode": "cargo run --locked -- --verify --namespace VSCode examples/vscode/uint.ts -o examples/vscode/VSCodeUInt.lean",
+    "example": "npm run example:quota && npm run example:numbers && npm run example:vscode && lake build",
+    "verify": "npm test && npm run example:quota -- --check && npm run example:numbers -- --check && npm run example:vscode -- --check && lake build && node test/audit-proofs.mjs"
+  },
+  "dependencies": {
+    "typescript": "5.9.3"
+  }
+}
