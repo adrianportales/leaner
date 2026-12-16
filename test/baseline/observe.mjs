@@ -11,6 +11,8 @@ export function observe(args, input, { status, stdout, stderr }) {
   const dir = process.env.LEANER_BASELINE_DIR;
   if (!dir) return;
   const suite = basename(process.argv[1]);
+  // Clap includes the platform executable suffix in the help banner only.
+  if (args[0] === '--help') stdout = stdout.replace('Usage: leaner.exe ', 'Usage: leaner ');
   const record = {
     args: args.map(arg => isAbsolute(arg) ? '<scratch>/' + basename(arg) : arg),
     stdin: sha256(input), status, stdout: sha256(stdout),

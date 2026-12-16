@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkFiles, checkNode, checkRust, checkTraces } from './baseline/check.mjs';
+import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules } from './baseline/check.mjs';
 import { sha256 } from './baseline/observe.mjs';
 
 test('a successful process alone is insufficient for either test lane', () => {
@@ -36,10 +36,20 @@ test('a shifted diagnostic, omitted case or different Lean bytes breaks the fixt
   const expected = { sample: { calls: 2, diagnostics: ['L100@2:3'], sha256: sha256(JSON.stringify(records)) } };
   checkTraces({ sample: records }, expected);
   assert.throws(() => checkTraces({}, expected));
+  assert.throws(() => checkTraces({ sample: records, extra: records }, expected));
   assert.throws(() => checkTraces({ sample: records.slice(1) }, expected));
   const shifted = structuredClone(records);
   shifted[0].diagnostics[0][2]++;
   assert.throws(() => checkTraces({ sample: shifted }, expected));
   records[1].stdout = sha256('unexpected');
   assert.throws(() => checkTraces({ sample: records }, expected));
+});
+
+test('the CLI must embed the complete pinned runtime', () => {
+  const path = 'Leaner/Runtime/Number.lean';
+  const declaration = 'include_str!("../' + path + '")';
+  assert.deepEqual(embeddedModules(declaration, { [path]: 'digest' }), [path]);
+  for (const verifier of ['', declaration + declaration]) {
+    assert.throws(() => embeddedModules(verifier, { [path]: 'digest' }));
+  }
 });

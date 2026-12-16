@@ -51,6 +51,7 @@ export function summarize(rows) {
 
 export function checkTraces(traces, expected) {
   assert.ok(Object.keys(expected).length, 'empty fixture selection');
+  assert.deepEqual(Object.keys(traces).sort(), Object.keys(expected).sort(), 'fixture suite inventory');
   for (const [suite, pin] of Object.entries(expected)) {
     let rows = traces[suite];
     assert.ok(rows?.length, 'missing fixture suite ' + suite);
@@ -62,4 +63,13 @@ export function checkTraces(traces, expected) {
     }
     assert.deepEqual(summarize(rows), pin, 'fixture mismatch for ' + suite);
   }
+}
+
+export function embeddedModules(verifier, sources) {
+  const modules = [...verifier.matchAll(/include_str!\("\.\.\/(Leaner\/Runtime\/[^"]+\.lean)"\)/g)]
+    .map(m => m[1]);
+  const pinned = Object.keys(sources).filter(p => p.startsWith('Leaner/Runtime/'));
+  assert.ok(pinned.length > 0, 'empty runtime');
+  assert.deepEqual([...modules].sort(), pinned.sort(), 'embedded runtime inventory');
+  return modules;
 }

@@ -1,4 +1,9 @@
 {
+  "claims": {
+    "calls": 2,
+    "diagnostics": ["L100@1:1"],
+    "sha256": "8241d7a70bf8cbe596312063631b5914c2e769203e1a2eb9c587e121fc4690e3"
+  },
   "cli": {
     "calls": 31,
     "diagnostics": [
@@ -23,7 +28,7 @@
       "CLI_LEAN@1:1",
       "CLI_VERIFY@1:1"
     ],
-    "sha256": "5b564e2d1c7d912b9b7e6777fd1a56a99bed1271dbb4092e4eabc3425bf8831b"
+    "sha256": "b8a5df08bd660c6bd0e3ebe63ae23dd498c40882a2095ba7c5877ef30c641cc3"
   },
   "compiler": {
     "calls": 59,
