@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules } from './baseline/check.mjs';
 import { sha256 } from './baseline/observe.mjs';
 import { compareReports } from './baseline/compare.mjs';
+import { capturePair } from './baseline/linux/capture.mjs';
 
 test('a successful process alone is insufficient for either test lane', () => {
   const tap = n => '# tests ' + n + '\n# pass ' + n + '\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
@@ -62,4 +63,22 @@ test('reproduction requires two distinct, complete reports from clean trees', ()
   assert.throws(() => compareReports({ ...a, status: 'incomplete' }, b), /unsuccessful/);
   assert.throws(() => compareReports({ ...a, dirty: true }, b), /uncommitted/);
   assert.throws(() => compareReports(a, b), /missing lane/);
+});
+
+test('an interrupted worker keeps its log and both failures surface together', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'leaner-pair-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'source.bundle'), 'fixture');
+  const scripts = {
+    first: 'console.error("setup failed"); process.exitCode = 2',
+    second: 'console.error("audit failed"); console.log(JSON.stringify({status:"failed"})); process.exitCode = 1',
+  };
+  await assert.rejects(capturePair(dir, process.execPath, label => ['-e', scripts[label]]), error => {
+    assert.match(error.message, /first.*2.*second.*1/s);
+    return true;
+  });
+  assert.match(readFileSync(join(dir, 'first.log'), 'utf8'), /setup failed/);
+  assert.match(readFileSync(join(dir, 'second.log'), 'utf8'), /audit failed/);
+  assert.equal(existsSync(join(dir, 'first.json')), false);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'second.json'))).status, 'failed');
 });
