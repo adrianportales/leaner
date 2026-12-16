@@ -72,6 +72,12 @@ test('a complete synthetic cache verifies exact bytes without executing cases or
   assert.ok(report.cases.every(c => c.unverified.length === 0));
   assert.equal(report.execution.status, 'blocked');
   assert.deepEqual(report.execution.upstream, inventory.upstream);
+  const review = join(dir, 'dependencies.mjs');
+  copyFileSync(join(dirname(script), 'dependencies.mjs'), review);
+  const staleReview = check(root, 1, review);
+  assert.equal(staleReview.status, 'failed');
+  assert.match(staleReview.error, /Changed selection/);
+  assert.equal(staleReview.test262, undefined);
   assert.equal(existsSync(marker), false);
   assert.equal(check(root, 1).counts.failed, 24);
   const harness = file(root, pins.Test262, 'harness/assert.js');

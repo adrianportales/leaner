@@ -2,7 +2,7 @@
 
 Run `node test/corpus/inventory.mjs` to print the CaseRecords, selection
 SHA-256 and outstanding variants. Run
-`node --test test/corpus.test.mjs test/corpus-cache.test.mjs` to exercise
+`node --test test/corpus.test.mjs test/corpus-cache.test.mjs test/corpus-dependencies.test.mjs` to exercise
 the controls offline. The inventory command reports data.
 Its successful exit says nothing about test execution.
 
@@ -55,6 +55,33 @@ Supply a stable, read-only directory under a trusted parent. The verifier
 rejects links from the cache root down, nonregular files, multiple hard links
 and files over 1 MiB. It ignores unrelated files. It cannot prevent another
 process replacing paths during verification. It never loads cached code.
+
+## Recheck the reviewed dependencies
+
+```sh
+node test/corpus/dependencies.mjs target/corpus-cache
+```
+
+The [review](dependencies.mjs) checks the same 24 files and inspects only
+the bytes that matched their hashes. Exit 0 means the documented observations
+still hold for this selection. Missing files block review. Changed files,
+selection or metadata fail it. Either case exits 1. The checks use exact
+line patterns for these pins. New seeds need independent review.
+
+| Reviewed input | Evidence and remaining work |
+| --- | --- |
+| Test262 | All six runnable sources have their fixture and harness files. None declares additional includes, locale or features. The four division scripts and async Promise case each require sloppy and strict runs. The circular module runs once. Its line 30 and the fixture's line 4 re-export from each other. Resolution must raise `SyntaxError` before evaluation. |
+| Harness | Load `assert.js` and `sta.js` in order. The latter provides `Test262Error` and `$DONOTEVALUATE`. The Promise case also needs `doneprintHandle.js`, whose `$DONE` uses host `print`. The host, realm and completion protocol still need qualification. The conversion table has no runnable variant. |
+| TypeScript | The three sources and baseline pairs are present. Missing dependencies include the imports under `./_namespaces/` in `compilerRunner.ts` lines 12–16 and `harnessIO.ts` lines 4–15, the `diff` package and `built/local/lib.es5.d.ts` read at line 245. Lock the actual build and library closure before replay. |
+| Node | `test-path-join.js` requires `../common`, `assert` and `path`. The pinned `test/common/index.js` in turn requires the unpinned `./tmpdir` at line 37. Its resolution, transitive inputs and exact Node 22.13.0 host remain open. |
+
+The Test262 headers credit Sputnik (2009) on division tests and V8 (2016)
+on the table, module pair and Promise case. The harness credits Ecma
+International (2012 on startup, 2017 on assertions and completion). All
+reference the BSD notice. Retain the TypeScript repository's Apache 2.0
+license and Node's component notices, including the Joyent and contributor
+header on `test/common/index.js`. This inventory grants no approval to
+execute or redistribute inputs. All 15 upstream variants remain missing.
 
 ## Selection and holdouts
 

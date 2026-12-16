@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inventory } from './inventory.mjs';
 import sources from './sources.json' with { type: 'json' };
 
 // The caller supplies a stable, read-only tree. Reject links at the cache
 // root and below it. These checks cannot prevent concurrent path substitution.
-function inspect(root, repository, revision, path, expected) {
+function inspect(root, repository, revision, path, expected, verifiedBytes) {
   const parts = [...repository.split('/'), revision, ...path.split('/')];
   for (const part of parts) assert.match(part, /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
   assert.match(revision, /^[a-f0-9]{40}$/);
@@ -23,6 +24,8 @@ function inspect(root, repository, revision, path, expected) {
     if (stat.size > 1024 ** 2) return { status: 'oversize' };
     const bytes = readFileSync(file);
     const actualSha256 = createHash('sha256').update(bytes).digest('hex');
+    // Let the offline review inspect the exact bytes we hashed without reopening paths.
+    if (actualSha256 === expected) verifiedBytes?.set(expected, bytes);
     return {
       status: actualSha256 === expected ? 'verified' : 'mismatch',
       actualSha256, bytes: bytes.length,
@@ -32,10 +35,10 @@ function inspect(root, repository, revision, path, expected) {
   }
 }
 
-function verifyCache(root) {
+export function verifyCache(root, verifiedBytes) {
   const files = Object.values(sources).flatMap(({ repository, revision, files }) =>
     Object.entries(files).map(([path, sha256]) => ({
-      repository, revision, path, sha256, ...inspect(root, repository, revision, path, sha256),
+      repository, revision, path, sha256, ...inspect(root, repository, revision, path, sha256, verifiedBytes),
     })));
   const total = files.length;
   assert.ok(total > 0, 'empty source lock');
@@ -62,11 +65,13 @@ function verifyCache(root) {
   };
 }
 
-if (process.argv.length !== 3 || !process.argv[2]) {
-  console.error('Usage: node test/corpus/verify-cache.mjs <cache-directory>');
-  process.exitCode = 2;
-} else {
-  const report = verifyCache(resolve(process.argv[2]));
-  console.log(JSON.stringify(report, null, 2));
-  if (report.status !== 'verified') process.exitCode = 1;
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.length !== 3 || !process.argv[2]) {
+    console.error('Usage: node test/corpus/verify-cache.mjs <cache-directory>');
+    process.exitCode = 2;
+  } else {
+    const report = verifyCache(resolve(process.argv[2]));
+    console.log(JSON.stringify(report, null, 2));
+    if (report.status !== 'verified') process.exitCode = 1;
+  }
 }
