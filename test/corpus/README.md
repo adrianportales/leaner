@@ -1,17 +1,16 @@
 # W03 seed inventory
 
 Run `node test/corpus/inventory.mjs` to print the CaseRecords, selection
-SHA-256 and outstanding variants. Run `node --test test/corpus.test.mjs`
-to exercise the controls offline. The inventory command reports data.
+SHA-256 and outstanding variants. Run
+`node --test test/corpus.test.mjs test/corpus-cache.test.mjs` to exercise
+the controls offline. The inventory command reports data.
 Its successful exit says nothing about test execution.
 
 [SU-02 through SU-08](../../specs/07-external-suites.md) supply the development
 seeds. The conformance owner recorded SHA-256 of exact files from the GitHub
 contents API at each repository revision in `sources.json`, checking Git blob
-IDs before hashing. For review, fetch each path at the full revision into a
-separate cache. Check the SHA-256 over raw bytes without newline conversion,
-then compare notices and metadata at the same revision. The harness and
-baseline paths use that same pin. No source files are redistributed here.
+IDs before hashing. The harness and baseline paths use that same pin.
+No source files are redistributed here.
 
 All upstream modes listed here are required **reference controls** for
 `pure-m0-v1`. No profile support follows from applicability. Count the host
@@ -26,6 +25,36 @@ runner and executed-byte digests, host configurations, licensing review and
 execution approval remain open. Keep these lanes blocked until then. The
 accounting self-tests use synthetic outcomes only. Unreported variants remain
 missing even when the runner cannot support them.
+
+## Check a separately supplied cache
+
+For each entry in [sources.json](sources.json), place the raw Git blob at
+`<cache>/<repository>/<revision>/<path>`. Keep both parts of the repository
+name and the full commit ID. For example, the Test262 license belongs at
+`target/corpus-cache/tc39/test262/61dc4de40b466df629a796773055b825e7a9e8fe/LICENSE`.
+Preserve the original bytes, including any BOM and line endings. Keep the
+cache outside tracked files. Neither the verifier nor the tests fetch data.
+
+```sh
+node test/corpus/verify-cache.mjs target/corpus-cache
+```
+
+The command reads only the locked paths and writes a deterministic JSON
+`CorpusCacheReport` to stdout. It checks 24 distinct files, including the
+three licenses, harnesses, fixtures and compiler baselines. The report ties
+each case's recorded notice, license and ordered dependencies to its original
+repository and revision. Review the notice text and metadata separately.
+
+Exit 0 means all locked SHA-256 values match (`verified`). Exit 1 means
+`blocked` for missing files alone or `failed` for any mismatched, unreadable,
+oversized or invalid entry. Check `files` for each status and `cases` for
+affected inputs, including shared dependencies. The `execution` section
+remains blocked with all 15 variants missing even for a verified cache.
+
+Supply a stable, read-only directory under a trusted parent. The verifier
+rejects links from the cache root down, nonregular files, multiple hard links
+and files over 1 MiB. It ignores unrelated files. It cannot prevent another
+process replacing paths during verification. It never loads cached code.
 
 ## Selection and holdouts
 
