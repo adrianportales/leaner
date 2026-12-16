@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules } from './baseline/check.mjs';
 import { sha256 } from './baseline/observe.mjs';
+import { compareReports } from './baseline/compare.mjs';
 
 test('a successful process alone is insufficient for either test lane', () => {
   const tap = n => '# tests ' + n + '\n# pass ' + n + '\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
@@ -52,4 +53,13 @@ test('the CLI must embed the complete pinned runtime', () => {
   for (const verifier of ['', declaration + declaration]) {
     assert.throws(() => embeddedModules(verifier, { [path]: 'digest' }));
   }
+});
+
+test('reproduction requires two distinct, complete reports from clean trees', () => {
+  const a = { id: 'a', kind: 'BaselineReport', version: 1, status: 'passed', dirty: false };
+  const b = { ...a, id: 'b' };
+  assert.throws(() => compareReports(a, a), /same run/);
+  assert.throws(() => compareReports({ ...a, status: 'incomplete' }, b), /unsuccessful/);
+  assert.throws(() => compareReports({ ...a, dirty: true }, b), /uncommitted/);
+  assert.throws(() => compareReports(a, b), /missing lane/);
 });

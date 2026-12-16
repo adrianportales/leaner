@@ -49,14 +49,14 @@ export function summarize(rows) {
   };
 }
 
-export function checkTraces(traces, expected) {
+export function checkTraces(traces, expected, platform = process.platform) {
   assert.ok(Object.keys(expected).length, 'empty fixture selection');
   assert.deepEqual(Object.keys(traces).sort(), Object.keys(expected).sort(), 'fixture suite inventory');
   for (const [suite, pin] of Object.entries(expected)) {
     let rows = traces[suite];
     assert.ok(rows?.length, 'missing fixture suite ' + suite);
     // Unix has one extra hard-link case. Check it separately from the common digest.
-    if (suite === 'cli' && process.platform !== 'win32') {
+    if (suite === 'cli' && platform !== 'win32') {
       const links = rows.filter(r => r.args.includes('alias.lean'));
       assert.deepEqual(links.map(r => [r.status, r.diagnostics]), [[2, [['CLI_IO', 1, 1]]]]);
       rows = rows.filter(r => !links.includes(r));
