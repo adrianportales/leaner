@@ -1,0 +1,47 @@
+{
+  "TS": {
+    "repository": "microsoft/TypeScript",
+    "revision": "c63de15a992d37f0d6cec03ac7631872838602cb",
+    "license": "LICENSE.txt",
+    "files": {
+      "tests/cases/compiler/preserveConstEnums.ts": "c7d48c643a794075285ac7255cf0c27a5ed768c33ec00bade520d10e3e93fe07",
+      "tests/baselines/reference/preserveConstEnums.js": "29c3b2163e5f65935e6fcd76fa9d5dbbc54e710323ace0ef0b6bb880495403cf",
+      "tests/cases/compiler/constEnumErrors.ts": "3e01ec803e90f83ba1fba29a1e314167b37df3f4161f80db57a9bd5a3d06c885",
+      "tests/baselines/reference/constEnumErrors.errors.txt": "31f97ee67f94068cfe488325e5d8a531e815387eb38f62faed53bb50b7b4df7f",
+      "tests/cases/compiler/constEnums.ts": "2f162109996e3e1063622ee17544b5aee471ca10f29c0e8092127ba1f624be32",
+      "tests/baselines/reference/constEnums.js": "daec429de8b7a4d98a73a4fb7e03aaf28f5dc6d96f496dd1f4ed9b5597dcb946",
+      "src/testRunner/compilerRunner.ts": "3ed1f5f4351704935daf70a3276f0a8872ff2f65f0bf09ee4c9f01d0e52efda1",
+      "src/harness/harnessIO.ts": "82321c17ab9e35f8132d3e977f823f80fcd426b1aa03255fc95b038cd9d3c408",
+      "LICENSE.txt": "a7d00bfd54525bc694b6e32f64c7ebcf5e6b7ae3657be5cc12767bce74654a47"
+    }
+  },
+  "Test262": {
+    "repository": "tc39/test262",
+    "revision": "61dc4de40b466df629a796773055b825e7a9e8fe",
+    "license": "LICENSE",
+    "files": {
+      "test/language/expressions/division/S11.5.2_A4_T4.js": "9a758a954b102040fe6fd96cc66bfc0700a4a860d6e388dd97e4677ca72231d6",
+      "test/language/expressions/division/S11.5.2_A4_T8.js": "82cce87ec5c584a5fbacf3b0f74d8ee98717cd1f436caf26e762867fa178cb73",
+      "test/language/expressions/division/S11.5.2_A4_T9.js": "78af7f9bdc92c7dc691d23f5b88d0730d4f0f7f8d702f6ebcd28e6d5c7c407e3",
+      "test/language/expressions/division/S11.5.2_A4_T10.js": "95f3f5508996f51692183ca103204073307f7e720bb5f0eb265c2a09b9cd0c50",
+      "harness/byteConversionValues.js": "33d19f8bec615dcaf7a99298035df4f7155fe371ff33e54fef2fdb78b658c3da",
+      "test/language/module-code/instn-iee-err-circular.js": "484faea3f4bd09e44ee0a1ad8457ddb2ffa441d774c53ba883bff00cabbabb97",
+      "test/language/module-code/instn-iee-err-circular_FIXTURE.js": "f77197d7a2012a88fab84846ee900b2340ee38228785b21d9fb72ecf32c79d45",
+      "test/built-ins/Promise/resolve/resolve-thenable.js": "02d1ae43c40e0fb897c3c1c34863a67cae101602737a6faf67be1ab4f9cd2d4b",
+      "harness/assert.js": "206e274ca325eb8a652e3911c3fbd090e2480d11ed7579dc17a5d17a2360ed48",
+      "harness/sta.js": "1930c54af79455c484799f43e9a28e2b2f15c40d0917c9941ca54e26db243f35",
+      "harness/doneprintHandle.js": "01282de15feb05d865dfc2cdfc68f59d8e760eb7d81a14ade3bc08cbc8520add",
+      "LICENSE": "4dd9244dfe8197c75348c4b24ab53d29d3b1cfad143ac76b5a3d8942aa354ce0"
+    }
+  },
+  "Node": {
+    "repository": "nodejs/node",
+    "revision": "48726ac59b20fe3a64eb68e9e15134a65f10e120",
+    "license": "LICENSE",
+    "files": {
+      "test/parallel/test-path-join.js": "b88a9266355aee15cf8700222cc186451298b701abde3cbc81c803dd6be67cb0",
+      "test/common/index.js": "216f09d0a3f478d296c4c0af2b7ac48ad558fa6e2aff1244aaec41d3a428cdfb",
+      "LICENSE": "9d72cce9b104ecb67feb8af38618511685190ae5a119cc0488ecae66b221000d"
+    }
+  }
+}
