@@ -1,0 +1,39 @@
+{
+  "schema": "ClaimRecord/1",
+  "id": "negate-twice-v1",
+  "profile": "pure-m0-v1",
+  "anchor": "js-bytes",
+  "direction": "S = L",
+  "entry": {
+    "module": "Boolean.js",
+    "export": "negate",
+    "target": "Boolean.negate",
+    "numbers": "js"
+  },
+  "proposition": {
+    "quantifier": "all primitive booleans",
+    "initialization": "success",
+    "lookup": "success",
+    "termination": "total",
+    "completion": "normal",
+    "first": "opposite of input",
+    "second": "original input",
+    "visibleWrites": [],
+    "externalEvents": []
+  },
+  "assumptions": [
+    { "id": "arguments", "owner": "caller", "requires": "Respect input relation, receiver and two-call protocol." },
+    { "id": "environment", "owner": "host", "requires": "Provide the specified realm and loader without interference or reentry." },
+    { "id": "resources", "owner": "operator", "requires": "Provide sufficient stack, time and memory." }
+  ],
+  "allowedTrust": ["Lean kernel", "reviewed formalization of ECMA-262 2025 and the observation relation"],
+  "dependencies": {
+    "source": "Boolean.ts",
+    "sourceSha256": "5350371e4381c344a166eebe98a2646bd33122a51302f8905d8fa00c99122372",
+    "moduleSha256": "c8f42f83ace9c6ba10ca6e367c7a1277dfa0b8da5f39f270354fd050c350ead7",
+    "targetSha256": "acafd6140297fe41f9cca6ea6feea1e912ec4148bcd0b6dcd64e7ca4a4d2c951",
+    "profileSha256": "86312c1c3116e23ff9d32a8cb987e9b08ba1d0f89b38c3f6c99178811b43ff5b",
+    "rows": ["parse", "initialize", "evaluate", "export", "bind", "read", "boolean", "negate", "return", "call"]
+  },
+  "requestedEvidence": "js-artifact-translation-proof"
+}

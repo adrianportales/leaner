@@ -1,0 +1,47 @@
+{
+  "schema": "ProfileRecord/1",
+  "key": "pure-m0-v1",
+  "versions": {
+    "leaner": "aa23c60fa0a87110d4790ea19a973dd330fd756d",
+    "typescript": {
+      "version": "5.9.3",
+      "sha256": {
+        "typescript.js": "3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675",
+        "lib.es5.d.ts": "c430d44666289dae81f30fa7b2edebf186ecc91a2d4c71266ea6ae76388792e1",
+        "lib.es2015.core.d.ts": "c57796738e7f83dbc4b8e65132f11a377649c00dd3eee333f672b8f0a6bea671",
+        "lib.es2015.symbol.d.ts": "4ff2a353abf8a80ee399af572debb8faab2d33ad38c4b4474cff7f26e7653b8d",
+        "lib.es2015.iterable.d.ts": "0559b1f683ac7505ae451f9a96ce4c3c92bdc71411651ca6ddb0e88baaaad6a3",
+        "lib.es2020.bigint.d.ts": "d6d7ae4d1f1f3772e2a3cde568ed08991a8ae34a080ff1151af28b7f798e22ca"
+      }
+    },
+    "adapterSha256": "4f9fc91c3c1e94472e90b5983f7591ead2c232540465948adc5dddbbddc2ce76",
+    "target": "ES2022",
+    "module": "ESNext",
+    "strict": true,
+    "ecma262": "https://262.ecma-international.org/16.0/",
+    "lean": "4.19.0"
+  },
+  "entry": "Initialize a strict import-free ES module once, get the sole exported function, call twice with undefined receiver and no intervening changes.",
+  "inputRelation": "One primitive boolean per call corresponds to the same Bool. The second argument is the first result.",
+  "observation": ["initialization", "export lookup", "completion", "boolean value", "visible writes", "external events"],
+  "host": {
+    "realm": "fresh ordinary intrinsics",
+    "loader": "one UTF-8 module, no dependency requests",
+    "agents": 1,
+    "apis": [],
+    "optionalClauses": [],
+    "nondeterminism": "none"
+  },
+  "rows": [
+    { "id": "parse", "clause": "sec-parsemodule", "operation": "Parse the single exported declaration as a strict module", "requires": [], "ceiling": "comparison" },
+    { "id": "initialize", "clause": "sec-source-text-module-records", "operation": "InitializeEnvironment for the local function binding", "requires": ["parse"], "ceiling": "comparison" },
+    { "id": "evaluate", "clause": "sec-source-text-module-records", "operation": "ExecuteModule with no top-level effects", "requires": ["initialize"], "ceiling": "comparison" },
+    { "id": "export", "clause": "sec-source-text-module-records", "operation": "ResolveExport for a local function", "requires": ["evaluate"], "ceiling": "comparison" },
+    { "id": "bind", "clause": "sec-functiondeclarationinstantiation", "operation": "Bind the single ordinary parameter on each call", "requires": ["export"], "ceiling": "comparison" },
+    { "id": "read", "clause": "sec-getvalue", "operation": "Read the parameter binding", "requires": ["bind"], "ceiling": "comparison" },
+    { "id": "boolean", "clause": "sec-toboolean", "operation": "ToBoolean on a Boolean is identity", "requires": ["read"], "ceiling": "comparison" },
+    { "id": "negate", "clause": "sec-logical-not-operator", "operation": "Negate the converted Boolean", "requires": ["boolean"], "ceiling": "comparison" },
+    { "id": "return", "clause": "sec-return-statement", "operation": "Return the negated value", "requires": ["negate"], "ceiling": "comparison" },
+    { "id": "call", "clause": "sec-ecmascript-function-objects-call-thisargument-argumentslist", "operation": "Deliver a normal completion on both calls", "requires": ["return"], "ceiling": "comparison" }
+  ]
+}
