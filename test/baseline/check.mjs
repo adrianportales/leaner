@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { digestFile, sha256 } from './observe.mjs';
+
+export function checkFiles(root, pins) {
+  assert.ok(Object.keys(pins).length, 'empty file selection');
+  for (const [file, expected] of Object.entries(pins)) {
+    assert.equal(digestFile(join(root, file)), expected, 'digest mismatch for ' + file);
+  }
+}
+
+export function checkNode(tap) {
+  const counts = {};
+  for (const key of ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo']) {
+    const matches = [...tap.matchAll(new RegExp('^# ' + key + ' (\\d+)$', 'gm'))];
+    assert.equal(matches.length, 1, 'missing or duplicate Node summary for ' + key);
+    counts[key] = Number(matches[0][1]);
+  }
+  assert.ok(counts.tests > 0, 'empty Node selection');
+  assert.equal(counts.tests, counts.pass);
+  for (const key of ['fail', 'cancelled', 'skipped', 'todo']) assert.equal(counts[key], 0, key);
+  return counts;
+}
+
+export function checkRust(stdout) {
+  let passed = 0;
+  for (const result of stdout.matchAll(/^test result: (.+)$/gm)) {
+    const ok = /^ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;/.exec(result[1]);
+    assert.ok(ok, result[1]);
+    passed += Number(ok[1]);
+  }
+  assert.ok(passed > 0, 'empty Rust selection');
+  return passed;
+}
+
+export function readTraces(dir) {
+  return Object.fromEntries(readdirSync(dir).sort().map(file => {
+    const rows = readFileSync(join(dir, file), 'utf8').trimEnd().split('\n').map(JSON.parse);
+    return [file.replace(/\.test\.mjs\.jsonl$/, ''), rows];
+  }));
+}
+
+export function summarize(rows) {
+  return {
+    calls: rows.length,
+    diagnostics: rows.flatMap(row => row.diagnostics ?? []).map(([code, l, c]) => code + '@' + l + ':' + c),
+    sha256: sha256(JSON.stringify(rows)),
+  };
+}
+
+export function checkTraces(traces, expected) {
+  assert.ok(Object.keys(expected).length, 'empty fixture selection');
+  for (const [suite, pin] of Object.entries(expected)) {
+    let rows = traces[suite];
+    assert.ok(rows?.length, 'missing fixture suite ' + suite);
+    // Unix has one extra hard-link case. Check it separately from the common digest.
+    if (suite === 'cli' && process.platform !== 'win32') {
+      const links = rows.filter(r => r.args.includes('alias.lean'));
+      assert.deepEqual(links.map(r => [r.status, r.diagnostics]), [[2, [['CLI_IO', 1, 1]]]]);
+      rows = rows.filter(r => !links.includes(r));
+    }
+    assert.deepEqual(summarize(rows), pin, 'fixture mismatch for ' + suite);
+  }
+}

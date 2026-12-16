@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { cli } from './support.mjs';
+import { observe } from './baseline/observe.mjs';
 
 const source = 'export function flip(x: boolean): boolean { return !x; }';
 
@@ -15,6 +16,7 @@ function run(args, input = '', cwd, env = process.env) {
     cwd, input, env, encoding: 'utf8', timeout: 75_000, windowsHide: true,
   });
   if (result.error) throw result.error;
+  observe(args, input, result);
   return result;
 }
 
@@ -146,6 +148,7 @@ test('a file redirected to stdin cannot be overwritten by -o', (t) => {
       stdio: [fd, 'pipe', 'pipe'], encoding: 'utf8', timeout: 30_000, windowsHide: true,
     });
     assert.ifError(result.error);
+    observe(['-', '-o', 'input.ts'], source, result);
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /input file/);
     assert.equal(readFileSync(path, 'utf8'), source);

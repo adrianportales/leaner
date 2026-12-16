@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { observe } from './baseline/observe.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const cli = resolve(root, process.env.CARGO_TARGET_DIR || 'target', 'debug',
@@ -16,6 +17,7 @@ export function compile(source, { fileName = 'input.ts', namespace, numbers } = 
     input: source, encoding: 'utf8', timeout: 60_000, windowsHide: true,
   });
   assert.ifError(result.error);
+  observe([...args, '-'], source, result);
   if (result.status === 0) {
     assert.equal(result.stderr, '');
     return { ok: true, code: result.stdout };
