@@ -5,6 +5,8 @@ separately from the compatibility results. On one Windows x64 host, repeated
 installs varied in linker metadata even with the **same** source path.
 Moving the source also changed a string used at runtime. Keep recording raw
 hashes. Ignoring path bytes would hide a difference in checker lookup.
+See the [Linux debug and release study](linux-binary-reproducibility.md)
+for the corresponding ELF measurements.
 
 ## Six clean release installs
 
