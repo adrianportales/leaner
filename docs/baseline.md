@@ -32,15 +32,50 @@ checked copy to both Rust and Node. The build may populate Cargo's shared cache.
 No pre-existing Cargo targets or Lake outputs are copied. Keep the checkout
 unchanged during capture.
 
-CI runs two Ubuntu jobs and compares their reports. A local pair can exercise
-directory independence on one machine. It shares hardware, tools and caches.
+The [CI workflow](../.github/workflows/verify.yml) defines two Ubuntu jobs
+and a comparison job. A local pair can exercise directory independence on
+one machine. It shares hardware, tools and caches.
 The comparison checks revision, input bytes, toolchain, test identities, CLI
 observations, generated examples and proof reports. It rejects a repeated run
 ID, dirty tracked inputs, unsuccessful reports and missing evidence. Distinct
 IDs alone cannot establish worker independence. The comparison reports binary
 equality separately because the default TypeScript lookup embeds the build
-directory and executable metadata can vary. Treat reports as trusted build
+directory and executable metadata can vary. See the [Windows release
+experiment](binary-reproducibility.md). Treat reports as trusted build
 records. The comparison provides no authentication or deployment attestation.
+
+## Replay in two local Ubuntu workers
+
+Use Git, Node ≥22.13, npm and a trusted local Docker engine with BuildKit
+and Linux x86-64 containers. Start from a clean tracked checkout. The workers
+receive a Git bundle containing `HEAD` and its history. Untracked files stay
+on the host. Use only trusted repository code.
+
+```sh
+npm run baseline:linux
+```
+
+The [image build](../test/baseline/linux/Dockerfile) uses the network for
+tools and locked dependencies. The base images and Lean archive have digest
+pins. Ubuntu packages can change between builds. Docker retains the image
+and build cache. Each worker clones into its own writable layer, installs
+offline with npm scripts disabled and runs the strict baseline. The two
+workers share the same image, kernel and host. Each has no network or host
+mounts, a 25-minute timeout and limits of 4 CPUs, 6 GiB and 1,024 tasks.
+This checks clean builds and leaves hosted CI and hostile input isolation
+as separate checks.
+
+The command prints a new directory under `target/baseline-linux/`. Follow
+`first.log` and `second.log` there. Keep the image ID, container IDs, logs and
+reports together. A successful comparison writes `comparison.json` with the
+two report hashes and the shared evidence digest. To recheck it, pass the
+paths to `first.json` and `second.json` to `npm run baseline:compare --`.
+
+If interrupted, inspect the logs and any `.json.partial` files. A missing
+comparison leaves the pair unverified. Check the recorded `.cid` values
+against `docker ps` for surviving workers. Keep any leftover `source.bundle`
+private. Preserve the original diagnostics and start a fresh pair after
+addressing the cause.
 
 ## Read a report
 
@@ -52,12 +87,13 @@ incomplete check and say nothing about program termination.
 
 | Evidence | Execution and limits |
 | --- | --- |
-| Inputs and tools | Per-file SHA-256, revision, platform, locale, tool versions and executable digests. Timing is wall time per command. Peak KiB is maximum RSS for each Node test process, excluding its children. Combined process peak and release latency percentiles remain open. |
+| Inputs and tools | Per-file SHA-256, revision, platform, locale, tool versions and executable digests. Timing is wall time per command. Release latency percentiles remain open. |
+| Memory | `peakKiB` records maximum resident memory for each Node test process, excluding children. On Linux, `processTreeMemory` samples the runner, sampler and descendants via procfs every 100 ms. Incomplete scans are discarded and counted. `partial` indicates omissions and `unavailable` means no estimate. Scans can miss short peaks and count shared pages repeatedly. |
 | Rust | Cargo tests the library and debug CLI. [Installation parity](../tests/installation.rs) compares the library to the installed release under aligned options, including Unicode paths and JSON diagnostic positions. Ordinary `cargo test` relocates the debug CLI unless an installed path is supplied. |
 | Node | The debug CLI runs the [compatibility fixtures](../test/support.mjs). Each trace records arguments, stdin and stdout digests, exit status and diagnostic codes with one-based UTF-16 positions. File-backed cases also have assertions in their test sources. Test inputs and reviewed expectations are distinct from observed runs. |
 | Examples | The installed release runs from an unrelated directory with explicit checker and Lean paths. `--verify --check` verifies Quota, Numbers and VS Code and compares exact bytes with checked-in files. The verifier embeds Binary64, Arithmetic, Bitwise and Number. |
 | Proofs | Lake builds the consuming projects. The [proof audit](../test/proofs/README.md) rebuilds in isolation, compares compiled modules and checks each requested proposition and axiom closure. |
-| External cases | `node test/corpus/inventory.mjs` prints pinned identities and missing variants. [Worker controls](../test/corpus/README.md) use trusted synthetic probes. The external runs are still blocked. |
+| External cases | `node test/corpus/inventory.mjs` lists missing variants. With a [separate cache](../test/corpus/README.md), `node test/corpus/verify-cache.mjs target/corpus-cache` checks the 24 pinned files without executing them. The 15 upstream variants remain blocked. |
 
 In ordinary `npm test` without Lean, the runtime build and Lean-dependent checks
 in claims, CLI verification, differential, enum, number-bitwise, number-compiler,
@@ -74,7 +110,7 @@ are represented by their basenames under `<scratch>`. The runtime and Lake
 source locks live in [sources.json](../test/proofs/sources.json).
 
 Investigate each changed byte or diagnostic against its fixture and the
-[compatibility register](../specs/coverage/README.md). Review intended changes
+[compatibility register and severity policy](../specs/coverage/README.md). Review intended changes
 and their effects on proof requests before updating a pin. A failing
 comparison supplies evidence of a discrepancy, never an automatic replacement
 expectation. See the [checkpoint](superpowers/plans/2026-12-16-m0.md) for

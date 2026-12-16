@@ -25,6 +25,8 @@ $env:Path = (Resolve-Path .tools/lean-4.19.0-windows/bin).Path + ';' + $env:Path
 
 Run `npm run baseline` with Lean and Lake available to build in a fresh directory,
 exercise the installed release CLI and save a JSON report in `target/baseline/`.
+With a local Linux x86-64 Docker engine, `npm run baseline:linux` builds the
+toolchain image and compares two offline workers at the committed revision.
 The [baseline guide](docs/baseline.md) explains how to compare two runs, investigate
 failures and interpret the [proof audit](test/proofs/README.md). The
 [M0 checkpoint](docs/superpowers/plans/2026-12-16-m0.md) tracks results and open work.
