@@ -59,7 +59,7 @@ function records(rows, fields, order) {
   }
 }
 
-function namespace(paths) {
+export function namespace(paths) {
   const ids = new Set();
   for (const path of paths) {
     check(path.length > 0 && path.length <= 240, 'path length');
