@@ -97,7 +97,7 @@ pub struct Binding {
     pub value: Vec<u16>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Library {
     pub digest: String,
@@ -105,7 +105,7 @@ pub struct Library {
 }
 
 /// Identities supplied by the caller. Capture does not load the toolchain.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Toolchain {
     pub adapter: String,

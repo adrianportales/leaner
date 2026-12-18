@@ -54,6 +54,7 @@ macro_rules! hex_sequence {
 }
 
 hex_sequence!(raw, u8, 2, 65536, "{:02x}");
+hex_sequence!(output, u8, 2, 4194304, "{:02x}");
 hex_sequence!(units, u16, 4, 4096, "{:04x}");
 
 #[derive(Debug, Serialize, Deserialize)]
