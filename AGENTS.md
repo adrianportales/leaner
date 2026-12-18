@@ -8,12 +8,14 @@ Review the staged diff before committing. Keep each commit focused, use a descri
 
 ## Milestone work and recovery
 
-Start with [the roadmap](specs/09-roadmap.md) and [work packages W01–W04](specs/10-first-work-packages.md).
+Start with [the roadmap](specs/09-roadmap.md) and [work packages W01–W08](specs/10-first-work-packages.md).
 M0 establishes a reproducible baseline. Passing a comparison or elaborating Lean
 does not establish translation correctness. Preserve the existing compiler API
 and distinguish skipped, blocked and failed checks from passes.
 
-Read [the M0 checkpoint](docs/superpowers/plans/2026-12-16-m0.md) before resuming.
+Read [the M0 checkpoint](docs/superpowers/plans/2026-12-16-m0.md) for baseline
+evidence. For project capture, resume from [the M1 checkpoint](docs/superpowers/plans/2026-12-17-m1.md).
+Start at W05 and keep project mode separate from the compatibility adapter.
 Record ownership, branch, verification commands, results, blockers and next
 steps there as work progresses. Keep machine-local paths and build outputs out
 of commits. Record evidence digests and identify the revision that was tested.
