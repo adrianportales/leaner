@@ -1,7 +1,7 @@
 //! W06 driver. Only a pinned worker's two complete, linked responses
 //! can produce a build. A build may contain diagnostics and no executable.
-use super::{ProjectSnapshot, Toolchain, worker};
-use crate::evidence::codec::{digest, hash, output};
+use super::{FileKind, Probe, ProbeState, ProjectSnapshot, Toolchain, worker};
+use crate::evidence::codec::{digest, hash, output, units};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,13 +29,34 @@ pub enum EmitMode {
 #[serde(deny_unknown_fields)]
 pub struct FrontendFacts {
     pub diagnostics: Vec<Value>,
-    pub edges: Vec<Value>,
+    pub edges: Vec<CompilerEdge>,
     pub files: Vec<Value>,
     pub gaps: Vec<Value>,
     pub mode: EmitMode,
     pub options: Value,
-    pub probes: Vec<Value>,
+    pub probes: Vec<Probe>,
     pub symbols: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeKind {
+    Import,
+    Export,
+    Dynamic,
+    Type,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CompilerEdge {
+    pub from: String,
+    pub kind: EdgeKind,
+    pub probes: Vec<Probe>,
+    #[serde(with = "units")]
+    pub specifier: Vec<u16>,
+    pub to: Option<String>,
+    pub type_only: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,7 +240,7 @@ fn decode_build(
         &[parent, &front.digest],
     )?;
     require(lines.next().is_none(), "trailing project response")?;
-    let facts: FrontendFacts = serde_json::from_value(front.payload)?;
+    let facts = FrontendFacts::deserialize(&front.payload)?;
     let bundle = EmitBundle::deserialize(&emit.payload)?;
     require(
         facts.mode == mode
@@ -235,6 +256,49 @@ fn decode_build(
         facts,
         bundle,
     })
+}
+
+fn validate_resolutions(
+    snapshot: &ProjectSnapshot,
+    facts: &FrontendFacts,
+    files: &BTreeSet<&str>,
+) -> Result<()> {
+    for probe in facts
+        .probes
+        .iter()
+        .chain(facts.edges.iter().flat_map(|e| &e.probes))
+    {
+        let read = snapshot.read(&probe.path).map_err(io::Error::other)?;
+        require(
+            read.is_some() == (probe.state == ProbeState::Present),
+            "incorrect probe result",
+        )?;
+    }
+    let payload = snapshot.payload();
+    let is_module = |id: &str| {
+        payload
+            .files
+            .iter()
+            .any(|f| f.path == id && f.kind == FileKind::Module)
+    };
+    let mut expected = payload.edges.iter();
+    for edge in &facts.edges {
+        require(
+            !edge.specifier.is_empty() && files.contains(edge.from.as_str()),
+            "invalid compiler edge",
+        )?;
+        let Some(to) = &edge.to else { continue };
+        require(files.contains(to.as_str()), "unknown compiler target")?;
+        if is_module(&edge.from) && is_module(to) {
+            require(
+                expected.next().is_some_and(|e| {
+                    e.from == edge.from && e.to == *to && e.specifier == edge.specifier
+                }),
+                "unexpected module edge",
+            )?;
+        }
+    }
+    require(expected.next().is_none(), "missing module edge")
 }
 
 // Independently require an exact partition into written and missing paths.
@@ -255,8 +319,7 @@ fn validate_inventory(
                 && file.is_some_and(|f| {
                     matches!(
                         (f.kind, declaration),
-                        (super::FileKind::Module, Some(false))
-                            | (super::FileKind::Declaration, Some(true))
+                        (FileKind::Module, Some(false)) | (FileKind::Declaration, Some(true))
                     )
                 }),
             "unexpected project source",
@@ -283,6 +346,7 @@ fn validate_inventory(
             .all(|r| files.contains(r.as_str())),
         "missing root",
     )?;
+    validate_resolutions(snapshot, facts, &files)?;
     let mut js = Vec::new();
     for output in &bundle.outputs {
         let Some((id, kind)) = expected.remove(&output.path) else {
@@ -317,7 +381,7 @@ fn validate_inventory(
     if !facts.gaps.is_empty() {
         reasons.push("unchecked");
     }
-    if facts.edges.iter().any(|e| e["to"].is_null()) {
+    if facts.edges.iter().any(|e| e.to.is_none()) {
         reasons.push("unresolved");
     }
     if bundle.origins.iter().any(|origin| {
@@ -337,4 +401,69 @@ fn validate_inventory(
         reasons.push("no-executable");
     }
     require(bundle.blockers == reasons, "inconsistent project admission")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(snapshot: &ProjectSnapshot, facts: Value, bundle: Value) -> Vec<u8> {
+        let seal = |family: &str, payload: Value, dependencies: Vec<String>| {
+            let raw = serde_json::to_vec(&payload).unwrap();
+            Frame {
+                dependencies,
+                digest: hash(&raw),
+                family: family.into(),
+                length: raw.len().to_string(),
+                major: "1".into(),
+                minor: "0".into(),
+                payload,
+                producer: snapshot.payload().tools.adapter.clone(),
+                request: "1".repeat(64),
+            }
+        };
+        let id = snapshot.request_digest().to_owned();
+        let front = seal("FrontendFacts", facts, vec![id.clone()]);
+        let mut bytes = serde_json::to_vec(&front).unwrap();
+        bytes.push(b'\n');
+        let emit = seal("EmitBundle", bundle, vec![id, front.digest]);
+        serde_json::to_writer(&mut bytes, &emit).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn linked_replies_reject_truncation_extra_data_and_inconsistent_observations() {
+        let s = ProjectSnapshot::decode(include_bytes!("../../tests/w05/ok-lf.wire")).unwrap();
+        let facts = json!({
+            "mode":"standard", "options":{}, "diagnostics":[], "gaps":[], "symbols":[],
+            "files":[{"file":"src/main.ts","declaration":false}], "edges":[], "probes":[]
+        });
+        let bundle = json!({
+            "mode":"standard", "compiler":s.payload().tools.compiler, "emitSkipped":true,
+            "blockers":["skipped","incomplete","no-executable"], "origins":[], "outputs":[],
+            "missing":["dist/src/main.js","dist/src/main.js.map","dist/src/main.d.ts","dist/src/main.d.ts.map"]
+        });
+        let read = |bytes: &[u8]| decode_build(bytes, &s, EmitMode::Standard, "1".repeat(64));
+        let good = response(&s, facts.clone(), bundle.clone());
+        assert!(read(&good).is_ok());
+        assert!(read(&good[..good.len() - 1]).is_err());
+        let mut extra = good.clone();
+        extra.push(b'\n');
+        assert!(read(&extra).is_err());
+        let mut changed = good;
+        let byte = changed.iter_mut().find(|b| **b == b'1').unwrap();
+        *byte = b'2';
+        assert!(read(&changed).is_err());
+        for field in ["missing", "blockers"] {
+            let mut partial = bundle.clone();
+            partial[field] = json!([]);
+            assert!(read(&response(&s, facts.clone(), partial)).is_err());
+        }
+        let mut forged = facts.clone();
+        forged["probes"] = json!([{"path":"ambient.d.ts","state":"missing"}]);
+        assert!(read(&response(&s, forged, bundle.clone())).is_err());
+        let mut phantom = facts;
+        phantom["edges"] = json!([{"from":"src/main.ts","to":"hidden.ts","specifier":"002e","probes":[],"kind":"import","typeOnly":false}]);
+        assert!(read(&response(&s, phantom, bundle)).is_err());
+    }
 }
