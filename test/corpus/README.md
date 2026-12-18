@@ -83,6 +83,45 @@ license and Node's component notices, including the Joyent and contributor
 header on `test/common/index.js`. This inventory grants no approval to
 execute or redistribute inputs. All 15 upstream variants remain missing.
 
+## Reconstruct the three TypeScript baselines as data
+
+```sh
+node --test test/typescript-baselines.test.mjs
+node test/corpus/typescript-baselines.mjs target/corpus-cache
+```
+
+The tests use synthetic data. The [review](typescript-baselines.mjs)
+accepts an optional cache directory, defaulting to `target/corpus-cache`.
+It verifies the entire selection before inspecting the three locked
+[SU-04](../../specs/07-external-suites.md#su-04--reconstruct-typescript-compiler-cases)
+pairs in memory. It never imports or runs cached code or invokes a compiler.
+Missing inputs alone give `blocked`. A mismatch or unsupported layout gives
+`failed`. Both exit 1. Exit 0 and `verified` cover static reconstruction
+only. The upstream runner remains blocked by the gaps above, with all 15
+variants still missing.
+
+At the pinned revision, each case has one script root named by its
+basename. The harness removes the leading option line when present and
+joins input lines with LF, preserving the final LF in `constEnums.ts`.
+The JS wrappers embed that exact text before the CRLF output. These rules
+come from `compilerRunner.ts` lines 225–255 and `harnessIO.ts` lines
+387–433, 535–712, 966–1059 and 1308–1388. They apply only to these pins.
+
+| Seed | Reconstructed input bytes | Observation |
+| --- | ---: | --- |
+| `preserveConstEnums` | 46 | Preservation enabled. The 115-byte JS payload writes twice to reverse key 1. |
+| `constEnumErrors` | 607 | ES5 library. All 16 errors agree with the annotated source, including TS2651 on line 12 and TS2476 on lines 22, 24 and 25. |
+| `constEnums` | 3070 | Default harness settings. The 2103-byte JS payload has 38 inlined switch labels and one escaped comment terminator. |
+
+The report includes the raw source and baseline SHA-256 values from
+[sources.json](sources.json) and separate digests for each virtual input
+and extracted output. The diagnostic digest covers the UTF-8
+`JSON.stringify` array of ordered `{row,col,code,message,start,length}`
+records. Rows and columns are one-based. Starts are zero-based and spans
+count UTF-16 units in the virtual input. The report omits message and
+source text. The verified JSON on stdout, including the final LF, has
+SHA-256 `1e9e2a225c4d0a87f426f2545207312a994420632091e65ab25b8ee75676f851`.
+
 ## Selection and holdouts
 
 Freeze membership, modes and expected outcomes before running. Review a change
