@@ -1,5 +1,6 @@
 use leaner::project::{
-    Alias, FileKind, Library, ProjectSnapshot, RuntimePath, SnapshotRequest, Toolchain, ViewError,
+    Alias, Binding, Edge, FileKind, Library, ProjectSnapshot, RuntimePath, SnapshotError,
+    SnapshotRequest, Toolchain, ViewError,
 };
 use std::fs;
 use std::path::Path;
@@ -59,7 +60,7 @@ fn all_shared_vectors_have_the_reviewed_disposition_and_round_trip() {
     let mut counts = [0, 0];
     for item in fs::read_dir("tests/w05").unwrap() {
         let path = item.unwrap().path();
-        if path.extension().unwrap() != "wire" {
+        if path.extension().is_none_or(|ext| ext != "wire") {
             continue;
         }
         let wire = fs::read(&path).unwrap();
@@ -115,6 +116,72 @@ fn relocation_is_invisible_but_raw_bytes_and_runtime_paths_matter() {
     let decoded = ProjectSnapshot::decode(&after.encode()).unwrap();
     assert_eq!(decoded.payload().runtime[0].value, [0xd800, 0]);
     assert_eq!(before.payload().files, decoded.payload().files);
+}
+
+#[test]
+fn capture_matches_the_graph_vector_and_binds_configuration_and_resolution() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    prepare(root);
+    fs::write(root.join("tsconfig.json"), "{}").unwrap();
+    let mut plan = request();
+    plan.files.push(("tsconfig.json".into(), FileKind::Config));
+    plan.configs.push("tsconfig.json".into());
+    plan.edges.push(Edge {
+        from: plan.entry.clone(),
+        specifier: "./main.js".encode_utf16().collect(),
+        to: plan.entry.clone(),
+    });
+    plan.environment.push(Binding {
+        name: "EMPTY".into(),
+        value: vec![],
+    });
+    plan.runtime.push(RuntimePath {
+        path: "alias.ts".into(),
+        value: vec![0xd800, 0, 0xd83d, 0xde80],
+    });
+    let graph = capture(root, &plan);
+    assert_eq!(graph.encode(), include_bytes!("w05/ok-graph.wire"));
+    let changed = |p| assert_ne!(graph.request_digest(), capture(root, p).request_digest());
+    let mut variant = plan.clone();
+    variant.edges.clear();
+    changed(&variant);
+    let mut variant = plan.clone();
+    variant.environment.clear();
+    changed(&variant);
+    fs::write(root.join("package-lock.json"), "{}").unwrap();
+    changed(&plan);
+    fs::write(root.join("package-lock.json"), "{}\n").unwrap();
+    fs::write(root.join("tsconfig.json"), "{}\n").unwrap();
+    changed(&plan);
+    plan.probes[1].1 = FileKind::Config;
+    assert!(ProjectSnapshot::capture(root, &plan, &"1".repeat(64)).is_err());
+}
+
+#[test]
+fn oversized_plans_are_rejected_before_opening_the_root() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("never-created");
+    let check = |plan| {
+        assert_eq!(
+            ProjectSnapshot::capture(&root, plan, &"1".repeat(64)).unwrap_err(),
+            SnapshotError::Limit
+        );
+    };
+    let mut plan = request();
+    plan.aliases.resize(257, plan.aliases[0].clone());
+    check(&plan);
+    let mut plan = request();
+    plan.runtime.push(RuntimePath {
+        path: plan.entry.clone(),
+        value: vec![0; 4097],
+    });
+    check(&plan);
+    let mut plan = request();
+    plan.tools
+        .libraries
+        .resize(254, plan.tools.libraries[0].clone());
+    check(&plan);
 }
 
 #[test]

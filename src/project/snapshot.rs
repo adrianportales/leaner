@@ -1,5 +1,5 @@
-use super::view::{FileView, ViewError, valid_path};
-use crate::evidence::codec::{Envelope, digest, hash, raw, units};
+use super::view::{FileView, MAX_PATH_BYTES, ViewError, valid_path};
+use crate::evidence::codec::{Envelope, MAX_ITEMS, digest, hash, raw, units};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -173,10 +173,10 @@ fn namespace<'a>(paths: impl Iterator<Item = &'a str>) -> bool {
     })
 }
 
-impl Payload {
-    pub(crate) fn validate(&self) -> Result<(), SnapshotError> {
-        use SnapshotError::Invalid;
-        let libs = &self.tools.libraries;
+impl SnapshotRequest {
+    // The wire decoder bounds arrays before deserializing. Bound the equivalent
+    // in-memory request before opening files, copying metadata or sorting it.
+    fn check_limits(&self) -> Result<(), SnapshotError> {
         if [
             self.aliases.len(),
             self.configs.len(),
@@ -186,13 +186,56 @@ impl Payload {
             self.probes.len(),
             self.roots.len(),
             self.runtime.len(),
-            libs.len() + 3,
+            self.tools.libraries.len() + 3, // envelope dependencies
         ]
         .into_iter()
-        .any(|n| n > 256)
+        .any(|n| n > MAX_ITEMS)
         {
             return Err(SnapshotError::Limit);
         }
+        let too_long = |s: &str| s.len() > MAX_PATH_BYTES;
+        if too_long(&self.entry)
+            || self.roots.iter().chain(&self.configs).any(|s| too_long(s))
+            || self
+                .files
+                .iter()
+                .chain(&self.probes)
+                .any(|(s, _)| too_long(s))
+            || self
+                .aliases
+                .iter()
+                .any(|a| too_long(&a.path) || too_long(&a.target))
+            || self
+                .edges
+                .iter()
+                .any(|e| too_long(&e.from) || too_long(&e.to) || e.specifier.len() > 4096)
+            || self
+                .environment
+                .iter()
+                .any(|b| b.name.len() > 128 || b.value.len() > 4096)
+            || self
+                .runtime
+                .iter()
+                .any(|r| too_long(&r.path) || r.value.len() > 4096)
+            || self
+                .tools
+                .libraries
+                .iter()
+                .any(|l| too_long(&l.path) || l.digest.len() > 64)
+            || [&self.tools.adapter, &self.tools.compiler, &self.tools.host]
+                .iter()
+                .any(|d| d.len() > 64)
+        {
+            return Err(SnapshotError::Limit);
+        }
+        Ok(())
+    }
+}
+
+impl Payload {
+    pub(crate) fn validate(&self) -> Result<(), SnapshotError> {
+        use SnapshotError::Invalid;
+        let libs = &self.tools.libraries;
         if self.profile != PROFILE || self.case != "sensitive" || self.symlinks != "reject" {
             return Err(Invalid("profile or path policy"));
         }
@@ -344,6 +387,10 @@ impl ProjectSnapshot {
         plan: &SnapshotRequest,
         producer: &str,
     ) -> Result<Self, SnapshotError> {
+        plan.check_limits()?;
+        if !digest(producer) {
+            return Err(SnapshotError::Invalid("producer digest"));
+        }
         let required: Vec<_> = plan.files.iter().map(|(path, _)| path.as_str()).collect();
         let optional: Vec<_> = plan.probes.iter().map(|(path, _)| path.as_str()).collect();
         let view = FileView::capture(root, &required, &optional)?;

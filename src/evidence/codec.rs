@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
 const MAX_DOCUMENT: usize = 1 << 20;
+pub(crate) const MAX_ITEMS: usize = 256;
 const FAMILY: &str = "ProjectSnapshot";
 type Result<T> = std::result::Result<T, SnapshotError>;
 
@@ -138,7 +139,7 @@ impl Envelope {
                 b',' => {
                     if let Some((b'[', count)) = stack.last_mut() {
                         *count += 1;
-                        if *count >= 256 {
+                        if *count >= MAX_ITEMS {
                             return Err(SnapshotError::Limit);
                         }
                     }

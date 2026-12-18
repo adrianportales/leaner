@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const MAX_PATHS: usize = 256;
+pub(super) const MAX_PATH_BYTES: usize = 240;
 const MAX_FILE: u64 = 65_536;
 const MAX_TOTAL: u64 = 1_048_576;
 
@@ -48,7 +49,7 @@ impl std::error::Error for ViewError {}
 
 /// Portable logical path grammar from the W05 wire contract.
 pub fn valid_path(path: &str) -> bool {
-    (1..=240).contains(&path.len())
+    (1..=MAX_PATH_BYTES).contains(&path.len())
         && path.split('/').all(|part| {
             if part.is_empty()
                 || part.ends_with('.')
