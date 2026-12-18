@@ -31,12 +31,13 @@ The [baseline guide](docs/baseline.md) explains how to compare two runs, investi
 failures and interpret the [proof audit](test/proofs/README.md). The
 [M0 checkpoint](docs/superpowers/plans/2026-12-16-m0.md) tracks results and open work.
 
-### Capture project inputs
+### Check a project and capture its outputs
 
-The opt-in Rust library can capture a declared set of project files and
-lookups for replay. See the [snapshot format and checks](docs/snapshot.md)
-and [M1 checkpoint](docs/superpowers/plans/2026-12-17-m1.md). The CLI still
-translates one TypeScript module at a time.
+The opt-in Rust library can check a [project snapshot](docs/snapshot.md)
+with TypeScript 5.9.3 and capture its diagnostics, JavaScript, declarations
+and maps. See [project emit capture](docs/project-emit.md) for the supported
+profile and [M1 checkpoint](docs/superpowers/plans/2026-12-17-m1.md) for
+verification results. The CLI still translates one module at a time.
 
 ### VS Code integer conversions
 

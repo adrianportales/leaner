@@ -1,0 +1,154 @@
+# W06 project checking and emit capture
+
+The [Rust driver](../src/project/emit.rs) checks a [W05 snapshot](snapshot.md)
+using a separate TypeScript 5.9.3 program. It returns diagnostics and the
+compiler's actual writes, even for a failed check. It never executes the
+project or writes its output to the checkout. The existing single-file
+compiler, virtual host and CLI are unchanged.
+
+## Run a capture
+
+Select a trusted Node executable and the directory containing the locked
+TypeScript package. Both paths must be absolute. Supply the driver's tool
+inventory to the snapshot before capture. For example, with `node`,
+`typescript` and `root` as paths, a prepared `SnapshotRequest` called
+`plan` and the snapshot producer's SHA-256 in `producer`, use the following
+sequence.
+
+```rust
+use leaner::project::{EmitMode, ProjectCompiler, ProjectSnapshot};
+
+let compiler = ProjectCompiler::new(node, typescript)?;
+plan.tools = compiler.tools().clone();
+let snapshot = ProjectSnapshot::capture(root, &plan, producer)?;
+let build = compiler.check(&snapshot, EmitMode::Standard)?;
+let checked = build.bundle.blockers.is_empty();
+```
+
+See the [complete two-file example](../tests/project_emit.rs). The test
+removes the source directory before checking both enum modes. A worker
+failure, invalid frame or unsupported project returns an error. A compiler
+diagnostic is data in `build.facts.diagnostics`. Inspect the result even
+when the compiler wrote JavaScript.
+
+## Supported project profile
+
+- Declare explicit ordered `.ts` roots and an entry. An optional single
+  `tsconfig.json` may use JSONC and must list the same files in the same
+  order. It can restate options set by this invocation. W06 rejects
+  discovery, inheritance, references, plugins, logical aliases, environment
+  bindings and alternate configurations.
+- Use relative `.js` specifiers inside the logical project. The compiler
+  performs bundler resolution. W05 edges must match its successful
+  module-to-module resolutions in callback order, including repeats.
+  Declare every possible negative file lookup. An undeclared lookup is
+  a policy failure. Declaration targets and unresolved requests appear
+  separately in the compiler graph. A declared `.d.ts` can supply types
+  without supplying runtime code.
+- The virtual root is `/project`. The [host](../src/project/host.mjs)
+  pins the compiler bytes before loading them and checks `lib.es5.d.ts`
+  plus the standard and legacy decorator declaration files. The ES5
+  **library** is distinct from the ES2022 **emit target**. The profile
+  uses ESNext modules, bundler resolution, strict checks, no ambient
+  type packages, LF, declarations and both kinds of external maps.
+  It uses no third-party transformers.
+- W05 root selection and config bytes remain part of the request identity.
+  A mode selects one fixed option change. There is no arbitrary flag
+  passthrough.
+
+| Rust mode | Wire tag | Change from the standard invocation |
+| --- | --- | --- |
+| `Standard` | `standard` | Emit even on errors, with the compiler's default enum erasure |
+| `Preserve` | `preserve` | `preserveConstEnums` |
+| `Deny` | `deny` | `noEmitOnError` |
+| `NoEmit` | `noEmit` | `noEmit` |
+| `Declarations` | `declarations` | `emitDeclarationOnly` |
+| `Unchecked` | `unchecked` | `noCheck` |
+| `Bom` | `bom` | `emitBOM` |
+| `Verbatim` | `verbatim` | `verbatimModuleSyntax` |
+
+## Interpret the records
+
+[FrontendFacts](../src/project/facts.mjs) retains file-local syntax IDs,
+ordered children, declaration and alias links, merged symbols, exports,
+advisory types, signatures and constants. Spans index UTF-16 code units in
+decoded source after stripping one file BOM. Diagnostics preserve phase,
+category, code, message chains and related locations. A diagnostic repeated
+by emit remains visible. Human lines and columns are one-based. Global
+diagnostics have no invented file. The check audit uses the parser's
+directive ranges and file pragmas.
+
+[EmitBundle](../src/project/outputs.mjs) preserves the compiler's order,
+output paths under `dist/`, originating files, raw bytes including any
+BOM, SHA-256 and `emitSkipped`. Each JavaScript file has a separate
+origin record. Source statement forms come from the transformed files
+supplied to the write callback. Unknown correspondences stay unknown.
+Generated exports have zero-based spans in the emitted text before any
+output BOM. A wildcard re-export is distinct from a literal name `"*"`.
+Inline helpers record their compiler identity, names, binding, scope and
+dependencies. A helper digest covers the UTF-8 compiler template when
+available. The output digest always covers the actual bytes. No map is
+followed, trusted as a proof or substituted for generated code.
+
+A nonempty `blockers` list prevents checked-source admission. Reasons
+include error diagnostics, skipped checks or suppressions, unresolved
+compiler edges, detected top-level helper binding collisions, skipped
+emit, incomplete writes and absence of executable output. TypeScript can
+report `emitSkipped = false` with zero writes under `noEmit`. A declaration
+error can leave JavaScript and its map alongside missing declarations.
+Neither is admitted. The driver independently checks the declared probes,
+module edges, file inventory, output origins, digests and admission reasons.
+
+An empty list covers this source and output check only. TypeScript's
+generated syntax inventory is advisory. It provides no independent
+ECMAScript early-error check, runtime resolution, deployment evidence or
+preservation theorem. W07 must inspect the actual emitted requests.
+
+## Transport and trust
+
+The [embedded worker](../src/project/worker.rs) uses a temporary directory,
+clears the environment except for Windows `SystemRoot`, and has a 60-second
+deadline and a 512 MiB V8 old-space limit. These are process controls for
+trusted tools. They do not provide OS isolation for hostile projects.
+The Node executable digest and the ordered library and compiler digests
+must match the captured tools. The adapter identity hashes the ordered
+list of embedded module names and their lowercase SHA-256 values, each
+name and digest followed by LF.
+
+The [protocol](../src/project/protocol.mjs) uses W05 envelope keys and
+version 1.0. The `ProjectCheck` payload contains `mode` and the complete
+`snapshot` object. Its producer is the adapter digest. Its request ID
+hashes the ASCII family/version `ProjectCheck/1.0`, producer hex and
+payload digest hex separated by LF with no final LF. A response consists
+of exactly two canonical ASCII JSON documents separated by a single LF.
+Both echo the request ID and producer. `FrontendFacts` depends on the W05
+request ID. `EmitBundle` adds the digest of the facts payload.
+
+Keys are sorted. Integer fields use decimal strings. JS strings such as
+token text and messages use `{"utf16":"..."}` with four lowercase hex
+digits per code unit. Constant numbers use sixteen big-endian binary64
+hex digits. Wire output bytes are hex and become byte vectors in Rust.
+Advisory JSON records keep their wire representation. The Rust reader
+checks the frame and inventory but does not independently verify the
+compiler's binding or type judgments.
+
+Limits include the [W05 input bounds](snapshot.md#framing), 1 KiB of extra
+request framing, 16 MiB per response document, 4 MiB of total raw writes,
+16,384 syntax nodes per project and syntax depth 256.
+
+## Reproduce the comparison
+
+```sh
+cargo test --locked --lib project::
+cargo test --locked --test project_emit
+node --test test/project-*.test.mjs test/typescript-baselines.test.mjs
+```
+
+The [disk reference](../test/project/reference.mjs) uses fresh temporary
+projects and the stock compiler host. [Frozen expectations](../test/project/expected.json)
+cover 12 local cases and 66 ordered writes. The [comparison](../test/project-emit.test.mjs)
+checks all file bytes, source identities, order, diagnostics and skip
+status against separate compiler runs. The [upstream enum baseline
+review](../test/corpus/README.md#reconstruct-the-three-typescript-baselines-as-data)
+is an independent, static inspection of cached fixtures. The upstream
+runner has not been qualified or executed.
