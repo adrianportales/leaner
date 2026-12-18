@@ -130,7 +130,7 @@ incomplete check and say nothing about program termination.
 
 In ordinary `npm test` without Lean, the runtime build and Lean-dependent checks
 in claims, CLI verification, differential, enum, number-bitwise, number-compiler,
-number-differential, proof-audit, proofs, quota and vscode can be skipped.
+number-differential, proof-audit, proofs, quota, snapshot-lean and vscode can be skipped.
 The strict baseline sets `LEANER_REQUIRE_LEAN=1` and rejects any skip, empty
 selection, ignored test or missing required fixture suite.
 

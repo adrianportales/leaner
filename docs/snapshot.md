@@ -4,6 +4,43 @@ This is a closed inventory for one logical project root. It carries a
 declared build request and exact inputs. Compiler interpretation, executed
 module closure and proof evidence are later stages. Never execute inputs.
 
+## Capture and replay
+
+Call `leaner::project::ProjectSnapshot::capture(root, &request, producer)`
+with a [SnapshotRequest](../src/project/snapshot.rs). The caller declares
+the required files, probes, aliases, graph, config order, runtime paths,
+environment and tool identities. W05 does not discover compiler options,
+verify the installed tools or parse project configuration. The
+[Rust tests](../tests/snapshot.rs) show complete requests.
+
+Supply a stable directory with trusted ancestors. Acquisition rejects a
+linked root, symlinks, junctions, hard-linked files and inconsistent case
+even in shared directory components. Each input is read once. The host
+rechecks identity, size, modification time and lookup results before
+returning. This detects ordinary changes and assumes no hostile path swaps.
+The union of required paths and probes is limited to 256 paths, 1 MiB of
+raw input and 1,048,576 directory entries visited including rechecks.
+The encoded document must independently fit the framing limit below.
+
+`encode()` and `ProjectSnapshot::decode(bytes)` operate on complete
+documents. On either a captured or a decoded snapshot, `read(path)`
+returns recorded bytes for a file or logical alias, `Ok(None)` for an
+observed miss and `Err(ViewError::Policy)` for undeclared reads.
+The [Node reader](../src/project/decode.mjs) returns a frozen document.
+The [Lean reader](../Leaner/Check/Decode.lean) reports one decision per
+input when invoked with `lean --run`. Neither opens any paths named in
+the document.
+
+Run these checks from the repository root with Lean 4.19.0 on PATH and
+`LEANER_REQUIRE_LEAN=1`. The [fixture builder](../tests/w05/fixtures.mjs)
+compares all 31 documents without rewriting them.
+
+```sh
+cargo test --locked --test snapshot
+cargo test --locked --lib project::
+node --test test/snapshot.test.mjs test/snapshot-lean.test.mjs
+```
+
 ## Framing
 
 One document is one UTF-8 JSON object, no final newline. Maximum 1,048,576
@@ -51,9 +88,10 @@ are strictly increasing by the stated key, with no duplicates.
 | `tools` | `{adapter,compiler,host,libraries}` contains three digests and a nonempty list of `{digest,path}` sorted by library path. |
 
 The configs list covers exactly the config files. File IDs, alias IDs and
-missing paths form one namespace. No ID can be a proper directory prefix
-of another ID or differ from another ID only in ASCII case. Libraries
-occupy their own namespace. All JS text fields allow at most 4,096 units
+missing paths form one namespace. After ASCII case folding, no ID can
+equal another ID or be a proper directory prefix of it. Libraries
+occupy their own namespace with the same rules. The dependency array
+leaves room for 253 libraries. All JS text fields allow at most 4,096 units
 and environment names at most 128 bytes. Order matters for roots, edges
 and config chains. File kinds distinguish lock and metadata dependencies.
 There is no machine checkout prefix in an ID. Digests identify bytes and

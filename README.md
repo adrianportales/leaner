@@ -31,6 +31,13 @@ The [baseline guide](docs/baseline.md) explains how to compare two runs, investi
 failures and interpret the [proof audit](test/proofs/README.md). The
 [M0 checkpoint](docs/superpowers/plans/2026-12-16-m0.md) tracks results and open work.
 
+### Capture project inputs
+
+The opt-in Rust library can capture a declared set of project files and
+lookups for replay. See the [snapshot format and checks](docs/snapshot.md)
+and [M1 checkpoint](docs/superpowers/plans/2026-12-17-m1.md). The CLI still
+translates one TypeScript module at a time.
+
 ### VS Code integer conversions
 
 Leaner translates an [unmodified TypeScript module from VS Code](examples/vscode/uint.ts), including its numeric `const enum`. The [Lean proofs](examples/vscode/VSCodeProofs.lean) establish that `toUint8` always returns a byte and is idempotent. They also establish that `toUint32` returns a negative value exactly for inputs in the closed interval from 2,147,483,648 through 4,294,967,295. The [case study](examples/vscode/README.md) includes the source revision, proof statements, test results and reproduction steps.
