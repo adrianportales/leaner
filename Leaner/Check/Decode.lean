@@ -74,4 +74,228 @@ private def sha256 (input : ByteArray) : String := Id.run do
 #guard sha256 "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".toUTF8 ==
   "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
 
+open Lean
+
+private def check (b : Bool) : Except String Unit := if b then .ok () else .error "invalid field"
+
+def maxBytes := 1048576
+private def maxDepth := 8
+
+-- Bound nesting and collection sizes before entering the general JSON parser.
+-- No schema field can contain a JSON escape, literal number or non-ASCII byte.
+private def preflight (wire : String) : Bool := Id.run do
+  let mut quoted := false
+  let mut sizes : List Nat := []
+  for byte in wire.toUTF8.data do
+    let c := Char.ofNat byte.toNat
+    if c == '"' then
+      quoted := !quoted
+    else if quoted then
+      unless c.isAlphanum || "./_-".contains c do return false
+    else if c == '{' || c == '[' then
+      if sizes.length == maxDepth then return false
+      sizes := 1 :: sizes
+    else if c == '}' || c == ']' then
+      if sizes.isEmpty then return false
+      sizes := sizes.tail
+    else if c == ',' then
+      let n :: rest := sizes | return false
+      if n == 256 then return false
+      sizes := (n + 1) :: rest
+    else if c != ':' then
+      return false
+  return !quoted && sizes.isEmpty
+
+-- The JSON parser collapses duplicate keys, so require a byte-for-byte
+-- round trip in ascending key order. Preflight excludes escapable strings.
+private def render : Nat → Json → String
+  | _, .str s => "\"" ++ s ++ "\""
+  | n+1, .arr items => "[" ++ String.intercalate "," (items.toList.map (render n)) ++ "]"
+  | n+1, .obj fields =>
+    let entries := fields.fold (fun acc key v =>
+      ("\"" ++ key ++ "\":" ++ render n v) :: acc) []
+    "{" ++ String.intercalate "," entries.reverse ++ "}"
+  | _, _ => ""
+
+private def fields (j : Json) (expected : List String) : Except String Unit := do
+  let obj ← j.getObj?
+  check ((obj.fold (fun acc k _ => k :: acc) []).reverse == expected)
+
+private def text (j : Json) (name : String) : Except String String :=
+  (j.getObjValD name).getStr?
+
+private def items (j : Json) (name : String) : Except String (Array Json) :=
+  (j.getObjValD name).getArr?
+
+private def strings (j : Json) (name : String) : Except String (Array String) := do
+  (← items j name).mapM fun v => v.getStr?
+
+private def sorted (j : Json) (name : String) (keys : List String)
+    (byKey := "path") : Except String (Array Json) := do
+  let values ← items j name
+  let mut last := ""
+  for v in values do
+    fields v keys
+    let key ← text v byKey
+    check (last < key)
+    last := key
+  return values
+
+private def isHex (c : Char) : Bool := c.isDigit || ('a' ≤ c && c ≤ 'f')
+
+private def digest (j : Json) (name : String) : Except String String := do
+  let value ← text j name
+  check (value.length == 64 && value.all isHex)
+  return value
+
+private def jsText (j : Json) (name : String) : Except String String := do
+  let s ← text j name
+  check (s.length ≤ 16384 && s.length % 4 == 0 && s.all isHex)
+  return s
+
+private def checkFile (file : Json) : Except String Unit := do
+  let s ← text file "bytes"
+  check (s.length ≤ 131072 && s.length % 2 == 0 && s.all isHex)
+  let nibble := fun (b : UInt8) => if b ≤ 57 then b - 48 else b - 87
+  let hex := s.toUTF8
+  let mut raw := ByteArray.emptyWithCapacity (hex.size / 2)
+  for i in [:hex.size:2] do
+    raw := raw.push (16 * nibble hex[i]! + nibble hex[i+1]!)
+  check ((← digest file "digest") == sha256 raw)
+  let bom := s.startsWith "efbbbf"
+  check ((← text file "encoding") == (if bom then "utf8-bom" else "utf8"))
+  check (String.fromUTF8? raw).isSome
+
+private def validSegment (segment : String) : Bool := Id.run do
+  if segment.isEmpty || segment.endsWith "." then return false
+  let base := (segment.splitOn ".").headD "" |>.toLower
+  if ["con", "prn", "aux", "nul"].contains base then return false
+  if base.length == 4 && (base.startsWith "com" || base.startsWith "lpt") &&
+    "123456789".contains base.back then return false
+  return segment.all fun c => c.isAlphanum || "._-".contains c
+
+private def checkNamespace (ids : Array String) : Except String Unit := do
+  let mut seen : Std.HashSet String := {}
+  for id in ids do
+    check (id.length ≤ 240 && (id.splitOn "/").all validSegment)
+    check (!seen.contains id.toLower)
+    seen := seen.insert id.toLower
+  for id in seen do
+    let mut parent := ""
+    for c in id.toList do
+      if c == '/' then check (!seen.contains parent)
+      parent := parent.push c
+
+private def checkTools (envelope tools : Json) : Except String Unit := do
+  fields tools ["adapter", "compiler", "host", "libraries"]
+  let mut deps := #[← digest tools "adapter", ← digest tools "compiler", ← digest tools "host"]
+  let libraries ← sorted tools "libraries" ["digest", "path"]
+  check (!libraries.isEmpty)
+  let mut paths := #[]
+  for lib in libraries do
+    paths := paths.push (← text lib "path")
+    deps := deps.push (← digest lib "digest")
+  checkNamespace paths
+  check ((← strings envelope "dependencies") == deps)
+
+private def checkEdges (p : Json) (kinds : Std.HashMap String String) : Except String Unit := do
+  let roots ← strings p "roots"
+  check (roots.contains (← text p "entry"))
+  check ((Std.HashSet.ofArray roots).size == roots.size)
+  for root in roots do check (kinds.get? root == some "module")
+  let configs ← strings p "configs"
+  check ((Std.HashSet.ofArray configs).size == configs.size)
+  for cfg in configs do check (kinds.get? cfg == some "config")
+  for (path, kind) in kinds do
+    if kind == "config" then check (configs.contains path)
+  -- Module cycles are data. Only their endpoints and specifiers are checked.
+  for edge in ← items p "edges" do
+    fields edge ["from", "specifier", "to"]
+    check (kinds.get? (← text edge "from") == some "module")
+    check (kinds.get? (← text edge "to") == some "module")
+    check (!(← jsText edge "specifier").isEmpty)
+
+private def checkPaths (p : Json) : Except String Unit := do
+  let mut ids := #[]
+  let mut kinds : Std.HashMap String String := {}
+  for file in ← sorted p "files" ["bytes", "digest", "encoding", "kind", "path"] do
+    let path ← text file "path"
+    let kind ← text file "kind"
+    check (["module", "config", "lock", "package", "declaration"].contains kind)
+    checkFile file
+    kinds := kinds.insert path kind
+    ids := ids.push path
+  let mut aliases : Std.HashMap String String := {}
+  for alias in ← sorted p "aliases" ["path", "target"] do
+    let path ← text alias "path"
+    aliases := aliases.insert path (← text alias "target")
+    ids := ids.push path
+  for probe in ← sorted p "probes" ["path", "state"] do
+    let path ← text probe "path"
+    if kinds.contains path then
+      check ((← text probe "state") == "present")
+    else
+      check ((← text probe "state") == "missing")
+      ids := ids.push path
+  checkNamespace ids
+  -- Any alias chain still in the alias table after N steps must contain a cycle.
+  for (_, target) in aliases do
+    let mut path := target
+    for _ in [:aliases.size] do
+      let some next := aliases.get? path | break
+      path := next
+    check (kinds.contains path)
+  for binding in ← sorted p "runtime" ["path", "value"] do
+    let path ← text binding "path"
+    check (kinds.contains path || aliases.contains path)
+    let _ ← jsText binding "value"
+  checkEdges p kinds
+
+private def checkPayload (envelope p : Json) : Except String Unit := do
+  fields p ["aliases", "case", "configs", "edges", "entry", "environment", "files", "probes",
+    "profile", "roots", "runtime", "symlinks", "tools"]
+  check ((← text p "case") == "sensitive")
+  check ((← text p "profile") == "ts5.9.3-strict-es2022-esnext-bundler")
+  check ((← text p "symlinks") == "reject")
+  for binding in ← sorted p "environment" ["name", "value"] "name" do
+    let name ← text binding "name"
+    check (name.length ≤ 128 && !name.front.isDigit)
+    check (name.all fun c => c.isUpper || c.isDigit || c == '_')
+    let _ ← jsText binding "value"
+  checkTools envelope (p.getObjValD "tools")
+  checkPaths p
+
+/-- Decode exactly one canonical ProjectSnapshot/1.0 envelope or refuse it. -/
+def decode (bytes : ByteArray) : Except String Json := do
+  check (bytes.size ≤ maxBytes)
+  let some wire := String.fromUTF8? bytes | throw "invalid UTF8"
+  check (preflight wire)
+  let j ← Json.parse wire
+  check (wire == render maxDepth j)
+  fields j ["dependencies", "digest", "family", "length", "major", "minor", "payload", "producer", "request"]
+  check ((← text j "family") == "ProjectSnapshot")
+  check ((← text j "major") == "1" && (← text j "minor") == "0")
+  let p := j.getObjValD "payload"
+  let content := (render maxDepth p).toUTF8
+  check ((← text j "length") == toString content.size)
+  let producer ← digest j "producer"
+  let hash ← digest j "digest"
+  check ((← digest j "request") == sha256 ("ProjectSnapshot/1.0\n" ++ producer ++ "\n" ++ hash).toUTF8)
+  check (hash == sha256 content)
+  checkPayload j p
+  return j
+
 end Leaner.Check
+
+def main (args : List String) : IO UInt32 := do
+  if args.isEmpty then return 2
+  for path in args do
+    let bytes ← IO.FS.withFile path .read fun handle => do
+      let mut raw := ByteArray.empty
+      while raw.size ≤ Leaner.Check.maxBytes do
+        let block ← handle.read (min 65536 (Leaner.Check.maxBytes + 1 - raw.size)).toUSize
+        if block.isEmpty then break
+        raw := raw ++ block
+      return raw
+    IO.println (if (Leaner.Check.decode bytes).isOk then "accept" else "reject")
+  return 0
