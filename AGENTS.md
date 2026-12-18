@@ -15,8 +15,10 @@ and distinguish skipped, blocked and failed checks from passes.
 
 Read [the M0 checkpoint](docs/superpowers/plans/2026-12-16-m0.md) for baseline
 evidence. For project capture, resume from [the M1 checkpoint](docs/superpowers/plans/2026-12-17-m1.md).
-Use the W05 [snapshot contract](docs/snapshot.md) for W06. Keep project
-mode separate from the compatibility adapter.
+Use the W05 [snapshot contract](docs/snapshot.md) and W06 [project emit
+guide](docs/project-emit.md) when working on W07. Keep project mode
+separate from the compatibility adapter. Base runtime closure on actual
+emitted JS, including helper requests. Compiler edges describe source resolution.
 Record ownership, branch, verification commands, results, blockers and next
 steps there as work progresses. Keep machine-local paths and build outputs out
 of commits. Record evidence digests and identify the revision that was tested.
