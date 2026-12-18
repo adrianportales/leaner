@@ -47,8 +47,11 @@ function provenance(ts, original, transformed, path, text) {
     for (const helper of ts.getEmitHelpers(node) ?? []) {
       if (seen.has(helper.name)) continue;
       seen.add(helper.name);
-      helpers.push({ name: helper.name, scoped: helper.scoped,
-        dependencies: (helper.dependencies ?? []).map(h => h.name) });
+      helpers.push({
+        name: helper.name, scoped: helper.scoped, binding: helper.importName ?? null,
+        digest: typeof helper.text === 'string' ? sha256(helper.text) : null,
+        dependencies: (helper.dependencies ?? []).map(h => h.name),
+      });
     }
     ts.forEachChild(node, visit);
   }
@@ -57,7 +60,7 @@ function provenance(ts, original, transformed, path, text) {
   for (const node of transformed.statements) {
     const source = ts.getOriginalNode(node);
     const kinds = links.get(source) ?? [];
-    if (!ts.isNotEmittedStatement(node)) kinds.push(ts.SyntaxKind[node.kind]);
+    if (!ts.isNotEmittedStatement(node)) kinds.push(ts.Debug.formatSyntaxKind(node.kind));
     links.set(source, kinds);
   }
   const statements = original.statements.map(node => {
@@ -70,26 +73,39 @@ function provenance(ts, original, transformed, path, text) {
   // Record actual generated export spans separately. Even a type-only
   // source can generate a module marker with no runtime bindings.
   const generated = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const exports = [];
+  const exports = [], bindings = new Map();
   for (const node of generated.statements) {
-    if (!ts.isExportDeclaration(node) && !ts.isExportAssignment(node) &&
-        !node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
-    const names = [];
+    const declared = [];
     function binding(name) {
-      if (ts.isIdentifier(name)) names.push(name.text);
+      if (ts.isIdentifier(name)) declared.push(name.text);
       else for (const item of name.elements) if (!ts.isOmittedExpression(item)) binding(item.name);
     }
+    if (ts.isVariableStatement(node)) {
+      for (const d of node.declarationList.declarations) binding(d.name);
+    } else if (ts.isImportDeclaration(node) && node.importClause) {
+      const { name, namedBindings } = node.importClause;
+      if (name) binding(name);
+      if (namedBindings && ts.isNamespaceImport(namedBindings)) binding(namedBindings.name);
+      else if (namedBindings) for (const item of namedBindings.elements) binding(item.name);
+    } else if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
+      binding(node.name);
+    }
+    for (const name of declared) bindings.set(name, (bindings.get(name) ?? 0) + 1);
+    if (!ts.isExportDeclaration(node) && !ts.isExportAssignment(node) &&
+        !node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    const star = ts.isExportDeclaration(node) && !node.exportClause;
+    const names = [];
     if (ts.isExportAssignment(node) || node.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)) {
       names.push('default');
     } else if (ts.isExportDeclaration(node)) {
       const clause = node.exportClause;
-      if (!clause) names.push('*');
-      else if (ts.isNamespaceExport(clause)) names.push(clause.name.text);
-      else for (const item of clause.elements) names.push(item.name.text);
-    } else if (ts.isVariableStatement(node)) {
-      for (const d of node.declarationList.declarations) binding(d.name);
-    } else if (node.name) names.push(node.name.text);
-    exports.push({ start: node.getStart(generated), end: node.end, names });
+      if (clause && ts.isNamespaceExport(clause)) names.push(clause.name.text);
+      else if (clause) for (const item of clause.elements) names.push(item.name.text);
+    } else names.push(...declared);
+    exports.push({ start: node.getStart(generated), end: node.end, names, star });
+  }
+  for (const helper of helpers) {
+    helper.collision = !helper.scoped && (bindings.get(helper.binding) ?? 0) > 1;
   }
   return { path, source: relative(original.fileName), statements, exports, helpers };
 }
@@ -126,6 +142,7 @@ export function decideAdmission(bundle, facts) {
   if (facts.diagnostics.some(d => d.category === 'Error')) reasons.push('diagnostics');
   if (facts.gaps.length) reasons.push('unchecked');
   if (facts.edges?.some(e => e.to === null)) reasons.push('unresolved');
+  if (bundle.origins.some(o => o.helpers.some(h => h.collision))) reasons.push('helper-collision');
   if (bundle.emitSkipped) reasons.push('skipped');
   if (bundle.missing.length) reasons.push('incomplete');
   if (!bundle.outputs.some(o => o.kind === 'javascript')) reasons.push('no-executable');

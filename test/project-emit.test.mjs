@@ -78,8 +78,41 @@ test('sealed project writes, file order, maps and diagnostics agree with clean T
   const enumOrigin = name => runs.get(name).bundle.origins.find(o => o.source === 'dep.ts');
   assert.equal(enumOrigin('enum-erased').statements[0].status, 'erased');
   assert.equal(enumOrigin('enum-preserved').statements[0].status, 'emitted');
+  assert.deepEqual(enumOrigin('enum-preserved').statements[0].forms, ['VariableStatement', 'ExpressionStatement']);
   assert.deepEqual(enumOrigin('enum-preserved').exports[0].names, ['Flag']);
   assert.deepEqual(run(cases[0]), runs.get('strict'));
+});
+
+test('literal star exports stay distinct from export-all declarations', () => {
+  const item = cases.find(c => c.name === 'relative');
+  const result = run({ ...item, files: {
+    ...item.files, 'main.ts': 'const x = 1; export { x as "*" }; export * from "./dep.js";',
+  } });
+  const main = result.bundle.origins.find(o => o.source === 'main.ts');
+  assert.deepEqual(main.exports.map(e => [e.star, e.names]), [[false, ['*']], [true, []]]);
+});
+
+test('a declaration error retains partial JS writes without admitting the project', () => {
+  const item = { ...cases[0], files: { 'main.ts': 'export const a = new class { private x = 1; };' } };
+  const { bundle, facts } = run(item);
+  assert.ok(facts.diagnostics.some(d => d.phase === 'declaration' && d.code === 4094));
+  assert.deepEqual(bundle.outputs.map(o => o.path), ['dist/main.js.map', 'dist/main.js']);
+  assert.deepEqual(bundle.missing, ['dist/main.d.ts', 'dist/main.d.ts.map']);
+  assert.deepEqual(bundle.blockers, ['diagnostics', 'skipped', 'incomplete']);
+});
+
+test('an emitted helper colliding with a project binding blocks admission despite a clean source check', () => {
+  const item = { ...cases[0], files: {
+    'main.ts': 'declare function deco(...args:any[]): any; const __esDecorate = 1; @deco export class C {}',
+  } };
+  const { bundle, facts } = run(item);
+  assert.deepEqual(facts.diagnostics, []);
+  assert.deepEqual(bundle.blockers, ['helper-collision']);
+  const [helper] = bundle.origins[0].helpers;
+  assert.equal(helper.binding, '__esDecorate');
+  assert.equal(helper.collision, true);
+  assert.match(helper.digest, /^[a-f0-9]{64}$/);
+  assert.deepEqual(bundle.outputs.map(o => o.bytes), reference(item).outputs.map(o => o.bytes));
 });
 
 test('compiler helpers and suppressed checks are retained without running the output', () => {

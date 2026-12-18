@@ -320,6 +320,13 @@ fn validate_inventory(
     if facts.edges.iter().any(|e| e["to"].is_null()) {
         reasons.push("unresolved");
     }
+    if bundle.origins.iter().any(|origin| {
+        origin["helpers"]
+            .as_array()
+            .is_some_and(|helpers| helpers.iter().any(|helper| helper["collision"] == true))
+    }) {
+        reasons.push("helper-collision");
+    }
     if bundle.emit_skipped {
         reasons.push("skipped");
     }
