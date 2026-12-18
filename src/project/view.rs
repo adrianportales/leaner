@@ -223,6 +223,9 @@ impl FileView {
             }
         }
 
+        // A trailing slash or "/." makes Unix lstat follow the final link.
+        // Strip these lexically before checking the root itself.
+        let root: PathBuf = root.components().collect();
         let meta = root.symlink_metadata()?;
         if linked(&meta) || !meta.is_dir() {
             return Err(ViewError::Policy);
@@ -462,6 +465,25 @@ mod tests {
             FileView::capture(root, &paths[..17], &[]),
             Err(ViewError::Limit)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_symlink_roots_even_with_directory_suffixes() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("main.ts"), b"source").unwrap();
+        std::os::unix::fs::symlink(&root, dir.path().join("alias")).unwrap();
+
+        let capture = |name: &str| FileView::capture(&dir.path().join(name), &["main.ts"], &[]);
+        for name in ["root", "root/", "root/."] {
+            assert!(capture(name).is_ok());
+        }
+        assert_eq!(
+            ["alias", "alias/", "alias/."].map(|name| capture(name).err()),
+            [Some(ViewError::Policy); 3]
+        );
     }
 
     #[cfg(unix)]
