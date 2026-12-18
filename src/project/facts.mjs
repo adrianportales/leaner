@@ -17,7 +17,7 @@ function collectDiagnostics(ts, program, config, emit) {
   const options = program.getCompilerOptions();
   const category = d => ts.DiagnosticCategory[d.category];
   function chain(d, depth = 0) {
-    if (depth > 32) throw new Error('Diagnostic message chain too deep');
+    if (depth > 16) throw new Error('Diagnostic message chain too deep');
     return {
       category: category(d), code: d.code, message: d.messageText,
       next: (d.next ?? []).map(child => chain(child, depth + 1)),
@@ -75,18 +75,168 @@ function auditChecks(ts, file, options, gaps) {
   return pragmas.sort((a, b) => a.start - b.start);
 }
 
+// Index all syntax before asking about bindings, including references to
+// declarations later in the same file or in a cyclic import. A node ID is
+// local to its snapshot and file. Ties at one UTF-16 offset use source order.
+function indexSyntax(ts, file, kinds, records) {
+  const nodes = [], offsets = new Map();
+  function visit(node, depth, scope) {
+    if (depth > 256) throw new Error('FrontendFacts syntax depth limit');
+    if (records.size >= 16384) throw new Error('FrontendFacts syntax node limit');
+    const start = node === file ? 0 : node.getStart(file);
+    const end = node.end;
+    const kind = kinds[node.kind];
+    if (!kind || node.kind === ts.SyntaxKind.Unknown || records.has(node) ||
+        start < 0 || start > end || end > file.text.length) {
+      throw new Error('Invalid syntax at ' + fileId(file) + ':' + start);
+    }
+    const ordinal = offsets.get(start) ?? 0;
+    offsets.set(start, ordinal + 1);
+    const id = start + '.' + ordinal;
+    const row = { id, kind, start, end, children: [] };
+    if (scope) row.scope = scope;
+    if (ts.nodeIsMissing(node)) row.missing = true;
+    if (ts.isToken(node)) {
+      row.raw = file.text.slice(start, end);
+      if (typeof node.text === 'string') row.text = node.text;
+    }
+    if (typeof node.isTypeOnly === 'boolean') row.typeOnly = node.isTypeOnly;
+    if (typeof node.operator === 'number') {
+      const operator = ts.tokenToString(node.operator);
+      if (operator) row.operator = operator;
+    }
+    if (ts.isVariableDeclarationList(node)) {
+      const flags = node.flags & ts.NodeFlags.BlockScoped;
+      if (flags & ts.NodeFlags.Using) row.mode = flags === ts.NodeFlags.AwaitUsing ? 'await using' : 'using';
+      else row.mode = flags === ts.NodeFlags.Const ? 'const' : flags === ts.NodeFlags.Let ? 'let' : 'var';
+    }
+    nodes.push(row);
+    records.set(node, row);
+    // Lexical context is separate from the checker's binding for a use.
+    const childScope = ts.isBlockScope(node, node.parent) || ts.isClassLike(node) ? id : scope;
+    ts.forEachChild(node, child => {
+      row.children.push(visit(child, depth + 1, childScope));
+    });
+    return id;
+  }
+  visit(file, 0);
+  return nodes;
+}
+
+function advisory(ts, checker, node, reference) {
+  const data = {};
+  if (ts.isExpression(node)) {
+    data.type = checker.typeToString(checker.getTypeAtLocation(node), node);
+    const contextual = checker.getContextualType(node);
+    if (contextual) data.contextualType = checker.typeToString(contextual, node);
+  }
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+    const signature = checker.getResolvedSignature(node);
+    if (signature) {
+      data.signature = { text: checker.signatureToString(signature, node) };
+      const declaration = signature.getDeclaration();
+      if (declaration) data.signature.declaration = reference(declaration);
+    }
+  }
+  if (ts.isEnumMember(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const value = checker.getConstantValue(node);
+    if (typeof value === 'number') {
+      const bits = Buffer.alloc(8);
+      bits.writeDoubleBE(value);
+      data.constant = { binary64: bits.toString('hex') };
+    } else if (typeof value === 'string') {
+      data.constant = { string: value };
+    }
+  }
+  return data;
+}
+
+function collectBindings(ts, checker, files, records, kinds) {
+  const symbols = new Map();
+  const flags = ts.SymbolFlags;
+  function reference(declaration) {
+    const source = declaration.getSourceFile();
+    const file = fileId(source);
+    if (source.fileName.startsWith(root)) {
+      const row = records.get(declaration);
+      if (!row) throw new Error('Unindexed declaration in ' + file);
+      return { file, node: row.id };
+    }
+    // Libraries have their own byte identities, outside the project AST.
+    return { file, start: declaration.getStart(source), end: declaration.end, kind: kinds[declaration.kind] };
+  }
+  function binding(symbol, depth = 0) {
+    if (depth > 256) throw new Error('FrontendFacts alias depth limit');
+    const declarations = symbol?.getDeclarations();
+    if (!declarations?.length) return;
+    const first = reference(declarations[0]);
+    const anchor = first.node ?? (first.start + '-' + first.end);
+    // A parameter property can have two distinct bindings at one syntax
+    // position. Instantiated copies of the same binding share its key.
+    const id = first.file + ':' + anchor + (symbol.flags & flags.Property ? ':property' : '');
+    if (symbols.has(id)) return symbols.get(id);
+    const alias = !!(symbol.flags & flags.Alias);
+    const target = alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const spaces = [];
+    const meaning = checker.isUnknownSymbol(target) ? 0 : target.flags;
+    if (meaning & flags.Value && !(alias && checker.getTypeOnlyAliasDeclaration(symbol))) spaces.push('value');
+    if (meaning & flags.Type) spaces.push('type');
+    if (meaning & flags.Namespace) spaces.push('namespace');
+    const name = ts.isSourceFile(declarations[0]) ? first.file : symbol.getName();
+    const data = { id, name, spaces, declarations: declarations.map(reference) };
+    symbols.set(id, data);
+    if (alias) {
+      const immediate = binding(checker.getImmediateAliasedSymbol(symbol), depth + 1);
+      if (immediate) data.alias = immediate.id;
+      else data.unresolvedAlias = true;
+    }
+    return data;
+  }
+  for (const [node, row] of records) {
+    if (row.missing) continue;
+    if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || ts.isStringLiteralLike(node)) {
+      let symbol = checker.getSymbolAtLocation(node);
+      if (ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node) {
+        const property = binding(symbol);
+        if (property) row.property = property.id;
+        symbol = checker.getShorthandAssignmentValueSymbol(node.parent);
+      }
+      const resolved = binding(symbol);
+      if (resolved) row.symbol = resolved.id;
+    }
+    const facts = advisory(ts, checker, node, reference);
+    if (Object.keys(facts).length) row.advisory = facts;
+  }
+  for (const [file, row] of files) {
+    const module = checker.getSymbolAtLocation(file);
+    if (!module) continue;
+    for (const exported of checker.getExportsOfModule(module)) {
+      const entry = binding(exported);
+      if (entry) row.exports.push({ name: exported.getName(), symbol: entry.id, spaces: entry.spaces });
+    }
+  }
+  return [...symbols.values()];
+}
+
 export function collectFacts(ts, program, configDiagnostics = program.getConfigFileParsingDiagnostics(), emitDiagnostics = []) {
   const diagnostics = collectDiagnostics(ts, program, configDiagnostics, emitDiagnostics);
   const options = program.getCompilerOptions();
   const gaps = options.noCheck ? [{ kind: 'noCheck' }] : [];
-  const files = [];
+  // Prefer canonical names to reverse enum aliases like FirstStatement.
+  const kinds = [];
+  for (const [name, id] of Object.entries(ts.SyntaxKind)) {
+    if (typeof id === 'number') kinds[id] ??= name;
+  }
+  const files = new Map(), records = new Map();
   for (const file of program.getSourceFiles()) {
     const pragmas = auditChecks(ts, file, options, gaps);
     if (!file.fileName.startsWith(root)) continue;
-    files.push({
+    files.set(file, {
       file: fileId(file), goal: ts.isExternalModule(file) ? 'module' : 'script',
       declaration: file.isDeclarationFile, pragmas,
+      nodes: indexSyntax(ts, file, kinds, records), exports: [],
     });
   }
-  return { diagnostics, gaps, files, symbols: [] };
+  const symbols = collectBindings(ts, program.getTypeChecker(), files, records, kinds);
+  return { diagnostics, gaps, files: [...files.values()], symbols };
 }

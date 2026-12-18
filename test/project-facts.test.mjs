@@ -114,3 +114,108 @@ test('the parser distinguishes real suppression comments from JSX, regex and tem
   ]);
   assert.equal(gaps[0].start, source.lastIndexOf('// @ts-ignore'));
 });
+
+test('stable declaration links distinguish aliases, merged and shadowed names, and shorthand reads', () => {
+  const sources = {
+    'root.ts': [
+      "import { fn as first } from './dep.js';",
+      "export { fn as second, type Item } from './dep.js';",
+      'const x = parseInt("1");',
+      'function nested(x: number, parseInt: string) { return { x, parseInt }; }',
+      'export const value = first(x);',
+    ].join('\n'),
+    'dep.ts': [
+      'export interface Item { a: number }',
+      'export interface Item { b: number }',
+      'export function fn(x: number) { return x; }',
+    ].join('\n'),
+  };
+  const facts = capture(sources);
+  assert.deepEqual(facts, capture(sources));
+  assert.deepEqual(facts.diagnostics, []);
+  const { files, symbols } = facts;
+  const root = files.find(f => f.file === 'root.ts');
+  const dependency = files.find(f => f.file === 'dep.ts');
+  assert.equal(root.goal, 'module');
+  const bindings = new Map(symbols.map(s => [s.id, s]));
+  assert.equal(bindings.size, symbols.length);
+  const names = text => root.nodes.filter(n => n.kind === 'Identifier' && n.text === text);
+  const [outer, inner, shorthand, use] = names('x');
+  assert.notEqual(inner.symbol, outer.symbol);
+  assert.notEqual(inner.scope, outer.scope);
+  assert.equal(shorthand.symbol, inner.symbol);
+  assert.notEqual(shorthand.property, shorthand.symbol);
+  assert.equal(use.symbol, outer.symbol);
+  const [builtin, local, returned] = names('parseInt');
+  assert.equal(bindings.get(builtin.symbol).declarations[0].file, '/lib/lib.es5.d.ts');
+  assert.notEqual(local.symbol, builtin.symbol);
+  assert.equal(returned.symbol, local.symbol);
+  const first = bindings.get(names('first')[0].symbol);
+  const second = root.exports.find(e => e.name === 'second');
+  assert.deepEqual(second.spaces, ['value']);
+  assert.equal(bindings.get(second.symbol).alias, first.alias);
+  assert.equal(bindings.get(first.alias).declarations[0].file, 'dep.ts');
+  const item = root.exports.find(e => e.name === 'Item');
+  assert.deepEqual(item.spaces, ['type']);
+  const merged = bindings.get(bindings.get(item.symbol).alias);
+  assert.deepEqual(merged.declarations, dependency.nodes.filter(n => n.kind === 'InterfaceDeclaration')
+    .map(n => ({ file: 'dep.ts', node: n.id })));
+  for (const file of files) {
+    const byId = new Map(file.nodes.map(n => [n.id, n]));
+    assert.equal(byId.size, file.nodes.length);
+    for (const n of file.nodes) {
+      if (n.symbol) assert.ok(bindings.has(n.symbol));
+      const starts = n.children.map(id => byId.get(id).start);
+      assert.deepEqual(starts, starts.toSorted((a, b) => a - b));
+    }
+  }
+});
+
+test('advisory signatures, narrowing and enum constants retain source distinctions', () => {
+  const { diagnostics, files } = capture({
+    'main.ts': [
+      "import { E } from './flag.js';",
+      'function f(x: number): number;',
+      'function f(x: string): string;',
+      'function f(x: string | number) { return x; }',
+      'function g(x: string | number) { if (typeof x === "string") return f(x); }',
+      'const z = E.Zero, s = E.Text;',
+      'const escaped = { ["\\ud800"]: 0, \\u0061: 1 };',
+      'const lambda: (x: number) => number = p => p;',
+    ].join('\n'),
+    'flag.ts': 'export const enum E { Zero = -0, Text = "str" }',
+  });
+  assert.deepEqual(diagnostics, []);
+  const { nodes } = files.find(f => f.file === 'main.ts');
+  const call = nodes.find(n => n.kind === 'CallExpression');
+  const declarations = nodes.filter(n => n.kind === 'FunctionDeclaration');
+  assert.deepEqual(call.advisory.signature.declaration, { file: 'main.ts', node: declarations[1].id });
+  assert.equal(nodes.find(n => n.id === call.children.at(-1)).advisory.type, 'string');
+  assert.equal(nodes.find(n => n.kind === 'ArrowFunction').advisory.contextualType, '(x: number) => number');
+  const constants = nodes.filter(n => n.kind === 'PropertyAccessExpression').map(n => n.advisory.constant);
+  assert.deepEqual(constants, [{ binary64: '8000000000000000' }, { string: 'str' }]);
+  assert.equal(nodes.find(n => n.raw === '"\\ud800"').text, '\ud800');
+  assert.equal(nodes.find(n => n.raw === '\\u0061').text, 'a');
+});
+
+test('missing and omitted syntax remain visible and excessive syntax depth fails closed', () => {
+  const { files, diagnostics } = capture({ 'bad.ts': 'const a = [,]; const b = ;' });
+  assert.ok(diagnostics.some(d => d.phase === 'syntactic'));
+  assert.equal(files[0].goal, 'script');
+  assert.ok(files[0].nodes.some(n => n.missing));
+  assert.ok(files[0].nodes.some(n => n.kind === 'OmittedExpression'));
+  assert.throws(() => capture({ 'deep.ts': '!'.repeat(270) + 'false;' }), /syntax depth/i);
+});
+test('option and declaration errors remain distinct from emit and unresolved aliases', () => {
+  const invalid = capture({ 'main.ts': 'export const c = 1;' }, { declarationMap: true });
+  assert.deepEqual(invalid.diagnostics.map(d => [d.phase, d.code]), [['options', 5069]]);
+  const inaccessible = capture({
+    'main.ts': 'export const c = class { private x = 1 };',
+  }, { declaration: true });
+  assert.deepEqual(inaccessible.diagnostics.map(d => [d.phase, d.code]),
+    [['declaration', 4094], ['emit', 4094]]);
+  const unresolved = capture({ 'main.ts': "export { missing } from './missing.js';" });
+  assert.equal(unresolved.diagnostics[0].code, 2307);
+  assert.equal(unresolved.symbols[0].unresolvedAlias, true);
+  assert.deepEqual(unresolved.symbols[0].spaces, []);
+});
