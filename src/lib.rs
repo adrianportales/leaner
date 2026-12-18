@@ -4,11 +4,13 @@ mod ast;
 mod body;
 mod check;
 mod emit;
+mod evidence;
 mod expressions;
 mod ir;
 mod module;
 mod names;
 mod numbers;
+pub mod project;
 mod types;
 
 pub use ir::NumberMode;
