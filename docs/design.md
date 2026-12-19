@@ -112,13 +112,65 @@ per arithmetic operator. The correspondence between those layouts, their
 trees and ECMA-262 remains a modeling assumption. No general parser,
 compiler correctness or deployment guarantee follows.
 
-To run both fixture proofs with the pinned tools installed, set
+### Local execution
+
+The [local machine](../Leaner/Source/Local.lean) runs strict function bodies
+constructed as Lean syntax trees. Each [value](../Leaner/Source/Value.lean)
+has a tag for Boolean, BigInt, binary64 Number or `undefined`. A mutable
+binding can hold different types over its lifetime. Logical `&&` and `||`
+return the selected operand. The [arithmetic operators](../Leaner/Source/Operators.lean)
+raise `TypeError` when mixing BigInt and Number. Comparisons keep the exact
+values, so `9007199254740992 < 9007199254740993n` is true.
+
+Each [lexical environment](../Leaner/Source/Env.lean) reserves all its
+`let` and `const` bindings on block entry. Reading or writing a name before
+its declaration runs raises `ReferenceError`, even when an outer binding
+has the same name. Assigning to an initialized constant raises `TypeError`.
+The machine rejects duplicate declarations in a scope and misplaced
+`break` or `continue` before running the body.
+
+Branches and loop bodies have block scope. The machine supports `while`,
+`do ... while` and a `for` with one `let` binding and an assignment to that
+binding as the update. Normal completion and `continue` in a `for` copy the
+binding into a fresh iteration scope before the update. A `break`, return
+or exception skips the update. Expressions are side-effect-free and run
+within one step. The model assumes valid identifiers and excludes `var`,
+calls, closures, objects and labels.
+
+After building `Leaner.Source`, try the following in Lean.
+
+```lean
+import Leaner.Source
+open Leaner.Source.Local
+
+-- let i = 3n; while (i) { i = i - 1n; } return i;
+#eval (start (countdown 3)).map (machine.run 22)
+example (n : Nat) : Observes (countdown n) [.returned (.bigint 0)] :=
+  (countdown_exact n _).mpr rfl
+```
+
+The example returns `0n`. With 21 steps the machine retains a pending
+return. A caller can resume from that state. The [loop proofs](../Leaner/Source/Local/Proofs.lean)
+establish termination for every natural countdown and exclude every
+finite completion of `while (true) {}`. A step limit alone cannot establish
+divergence.
+
+The [compatibility proofs](../Leaner/Source/Local/Compatibility.lean) cover
+every typed BigInt body and Boolean negation. The [call theorems](../Leaner/Source.lean)
+relate their results to the existing checked module traces. The
+[local comparisons](../test/local-machine.test.mjs) pair hand-written trees
+with 24 strict JavaScript functions in Node. General source parsing and
+compiler translation correctness remain open.
+
+### Running the source checks
+
+To run the fixture proofs and local comparisons with the pinned tools installed, set
 `LEANER_REQUIRE_LEAN=1` and run the following from the repository root.
 
 ```sh
 cargo build --locked
 node test/build-runtime.mjs
-node --test test/claims.test.mjs test/bigint-machine.test.mjs
+node --test test/claims.test.mjs test/bigint-machine.test.mjs test/local-machine.test.mjs
 ```
 
 The [BigInt tests](../test/bigint-machine.test.mjs) extract `grant` from

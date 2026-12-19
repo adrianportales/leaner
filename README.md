@@ -78,6 +78,11 @@ of primitive bigints in its model. The [fixture proof](tests/claims/Grant.lean)
 covers the helper emitted in isolation. The full allocation loop remains
 outside the machine's byte grammar.
 
+The [local execution model](docs/design.md#local-execution) also runs Lean
+syntax trees with Booleans, BigInts, Numbers, mutable block bindings and
+loops. Lean proves that a BigInt countdown reaches zero for every nonnegative
+start. The compiler and byte checkers still accept their original subsets.
+
 After editing the TypeScript examples, run `npm run example` to rebuild the compiler, regenerate the Lean modules and rebuild their proofs. Keep your proofs in separate files. Run `npm run verify` to test, check the generated files for freshness, build the Lean project and audit proof dependencies.
 
 ## Translate a module
