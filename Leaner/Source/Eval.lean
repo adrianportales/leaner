@@ -1,5 +1,6 @@
 import Leaner.Source.Machine
 import Leaner.Source.Syntax
+import Leaner.Source.Value
 
 /-!
 Source semantics for the strict, single-export Boolean fragment of ECMA-262
@@ -57,7 +58,7 @@ def step (m : Module) : State → Option (List Event × State)
   | .call b k => some ([], .read ⟨m.parameter, b⟩ k)
   | .read cell k =>
     if m.operand = cell.name then some ([], .convert cell.value k) else none
-  | .convert b k => some ([], .logicalNot b k) -- ToBoolean on Boolean
+  | .convert b k => some ([], .logicalNot (Value.bool b).truthy k)
   | .logicalNot b k => some ([], .returnStmt (!b) k)
   | .returnStmt b k => some ([], .returning b k)
   | .returning b .callAgain => some ([.normal b], .call b .finish)
@@ -99,6 +100,6 @@ theorem two_calls (m : Module) (bound : m.operand = m.parameter) (b : Bool) :
     Executes m (.initialize m.name b)
       [.initialized, .resolved m.name, .normal (!b), .normal b] := by
   apply run_sound (n := 15)
-  simp [run, Machine.run, machine, step, bound]
+  simp [run, Machine.run, machine, step, bound, Value.truthy]
 
 end Leaner.Source

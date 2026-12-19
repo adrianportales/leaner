@@ -1,4 +1,5 @@
 import Leaner.Source.Machine
+import Leaner.Source.Value
 
 /-!
 Strict, import-free functions of two primitive BigInts. The expression sorts
@@ -8,20 +9,6 @@ two slots, no free names, and no writes after parameter instantiation.
 The caller provides sufficient resources for mathematical integer operations.
 -/
 namespace Leaner.Source.BigInt
-
-inductive Op where
-  | add | sub | mul | div | rem
-  deriving Repr, DecidableEq
-
-/-- ECMA-262 2025 §6.1.6.2. For divide and remainder a zero divisor
-produces a RangeError. Lean's default integer division would round down. -/
-def applyOp (op : Op) (x y : Int) : Except Unit Int :=
-  match op with
-  | .add => .ok (x + y)
-  | .sub => .ok (x - y)
-  | .mul => .ok (x * y)
-  | .div => if y = 0 then .error () else .ok (x.tdiv y)
-  | .rem => if y = 0 then .error () else .ok (x.tmod y)
 
 inductive Term where
   | first | second
