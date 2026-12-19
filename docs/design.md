@@ -80,6 +80,54 @@ Rust tests cover the library API, diagnostics, control flow, CLI file handling a
 
 The compiler, TypeScript parser and resolver, selected language semantics, Lean elaboration and kernel, and correspondence to the deployed artifact are in the trust boundary. A theorem can be true of a mistranslation. Testing cannot rule that out for every program. A different bundler, a caller that bypasses the input relation, or a changed numeric mode also requires renewed review.
 
+## JavaScript source machine
+
+The [Lean source model](../Leaner/Source.lean) is an experiment alongside
+the compiler. Its [shared runner](../Leaner/Source/Machine.lean) executes
+one transition at a time. A completed run witnesses a finite execution.
+Theorems establish that the complete trace is unique, that any finite
+execution can be replayed with enough steps, and that resuming from the
+residual state preserves the trace. Only `done` signals completion.
+
+The [Boolean machine](../Leaner/Source/Eval.lean) calls the same export
+twice. The [BigInt machine](../Leaner/Source/BigInt.lean) makes one call
+with two primitive BigInts represented by Lean integers. Both assume a
+fresh realm, a strict import-free module, an undefined receiver and enough
+resources. The BigInt grammar uses distinct expression types for integer
+terms and Boolean tests. It excludes mixed numeric types and coercions.
+
+BigInt operands evaluate left to right. Comparisons use `<=`, Boolean
+`||` skips its right side on success, and an early return skips the
+remaining body. Addition, subtraction and multiplication are exact.
+Division truncates toward zero and remainder follows the dividend's sign.
+Division or remainder by zero drops the pending computation and reports
+`rangeError` at the call boundary. The model observes the exception kind
+only. The CLI still rejects BigInt division and remainder.
+
+The [trace theorem](../Leaner/Source/BigInt/Proofs.lean) relates every
+typed BigInt body to a recursive evaluator. Both definitions share the
+integer primitives. The [byte checker](../Leaner/Source/BigInt/Check.lean)
+admits only six exact UTF-8 layouts, the isolated grant and one function
+per arithmetic operator. The correspondence between those layouts, their
+trees and ECMA-262 remains a modeling assumption. No general parser,
+compiler correctness or deployment guarantee follows.
+
+To run both fixture proofs with the pinned tools installed, set
+`LEANER_REQUIRE_LEAN=1` and run the following from the repository root.
+
+```sh
+cargo build --locked
+node test/build-runtime.mjs
+node --test test/claims.test.mjs test/bigint-machine.test.mjs
+```
+
+The [BigInt tests](../test/bigint-machine.test.mjs) extract `grant` from
+the quota example and compare the isolated TypeScript emit with the pinned
+JS bytes before running them in Node. Lean checks the machine and the
+generated helper against the same mathematical policy. The test also
+checks that the isolated definition equals the one in the generated Quota
+module. The arithmetic comparisons with Node cover concrete inputs.
+
 ## Evolution toward stronger guarantees
 
 1. **Make the source semantics executable in Lean.** Define a small typed source AST with lexical bindings, evaluation order, structured outcomes and a fuel-independent semantics for terminating folds. Pin a serialization format with source spans and validate it independently. Keep the trusted mapping from a TypeScript parse tree to this AST small and reviewable.

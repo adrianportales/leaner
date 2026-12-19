@@ -72,6 +72,12 @@ theorem allocate_bounds (available : Int) (requests : List Request)
 
 The theorem covers all finite request lists and all nonnegative budgets in the model. It gives no fairness guarantee. An allocator that always returns zero would also satisfy this bound. The differential tests check actual results on concrete inputs.
 
+For the individual `grant` helper, the [JavaScript source machine](docs/design.md#javascript-source-machine)
+also checks the exact result `max(0, min(available, requested))` for all pairs
+of primitive bigints in its model. The [fixture proof](tests/claims/Grant.lean)
+covers the helper emitted in isolation. The full allocation loop remains
+outside the machine's byte grammar.
+
 After editing the TypeScript examples, run `npm run example` to rebuild the compiler, regenerate the Lean modules and rebuild their proofs. Keep your proofs in separate files. Run `npm run verify` to test, check the generated files for freshness, build the Lean project and audit proof dependencies.
 
 ## Translate a module
