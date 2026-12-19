@@ -1,0 +1,203 @@
+import Leaner.Source.Machine
+import Leaner.Source.Env
+import Leaner.Source.Operators
+
+/-!
+Strict function bodies with primitive locals only. Expressions have no writes,
+calls or loops, so one machine step may evaluate a whole expression. Statements
+and loop back edges use the resumable machine. No source text parser is assumed.
+-/
+namespace Leaner.Source.Local
+
+inductive Expr where
+  | lit (v : Value)
+  | read (name : String)
+  | negated (e : Expr)
+  | bin (op : BinOp) (left right : Expr)
+  | andThen (left right : Expr)
+  | orElse (left right : Expr)
+  | choose (test yes no : Expr)
+  deriving Repr, DecidableEq
+
+/-- Arithmetic operands evaluate left to right. Logical operators short
+circuit and preserve the selected operand, including its original type. -/
+def Expr.eval (env : Env) : Expr → Except Fault Value
+  | .lit v => .ok v
+  | .read name => env.read name
+  | .negated e => do return .bool (!(← e.eval env).truthy)
+  | .bin op l r => do
+    let x ← l.eval env
+    let y ← r.eval env
+    binary op x y
+  | .andThen l r => do
+    let x ← l.eval env
+    if x.truthy then r.eval env else return x
+  | .orElse l r => do
+    let x ← l.eval env
+    if x.truthy then return x else r.eval env
+  | .choose g y n => do
+    if (← g.eval env).truthy then y.eval env else n.eval env
+
+/-- Each branch and loop body denotes a braced statement list.
+For `forLet`, the update is an assignment to the header binding. -/
+inductive Stmt where
+  | skip
+  | declare (name : String) (writable : Bool) (init : Expr)
+  | assign (name : String) (value : Expr)
+  | seq (first rest : Stmt)
+  | block (body : Stmt)
+  | branch (guard : Expr) (yes no : Stmt)
+  | whileDo (guard : Expr) (body : Stmt)
+  | doWhile (body : Stmt) (guard : Expr)
+  | forLet (name : String) (init guard update : Expr) (body : Stmt)
+  | breakLoop
+  | continueLoop
+  | ret (value : Expr)
+  deriving Repr, DecidableEq
+
+/-- Instantiate the whole lexical scope before its first statement.
+Declarations nested inside another block belong to its own frame. -/
+def Stmt.bindings : Stmt → List (String × Bool)
+  | .declare n w _ => [(n, w)]
+  | .seq l r => l.bindings ++ r.bindings
+  | _ => []
+
+/-- Check early errors even in unreachable statements. Names in the tree
+are assumed to be syntactically valid strict identifiers. -/
+def Stmt.valid (inLoop : Bool) : Stmt → Bool
+  | .seq l r =>
+    decide (((l.bindings ++ r.bindings).map Prod.fst).Nodup) &&
+      l.valid inLoop && r.valid inLoop
+  | .block b => b.valid inLoop
+  | .branch _ y n => y.valid inLoop && n.valid inLoop
+  | .whileDo _ b | .doWhile b _ | .forLet _ _ _ _ b => b.valid true
+  | .breakLoop | .continueLoop => inLoop
+  | _ => true
+
+inductive Completion where
+  | normal
+  | returned (v : Value)
+  | thrown (fault : Fault)
+  | breaking
+  | continuing
+  deriving Repr, DecidableEq
+
+inductive Event where
+  | returned (v : Value)
+  | threw (fault : Fault)
+  deriving Repr, DecidableEq
+
+abbrev Update := Option (String × Expr)
+
+inductive Kont where
+  | halt
+  | next (rest : Stmt) (k : Kont)
+  | scope (k : Kont)
+  | iteration (guard : Expr) (body : Stmt) (update : Update) (k : Kont)
+  deriving Repr, DecidableEq
+
+inductive State where
+  | exec (env : Env) (s : Stmt) (k : Kont)
+  | guard (env : Env) (test : Expr) (body : Stmt) (update : Update) (k : Kont)
+  | unwind (env : Env) (c : Completion) (k : Kont)
+  | done
+  deriving Repr, DecidableEq
+
+def enter (env : Env) (s : Stmt) (k : Kont) : State :=
+  .exec (env.enter s.bindings) s (.scope k)
+
+def start (s : Stmt) : Option State :=
+  if s.valid false then some (enter .empty s .halt) else none
+
+private def change (env : Env) (k : Kont) (action : Except Fault Env) : State :=
+  match action with
+  | .ok updated => .unwind updated .normal k
+  | .error f => .unwind env (.thrown f) k
+
+private def execute (env : Env) (k : Kont) : Stmt → State
+  | .skip => .unwind env .normal k
+  | .declare name _ e => change env k (do env.init name (← e.eval env))
+  | .assign name e => change env k (do env.write name (← e.eval env))
+  | .seq s rest => .exec env s (.next rest k)
+  | .block body => enter env body k
+  | .branch g y n =>
+    match g.eval env with
+    | .ok v => enter env (if v.truthy then y else n) k
+    | .error f => .unwind env (.thrown f) k
+  | .whileDo g body => .guard env g body none k
+  | .doWhile body g => enter env body (.iteration g body none k)
+  | .forLet name init g update body =>
+    let localEnv := env.enter [(name, true)]
+    match (do localEnv.init name (← init.eval localEnv)) with
+    | .ok frame => .guard frame g body (some (name, update)) (.scope k)
+    | .error f => .unwind env (.thrown f) k
+  | .breakLoop => .unwind env .breaking k
+  | .continueLoop => .unwind env .continuing k
+  | .ret e =>
+    match e.eval env with
+    | .ok v => .unwind env (.returned v) k
+    | .error f => .unwind env (.thrown f) k
+
+/-- Refresh the loop cell before the update. The body frame has already
+been removed, so updates see the header variable and surviving outer writes. -/
+private def advance (env : Env) : Update → Except Fault Env
+  | none => .ok env
+  | some (name, update) => do
+    let value ← env.read name
+    let fresh ← (env.leave.enter [(name, true)]).init name value
+    fresh.write name (← update.eval fresh)
+
+private def silent (s : State) : Option (List Event × State) := some ([], s)
+
+def step : State → Option (List Event × State)
+  | .exec env s k => silent (execute env k s)
+  | .guard env g body update k =>
+    match g.eval env with
+    | .error f => silent (.unwind env (.thrown f) k)
+    | .ok v =>
+      if v.truthy then silent (enter env body (.iteration g body update k))
+      else silent (.unwind env .normal k)
+  | .unwind env c (.scope k) => silent (.unwind env.leave c k)
+  | .unwind env .normal (.next rest k) => silent (.exec env rest k)
+  | .unwind env c (.next _ k) => silent (.unwind env c k)
+  | .unwind env c (.iteration g body update k) =>
+    match c with
+    | .normal | .continuing =>
+      match advance env update with
+      | .ok frame => silent (.guard frame g body update k)
+      | .error f => silent (.unwind env (.thrown f) k)
+    | .breaking => silent (.unwind env .normal k)
+    | .returned _ | .thrown _ => silent (.unwind env c k)
+  | .unwind _ .normal .halt => some ([.returned .undefined], .done)
+  | .unwind _ (.returned v) .halt => some ([.returned v], .done)
+  | .unwind _ (.thrown f) .halt => some ([.threw f], .done)
+  | .unwind _ .breaking .halt | .unwind _ .continuing .halt | .done => none
+
+def machine : Machine State Event := ⟨step, .done, rfl⟩
+
+/-- Rejection by static checks is distinct from every runtime completion. -/
+def Observes (s : Stmt) (xs : List Event) : Prop :=
+  ∃ initial, start s = some initial ∧ machine.Executes initial xs
+
+theorem Observes.unique {s : Stmt} {xs ys : List Event}
+    (left : Observes s xs) (right : Observes s ys) : xs = ys := by
+  obtain ⟨i, hi, h⟩ := left
+  obtain ⟨j, hj, h'⟩ := right
+  rw [hi] at hj
+  cases hj
+  exact h.unique h'
+
+theorem observes_iff (s : Stmt) (xs : List Event) :
+    Observes s xs ↔ ∃ n, (start s).map (machine.run n) = some (xs, .done) := by
+  constructor
+  · rintro ⟨i, hi, h⟩
+    obtain ⟨n, replay⟩ := h.replay
+    exact ⟨n, by rw [hi]; exact congrArg some (replay 0)⟩
+  · rintro ⟨n, h⟩
+    cases he : start s with
+    | none => simp [he] at h
+    | some i =>
+      rw [he] at h
+      exact ⟨i, he, Machine.run_sound (Option.some.inj h)⟩
+
+end Leaner.Source.Local
