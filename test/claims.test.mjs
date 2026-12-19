@@ -119,3 +119,16 @@ test('Lean checks only generated-definition results for the two calls', t => {
   ]);
   verify(t, [lean, ...examples].join('\n'));
 });
+
+test('the strict source machine agrees with the generated function on the pinned JS bytes', t => {
+  const bytes = readFileSync(new URL('../tests/claims/Boolean.js', import.meta.url));
+  assert.equal(digest(bytes), claim.dependencies.moduleSha256);
+  const lean = translate(source, { namespace: 'Boolean', numbers: 'js' });
+  assert.equal(digest(lean), claim.dependencies.targetSha256);
+  const log = verify(t, [
+    'import Leaner.Source', lean,
+    'def jsBytes : List UInt8 := [' + bytes.join(',') + ']',
+    fixture('Boolean.lean'),
+  ].join('\n'));
+  if (log !== null) assert.equal(log.trim(), "'modeled_calls' depends on axioms: [propext, Quot.sound]");
+});

@@ -13,6 +13,6 @@ assert.ifError(probe.error);
 assert.equal(probe.status, 0, probe.stdout + probe.stderr);
 
 const lake = join(dirname(lean), 'lake');
-const build = spawnSync(lake, ['build', 'Leaner.Runtime.Number'], { ...options, stdio: 'inherit' });
+const build = spawnSync(lake, ['build', 'Leaner.Runtime.Number', 'Leaner.Source'], { ...options, stdio: 'inherit' });
 assert.ifError(build.error);
 assert.equal(build.status, 0, 'Lake failed to build the Leaner runtime');
