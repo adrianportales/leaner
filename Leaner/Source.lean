@@ -1,5 +1,6 @@
 import Leaner.Source.Check
 import Leaner.Source.Eval
+import Leaner.Source.BigInt.Check
 
 namespace Leaner.Source
 
