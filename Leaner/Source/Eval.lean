@@ -1,3 +1,4 @@
+import Leaner.Source.Machine
 import Leaner.Source.Syntax
 
 /-!
@@ -63,79 +64,41 @@ def step (m : Module) : State → Option (List Event × State)
   | .returning b .finish => some ([.normal b], .done)
   | .done => none
 
-/-- Complete finite execution, independent of the runner's step budget. -/
-inductive Executes (m : Module) : State → List Event → Prop where
-  | done : Executes m .done []
-  | next {s t events rest} (edge : step m s = some (events, t))
-      (tail : Executes m t rest) : Executes m s (events ++ rest)
+/-- Instantiate the shared runner with the strict Boolean call protocol. -/
+def machine (m : Module) : Machine State Event := ⟨step m, .done, rfl⟩
+
+abbrev Executes (m : Module) := Machine.Executes (machine m)
+
+theorem Executes.done {m : Module} : Executes m .done [] :=
+  Machine.Executes.done
+
+theorem Executes.next {m : Module} {s t : State} {events rest : List Event}
+    (edge : step m s = some (events, t)) (tail : Executes m t rest) :
+    Executes m s (events ++ rest) :=
+  Machine.Executes.next edge tail
 
 theorem Executes.unique {m : Module} {s : State} {xs ys : List Event}
-    (left : Executes m s xs) (right : Executes m s ys) : xs = ys := by
-  induction left generalizing ys with
-  | done =>
-    cases right with
-    | done => rfl
-    | next edge _ => contradiction
-  | next edge _ ih =>
-    cases right with
-    | done => contradiction
-    | next edge' tail =>
-      rw [edge] at edge'
-      cases edge'
-      rw [ih tail]
+    (left : Executes m s xs) (right : Executes m s ys) : xs = ys :=
+  Machine.Executes.unique left right
 
-/-- The residual state distinguishes completion from budget exhaustion.
-At a stuck state even additional fuel cannot produce a successful trace. -/
-def run (m : Module) : Nat → State → List Event × State
-  | 0, s => ([], s)
-  | fuel + 1, s =>
-    match step m s with
-    | none => ([], s)
-    | some (events, t) =>
-      let (rest, u) := run m fuel t
-      (events ++ rest, u)
+abbrev run (m : Module) := Machine.run (machine m)
 
 theorem run_add (m : Module) (n k : Nat) (s : State) :
     run m (n + k) s =
       let (xs, t) := run m n s
       let (ys, u) := run m k t
-      (xs ++ ys, u) := by
-  induction n generalizing s with
-  | zero => simp [run]
-  | succ n ih =>
-    rw [Nat.succ_add]
-    cases h : step m s with
-    | none => cases k <;> simp [run, h]
-    | some p =>
-      obtain ⟨events, t⟩ := p
-      simp [run, h, ih t, List.append_assoc]
+      (xs ++ ys, u) :=
+  Machine.run_add (machine m) n k s
 
 theorem run_sound {m : Module} {n : Nat} {s : State} {xs : List Event}
-    (h : run m n s = (xs, .done)) : Executes m s xs := by
-  induction n generalizing s xs with
-  | zero =>
-    simp [run] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact .done
-  | succ n ih =>
-    cases edge : step m s with
-    | none =>
-      simp [run, edge] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact .done
-    | some p =>
-      obtain ⟨events, t⟩ := p
-      generalize hu : run m n t = result
-      obtain ⟨rest, u⟩ := result
-      simp [run, edge, hu] at h
-      obtain ⟨rfl, rfl⟩ := h
-      exact .next edge (ih hu)
+    (h : run m n s = (xs, .done)) : Executes m s xs :=
+  Machine.run_sound h
 
 /-- Three module transitions followed by six transitions per call. -/
 theorem two_calls (m : Module) (bound : m.operand = m.parameter) (b : Bool) :
     Executes m (.initialize m.name b)
       [.initialized, .resolved m.name, .normal (!b), .normal b] := by
   apply run_sound (n := 15)
-  simp [run, step, bound]
+  simp [run, Machine.run, machine, step, bound]
 
 end Leaner.Source
