@@ -14,6 +14,8 @@
     "baseline:latency": "node test/baseline/latency.mjs",
     "test": "cargo test --locked && npm run build && node test/build-runtime.mjs && node --test test/*.test.mjs",
     "test:node-buffer": "npm run build && lake build Leaner.Runtime.Number && lake env node --test test/node-buffer.test.mjs",
+    "test:test262": "npm run build && lake build Leaner.Source.Local && lake env node --test test/test262.test.mjs test/test262-reference.test.mjs",
+    "test:test262:reference": "node test/test262/extract.mjs target/corpus-cache && node test/test262/reference.mjs target/corpus-cache",
     "example:quota": "cargo run --locked -- --verify --namespace Quota examples/Quota.ts -o examples/Quota.lean",
     "example:numbers": "cargo run --locked -- --verify --namespace Numbers examples/Numbers.ts -o examples/Numbers.lean",
     "example:vscode": "cargo run --locked -- --verify --namespace VSCode examples/vscode/uint.ts -o examples/vscode/VSCodeUInt.lean",
