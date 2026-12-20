@@ -161,5 +161,6 @@ The synchronous library returns `Result<String, Vec<Diagnostic>>`. The `numbers`
 
 - `cargo test --locked` runs Rust unit, integration and documentation tests, including exact regeneration of all three examples. Run `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` for style and lint checks.
 - `npm test` runs the Rust tests, builds the CLI and runs the Node compatibility and differential tests against it. Lean-dependent checks skip if Lean is absent. Set `LEANER_REQUIRE_LEAN=1` to make a missing Lean executable fail the suite.
+- `npm run test:node-buffer` checks [72 numeric assertions from Node.js](test/node-buffer/README.md) against native Buffer reads and Leaner-generated arithmetic. The fixtures run offline.
 - `npm run verify` also requires Lean and Lake. CI runs this command with Lean required.
 - [Compiler design](docs/design.md) explains the translation, the trust boundary, and the next steps toward a checked runtime and compiler.
