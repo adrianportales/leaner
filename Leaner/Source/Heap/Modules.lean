@@ -17,6 +17,131 @@ private def phase (index pc : Nat) (scope : Lexical) : Eval Lexical := do
   discard <| askValue (.enterUser { index, pc, scope })
   return (← world).moduleScope
 
+private def state (i : Nat) : Eval ModuleState := do
+  atIndex (← world).moduleStates i
+
+private def save (i : Nat) (s : ModuleState) : Eval Unit :=
+  editWorld fun w => { w with moduleStates := w.moduleStates.setIfInBounds i s }
+
+private def finish (i : Nat) (result : Except Val Val) : Eval Unit := do
+  let status := match result with
+    | .ok _ => ModuleStatus.done
+    | .error e => .failed e
+  save i { (← state i) with status, pending := [] }
+
+/-- Start a ready module. Only a body containing top-level await adds
+a completion job. Synchronous ancestors run directly in dependency order. -/
+private def execute (i : Nat) : Eval Unit := do
+  let m ← atIndex (← program).modules i
+  let scope ← atIndex (← world).moduleEnvs i
+  let f : Frame := { index := i, pc := m.evaluate, scope }
+  save i { (← state i) with status := .running, pending := [] }
+  if m.hasTLA then
+    let promise ← AsyncTasks.start f
+    Promises.subscribe (← requireObject promise) (.moduleBody i)
+  else
+    finish i (← Promises.capture (askValue (.enterUser f)))
+
+/-- All pending edges point to an earlier entry in evaluationOrder.
+Consequently a single forward scan also releases transitively ready
+synchronous ancestors in the specified async evaluation order. -/
+private def release (i : Nat) : Eval Unit := do
+  let s ← state i
+  if s.status != .waiting then return
+  let mut pending := false
+  for j in s.pending do
+    match (← state j).status with
+    | .done => pure ()
+    | .failed e => return ← finish i (.error e)
+    | _ => pending := true
+  if !pending then execute i
+
+def complete (i : Nat) (result : Except Val Val) : Eval Unit := do
+  if (← state i).status != .running then return
+  finish i result
+  for j in (← world).evaluationOrder do release j
+
+private inductive Visit where
+  | enter (index : Nat)
+  | edge (parent child : Nat)
+  | exit (index : Nat)
+
+/-- Edges to an unfinished ancestor are cycle back-edges. A completed
+component is represented by its root, even if the imported member
+itself executed synchronously. -/
+private def dependency (parent child : Nat) : Eval Unit := do
+  let s ← state parent
+  let target ← state child
+  let root := target.root.getD child
+  let needed ← state root
+  let low := if target.root.isNone then min s.low target.low else s.low
+  match needed.status with
+  | .failed e => abrupt (.thrown e)
+  | .running | .waiting => save parent { s with low, pending := root :: s.pending }
+  | _ => save parent { s with low }
+
+private def exit (i : Nat) (active : List Nat) : Eval (List Nat) := do
+  let s ← state i
+  editWorld fun w => { w with evaluationOrder := w.evaluationOrder.push i }
+  if s.pending.isEmpty then
+    execute i
+    if let .failed e := (← state i).status then abrupt (.thrown e)
+  else
+    save i { s with status := .waiting }
+  if s.dfs != s.low then return active
+  let mut rest := active
+  for j in active do
+    save j { (← state j) with root := some i }
+    rest := rest.drop 1
+    if i == j then return rest
+  block "invalid module component"
+
+/-- Explicit depth-first evaluation permits independent sibling modules
+to start while earlier siblings await. Each file is entered at most
+once. Each dependency contributes two additional work items. -/
+private def evaluate (entry : Nat) : Eval Unit := do
+  let p ← program
+  let bound := p.modules.foldl (fun n m => n + 1 + 2 * m.requests.length) 2
+  let mut todo := [Visit.enter entry]
+  let mut active := []
+  let mut index := 0
+  for _ in steps bound do
+    let item :: rest := todo | return
+    todo := rest
+    match item with
+    | .enter i =>
+      if (← state i).status == .linked then
+        save i { status := .visiting, dfs := index, low := index }
+        active := i :: active
+        index := index + 1
+        todo := .exit i :: todo
+        let m ← atIndex p.modules i
+        for j in m.requests.reverse do todo := .enter j :: .edge i j :: todo
+    | _ =>
+      let result ← Promises.capture (do
+        match item with
+        | .edge i j => dependency i j; return active
+        | .exit i => exit i active
+        | _ => block "invalid module evaluation step")
+      match result with
+      | .ok stack => active := stack
+      | .error e =>
+        for i in active do
+          save i { (← state i) with status := .failed e, root := some i, pending := [] }
+        return
+  block "module traversal limit"
+
+private def awaitEvaluation (index : Nat) : Eval Val := do
+  match (← state index).status with
+  | .done => return .undefined
+  | .failed e => abrupt (.thrown e)
+  | _ =>
+    AsyncTasks.drain
+    match (← state index).status with
+    | .done => return .undefined
+    | .failed e => abrupt (.thrown e)
+    | _ => block "pending top-level await without scheduled jobs"
+
 def instantiate : Eval Val := do
   let p ← program
   let tag ← wellKnown "toStringTag"
@@ -46,12 +171,12 @@ def instantiate : Eval Val := do
   editWorld fun w => { w with moduleEnvs := scopes, namespaces := spaces }
   for (m, i) in p.modules.toList.zipIdx do
     discard <| phase i m.hoist (← atIndex scopes i)
-  for i in p.order do
-    let m ← atIndex p.modules i
-    discard <| phase i m.evaluate (← atIndex scopes i)
   let entry ← atIndex scopes 0
-  editWorld fun w => { w with moduleScope := entry }
-  return .undefined
+  editWorld fun w => { w with
+    moduleScope := entry
+    moduleStates := Array.replicate p.modules.size {}, evaluationOrder := #[] }
+  evaluate 0
+  awaitEvaluation 0
 
 def meta (file : Nat) : Eval Val := do
   if let some id := (← world).metaObjects.lookup file then return .obj id

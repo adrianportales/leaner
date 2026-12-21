@@ -43,6 +43,7 @@ struct Builder<'a, 'b> {
     jobs: &'b mut Vec<Job<'a>>,
     file: usize,
     allow_await: bool,
+    uses_await: bool,
     async_generator: bool,
     ops: Vec<Op>,
     labels: Vec<Option<usize>>,
@@ -173,6 +174,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             jobs,
             file,
             allow_await: false,
+            uses_await: false,
             async_generator: false,
             ops: vec![],
             labels: vec![],
@@ -302,10 +304,14 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
         self_name: None,
     }];
     let mut bodies = vec![];
+    let mut async_main = false;
     while bodies.len() < jobs.len() {
         let job = jobs[bodies.len()].clone();
         let mut builder = Builder::new(&mut jobs, 0);
         builder.body(&job)?;
+        if bodies.is_empty() {
+            async_main = builder.uses_await;
+        }
         bodies.push(builder.finish(&job));
     }
     let identity = format!("-- ECMAScript module SHA-256: {:x}", Sha256::digest(source));
@@ -315,7 +321,11 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
         &bodies,
         &exports,
         &source_literal(source),
-        "",
+        if async_main {
+            ", asyncMain := true"
+        } else {
+            ""
+        },
     ))
 }
 
@@ -325,6 +335,7 @@ pub(super) struct ModuleInput<'a> {
     pub root: Node<'a>,
     pub path: &'a str,
     pub source: &'a str,
+    pub requests: Vec<usize>,
     pub spaces: Vec<(String, usize)>,
     pub imports: Vec<Resolved>,
     pub exports: Vec<Resolved>,
@@ -339,7 +350,7 @@ fn resolved_names(names: &[Resolved]) -> String {
 }
 
 impl ModuleInput<'_> {
-    fn record(&self, (hoist, evaluate): (usize, usize)) -> String {
+    fn record(&self, (hoist, evaluate): (usize, usize), has_tla: bool) -> String {
         let spaces = self
             .spaces
             .iter()
@@ -347,8 +358,9 @@ impl ModuleInput<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "{{ path := {}, hoist := {hoist}, evaluate := {evaluate}, spaces := [{spaces}], imports := [{}], exports := [{}] }}",
+            "{{ path := {}, hoist := {hoist}, evaluate := {evaluate}, requests := {:?}, hasTLA := {has_tla}, spaces := [{spaces}], imports := [{}], exports := [{}] }}",
             quote(self.path),
+            self.requests,
             resolved_names(&self.imports),
             resolved_names(&self.exports)
         )
@@ -383,7 +395,7 @@ pub(super) fn linked(
         let mut builder = Builder::new(&mut jobs, file);
         if let Some(m) = inputs.get(index) {
             let bounds = builder.linked_body(job.node).map_err(|e| (file, e))?;
-            records.push(m.record(bounds));
+            records.push(m.record(bounds, builder.uses_await));
         } else {
             builder.body(&job).map_err(|e| (file, e))?;
         }

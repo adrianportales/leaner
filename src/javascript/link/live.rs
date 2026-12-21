@@ -216,6 +216,7 @@ pub(super) fn link(
             root: Node::root(&unit.tree),
             path: unit.path,
             source: unit.source,
+            requests: r.dependencies.clone(),
             spaces: r.spaces.clone(),
             imports,
             exports: namespace(&records, i),

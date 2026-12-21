@@ -424,6 +424,7 @@ impl<'a> Builder<'a, '_> {
                 }
             }
             "AwaitExpression" if self.allow_await => {
+                self.uses_await = true;
                 self.expression(n.get("argument"))?;
                 self.emit(".awaitValue");
                 self.emit(".resumeYield");

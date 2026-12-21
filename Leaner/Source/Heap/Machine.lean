@@ -118,6 +118,9 @@ private def unwind (ctx : Context) (a : Abrupt) (callers : List Caller) : Tick :
 def Runtime.perform (rt : Runtime) (q : Request) : Eval Reply := do
   match q with
   | .runJob => return .value (.bool (← Promises.runJob AsyncTasks.resume))
+  | .moduleComplete index result =>
+    Modules.complete index result
+    return .value .undefined
   | .call fn receiver args newTarget => return .value (← Proxies.invoke rt.native fn receiver args newTarget)
   | .primitive v hint => return .value (← primitiveAction v hint)
   | .enterUser _ => block "call frame entered out of sequence"
@@ -204,6 +207,7 @@ def start (p : Program) (w : World) (action : Eval Val) : State :=
 def initializeModule : Eval Val := do
   if !(← program).modules.isEmpty then return ← Modules.instantiate
   let scope ← bindValue [] "*this*" false (some .undefined)
+  if (← program).asyncMain then return ← AsyncTasks.settle (← AsyncTasks.start { scope })
   askValue (.enterUser { scope })
 
 def exported (p : Program) (name : String) : Eval Val := do

@@ -135,6 +135,7 @@ inductive Reaction where
   | handlers (capability : Capability) (onFulfilled onRejected : Option Val)
   | resume (contextId : Nat)
   | fromSync (capability : Capability) (done : Bool) (closeOnReject : Option Iterator)
+  | moduleBody (index : Nat)
   deriving Repr
 
 /-- Pending reactions are kept in reverse registration order. An empty
@@ -180,6 +181,23 @@ inductive Callback where
   deriving Repr
 
 end Promises
+
+inductive ModuleStatus where
+  | linked
+  | visiting
+  | waiting
+  | running
+  | done
+  | failed (error : Val)
+  deriving Repr, DecidableEq
+
+structure ModuleState where
+  status : ModuleStatus := .linked
+  dfs : Nat := 0
+  low : Nat := 0
+  root : Option Nat := none
+  pending : List Nat := []
+  deriving Repr
 
 inductive AsyncTarget where
   | task (capability : Promises.Capability)
@@ -260,6 +278,8 @@ structure World where
   global : Nat := 0
   moduleScope : Lexical := []
   moduleEnvs : Array Lexical := #[]
+  moduleStates : Array ModuleState := #[]
+  evaluationOrder : Array Nat := #[]
   namespaces : Array Nat := #[]
   metaObjects : List (Nat × Nat) := []
   classes : List (Nat × ClassData) := []

@@ -79,6 +79,7 @@ impl<'a> Builder<'a, '_> {
         if n.await_loop() && !self.allow_await {
             return Err(unsupported(n));
         }
+        self.uses_await |= n.await_loop();
         let lhs = n.get("left");
         let decl = lhs.js_kind() == "VariableDeclaration";
         let lexical = decl && lhs.declaration_kind() != "var";

@@ -173,6 +173,7 @@ def finallyHandlers (ctor handler : Val) : Eval (Val × Val) := do
 private def runReaction (resumeAsync : Nat → Bool → Val → Eval Unit)
     (r : Reaction) (result : Except Val Val) : Eval Unit := do
   match r with
+  | .moduleBody index => discard <| request (.moduleComplete index result)
   | .resume contextId =>
     match result with
     | .ok value => resumeAsync contextId false value

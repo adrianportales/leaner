@@ -154,6 +154,8 @@ structure ModulePlan where
   path : String
   hoist : Nat
   evaluate : Nat
+  requests : List Nat := []
+  hasTLA : Bool := false
   spaces : List (String × Nat) := []
   imports : List (String × Nat × String) := []
   exports : List (String × Nat × String) := []
@@ -167,6 +169,8 @@ structure Program where
   sources : Array String := #[]
   modules : Array ModulePlan := #[]
   order : List Nat := []
+  /-- A single unlinked module with top-level await. -/
+  asyncMain : Bool := false
   deriving Repr
 
 end Leaner.Source.Heap

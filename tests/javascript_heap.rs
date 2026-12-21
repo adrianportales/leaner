@@ -116,6 +116,23 @@ fn compiler_rejects_adversarial_nesting_without_a_stack_overflow() {
 }
 
 #[test]
+fn await_is_classified_per_module_and_only_in_the_immediate_body() {
+    use leaner::compile_javascript_heap_modules as link;
+    let source = "export async function f(){return await 0;}";
+    assert!(!heap(source).contains("asyncMain := true"));
+    assert!(heap("for await(const x of []){}").contains("asyncMain := true"));
+    let units = [
+        ("main.mjs", "import './ready.mjs';import './plain.mjs';"),
+        ("ready.mjs", "if(false){await 0}"),
+        ("plain.mjs", source),
+    ];
+    let bundle = link("main.mjs", &units, &Default::default()).unwrap();
+    assert!(bundle.code.contains("requests := [1, 2], hasTLA := false"));
+    assert_eq!(bundle.code.matches("hasTLA := true").count(), 1);
+    assert_eq!(bundle.code.matches("hasTLA := false").count(), 2);
+}
+
+#[test]
 fn live_graph_is_closed_deterministic_and_preserves_binding_identity() {
     use leaner::compile_javascript_heap_modules as link;
     let units = [

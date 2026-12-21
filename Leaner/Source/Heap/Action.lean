@@ -19,6 +19,7 @@ def Hint.name : Hint → String
 
 inductive Request where
   | runJob
+  | moduleComplete (index : Nat) (result : Except Val Val)
   | call (fn receiver : Val) (args : List Val) (newTarget : Option Val)
   | enterUser (frame : Frame)
   | primitive (v : Val) (hint : Hint)

@@ -209,6 +209,7 @@ impl<'a> Builder<'a, '_> {
     }
 
     pub(super) fn linked_body(&mut self, root: Node<'a>) -> Result<(usize, usize)> {
+        self.allow_await = true;
         let items = root.list("body");
         self.vars(&items, &HashSet::new(), false)?;
         self.reserve_declarations(&items, true)?;
@@ -222,12 +223,15 @@ impl<'a> Builder<'a, '_> {
                 self.statement(s)?;
             }
         }
-        self.emit(".moduleEnd");
+        // Imported modules can finish after the entry has established
+        // its export scope. Evaluation writes the existing live cells.
+        self.emit(UNDEFINED);
+        self.emit(".ret");
         Ok((hoist, evaluate))
     }
 
     pub(super) fn body(&mut self, job: &Job<'a>) -> Result<()> {
-        self.allow_await = job.node.asynchronous();
+        self.allow_await = job.form == "module" || job.node.asynchronous();
         self.async_generator = job.form == "asyncGenerator";
         match job.node.js_kind() {
             "ClassExpression" | "ClassDeclaration" => {

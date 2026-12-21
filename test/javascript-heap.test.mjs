@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { cli, translateJavaScript, verify } from './support.mjs';
@@ -867,4 +870,165 @@ test('heap private balances preserve aliasing and partial writes across a caught
     }
   }
   verify(t, checks);
+});
+
+test('heap top-level await completes initialization before export lookup', t => {
+  const source = `
+    let total = 0n;
+    const xs = [1n, Promise.resolve(2n), {then(ok){ok(4n)}}];
+    for await (const x of xs) total += x;
+    try { await Promise.reject(8n) } catch(e) { total += e }
+    export let value = total;
+    export function read(){return value}
+    value += await 16n;
+  `;
+  const code = translate(source);
+  assert.match(code, /asyncMain := true/);
+  assert.doesNotMatch(translate('export async function f(){await 1}'), /asyncMain := true/);
+  verify(t, code + `
+open Leaner.Source.Heap
+#guard observe 8000 (Generated.read []) == .returned (.prim (.bigint 31))
+#guard observe 8000 (readExport Generated.ts_program "value") == .returned (.prim (.bigint 31))
+`);
+  for (const [expr, outcome] of [
+    ['Promise.reject(5n)', '.threw (.prim (.bigint 5)) none'],
+    ['new Promise(()=>{})', '.blocked "pending Promise without scheduled jobs"'],
+  ]) {
+    verify(t, translate('export function read(){return 1n} await ' + expr) + `
+open Leaner.Source.Heap
+#guard observe 2000 (Generated.read []) == ${outcome}
+`);
+  }
+});
+
+function linkedFixture(t, files, namespace) {
+  const dir = mkdtempSync(join(tmpdir(), 'leaner-graph-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const inputs = [];
+  for (const [name, source] of Object.entries(files)) {
+    const path = join(dir, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, source);
+    if (name !== 'main.mjs') inputs.push('--module', name + '=' + path);
+  }
+  const entry = join(dir, 'main.mjs');
+  const result = spawnSync(cli, ['--heap', '--namespace', namespace, entry, ...inputs],
+    { encoding: 'utf8', timeout: 60_000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  return { url: pathToFileURL(entry).href, code: result.stdout };
+}
+
+// Each graph gets fresh paths for Node and its own Lean program and heap.
+// Only the checked-in fixtures below may run as host modules.
+function compareModules(label, graphs, awaitExport = false) {
+  test(label, async t => {
+    let programs = '', checks = '';
+    for (const [i, graph] of graphs.entries()) {
+      const ns = 'Graph' + i;
+      const { url, code } = linkedFixture(t, graph, ns);
+      programs += code.replace(/^import Leaner\.Source\.Heap\n/, '') + '\n';
+      const state = awaitExport
+        ? '(awaitEntry ' + ns + '.ts_program "read" [])' : '(' + ns + '.read [])';
+      const fixture = await import(url);
+      const want = await fixture.read();
+      checks += '#eval checkCase ' + i + ' ' + state + ' (.ok ' + scalar(want) + ')\n';
+    }
+    const log = verify(t, 'import Leaner.Source.Heap\n' + programs + harness + checks);
+    if (log != null) assert.equal(log.trim(), '');
+  });
+}
+
+compareModules('heap top-level await orders sibling, diamond and cyclic module graphs', [
+  {
+    "main.mjs": "import {x} from './a.mjs';export const read=()=>x*2n;",
+    "a.mjs": "export const x=await Promise.resolve(3n);",
+  },
+  {
+    "main.mjs": "import {x} from './a.mjs';export const result = await x;export const read=()=>result;",
+    "a.mjs": "export let x=1n;for await (let v of [2n,3n]) x+=v;",
+  },
+  {
+    "main.mjs": "import './a.mjs';import './b.mjs';import {log} from './log.mjs';log.push('m');export const read=()=>log.join('');",
+    "log.mjs": "export const log=[];",
+    "a.mjs": "import {log} from './log.mjs';log.push('a');await 0;log.push('A');",
+    "b.mjs": "import {log} from './log.mjs';log.push('b');await 0;log.push('B');",
+  },
+  {
+    "main.mjs": "import './a.mjs';import './b.mjs';import {log} from './log.mjs';log.push('m');export const read=()=>log.join('');",
+    "log.mjs": "export const log=[];",
+    "a.mjs": "import {log} from './log.mjs';import './c.mjs';log.push('a');await 0;log.push('A');",
+    "b.mjs": "import {log} from './log.mjs';import './c.mjs';log.push('b');",
+    "c.mjs": "import {log} from './log.mjs';log.push('c');await 0;log.push('C');",
+  },
+  {
+    "main.mjs": "import './a.mjs';import './b.mjs';import {log} from './log.mjs';log.push('m');export const read=()=>log.join('');",
+    "log.mjs": "export const log=[];",
+    "a.mjs": "import {log} from './log.mjs';import './c.mjs';log.push('a');",
+    "b.mjs": "import {log} from './log.mjs';log.push('b');await 0;log.push('B');",
+    "c.mjs": "import {log} from './log.mjs';log.push('c');await 0;log.push('C');",
+  },
+  {
+    "main.mjs": "import {b} from './b.mjs';export function a(){return 3n}export function read(){return b}",
+    "b.mjs": "import {a} from './main.mjs';export const b=await a();",
+  },
+  {
+    "main.mjs": "import {x} from './a.mjs';import {y} from './b.mjs';export const read=()=>x+y;",
+    "a.mjs": "import {y} from './b.mjs';export const x=await (y+1n);",
+    "b.mjs": "import './a.mjs';export const y=await 2n;",
+  },
+  {
+    "main.mjs": "import './a.mjs';import './d.mjs';import {log} from './log.mjs';export const read=()=>log.join('');",
+    "a.mjs": "import './b.mjs';import {log} from './log.mjs';log.push('a');await 0;log.push('A');",
+    "b.mjs": "import './a.mjs';import {log} from './log.mjs';log.push('b');",
+    "d.mjs": "import './b.mjs';import {log} from './log.mjs';log.push('d');",
+    "log.mjs": "export const log=[];",
+  },
+  {
+    "main.mjs": "import './a.mjs';import './b.mjs';import {log} from './log.mjs';export const read=()=>log.join('');",
+    "log.mjs": "export const log=[];export let go;export const ready=new Promise(r=>go=r);",
+    "a.mjs": "import {log,ready} from './log.mjs';log.push('a');await ready;log.push('A');",
+    "b.mjs": "import {go,log} from './log.mjs';log.push('b');go();",
+  },
+  {
+    "main.mjs": "import * as left from './a.mjs';import * as right from './a.mjs';export const read=()=>[left===right,left.x,right.x].join()",
+    "a.mjs": "export let x=0;await 0;x++;",
+  },
+  {
+    "main.mjs": "import {n} from './a.mjs';export const read=()=>n;",
+    "a.mjs": "export let n=1;try{await Promise.reject(3)}catch(e){n+=e}finally{await 0;n*=2}",
+  },
+  {
+    "main.mjs": "import {foo} from './a.mjs';export const read=()=>foo;",
+    "a.mjs": "export {default as foo} from './b.mjs'",
+    "b.mjs": "export default await ('abc'+'def')",
+  },
+]);
+
+test('heap linked initialization propagates rejection, TDZ and suspended dependency states', t => {
+  const thrown = '.threw (.prim (.bigint 17)) none';
+  const pending = '.blocked "pending top-level await without scheduled jobs"';
+  const graphs = [
+    ['await Promise.reject(17n)', '', thrown],
+    ['throw 17n', 'await 0', thrown],
+    ['await 0; throw 17n', 'await 0', thrown],
+    ['await new Promise(()=>{})', '', pending],
+    ['await new Promise(()=>{})', 'await Promise.reject(17n)', thrown],
+    ['import {a} from "./main.mjs";await a', '', 'ReferenceError'],
+  ];
+  let programs = '', checks = '';
+  for (const [i, [body, peer, outcome]] of graphs.entries()) {
+    const ns = 'Negative' + i;
+    const { code } = linkedFixture(t, {
+      'main.mjs': 'import "./dep.mjs";import "./peer.mjs";export const a=1;export function read(){return 2}',
+      'dep.mjs': body, 'peer.mjs': peer,
+    }, ns);
+    programs += code.replace(/^import Leaner\.Source\.Heap\n/, '') + '\n';
+    const state = 'observe 12000 (' + ns + '.read [])';
+    checks += outcome === 'ReferenceError'
+      ? '#guard (match ' + state + ' with | .threw _ (some "ReferenceError") => true | _ => false)\n'
+      : '#guard ' + state + ' == ' + outcome + '\n';
+  }
+  verify(t, 'import Leaner.Source.Heap\n' + programs + '\nopen Leaner.Source.Heap\n' + checks);
 });

@@ -44,12 +44,16 @@ def drain : Eval Unit := do
     if !(← askBool .runJob) then return
   block "Promise job limit"
 
-def waitFor (v : Val) : Eval Val := do
-  let p ← Promises.promiseResolve (.obj (← getIntrinsic "Promise")) v
+/-- The internal module capability never needs an observable
+constructor lookup on the intrinsics exposed to user code. -/
+def settle (p : Val) : Eval Val := do
   drain
   match ← Promises.outcome (← requireObject p) with
   | some (.ok x) => return x
   | some (.error reason) => abrupt (.thrown reason)
   | none => block "pending Promise without scheduled jobs"
+
+def waitFor (v : Val) : Eval Val := do
+  settle (← Promises.promiseResolve (.obj (← getIntrinsic "Promise")) v)
 
 end Leaner.Source.Heap.AsyncTasks
