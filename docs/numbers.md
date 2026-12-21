@@ -45,7 +45,7 @@ See [NumberProofs.lean](../examples/NumberProofs.lean) for the general proof und
 | Numeric literals, unary `+` and `-` | Rust converts a checked literal token to its 64-bit representation. Unary negation flips the sign of either zero. |
 | `+`, `-`, `*`, `/` | Binary64 arithmetic including subnormals, overflow, signed division by zero and NaN propagation |
 | `%` | [ECMAScript remainder](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-remainder) uses a truncated quotient and preserves the dividend's sign, including negative zero. |
-| `<`, `<=`, `>`, `>=` | Any comparison with NaN yields false. Signed zeros compare equal. |
+| `<`, `<=`, `>`, `>=` | Any comparison with NaN yields false. Signed zeros compare equal. Either operand may be a BigInt. Finite mixed comparisons scale both values to integer multiples of 2⁻¹⁰⁷⁴. |
 | `===`, `!==` | NaN is unequal to itself. The sign of zero is ignored. |
 | `Object.is(a, b)` | Structural equality for two modeled numbers. Distinguishes signed zeros and equates NaNs. |
 | `~`, `&`, `\|`, `^`, `<<`, `>>`, `>>>` | [32-bit coercion](https://tc39.es/ecma262/multipage/abstract-operations.html#sec-toint32) and shift counts reduced modulo 32. Unsigned right shift returns an unsigned result. |
@@ -55,7 +55,7 @@ See [NumberProofs.lean](../examples/NumberProofs.lean) for the general proof und
 
 The same arithmetic and binary bitwise operators work in compound assignments to local `let` bindings. The underlying compiler still requires boolean conditions, type-compatible operands and ordinary unmodified built-ins. TypeScript can diagnose comparisons with a literal global `NaN` as always false. Use `Number.isNaN(x)` to test for NaN.
 
-Unsupported forms receive diagnostics. These include implicit coercions, string parsing, the `Number(...)` constructor, mixed bigint operations, `Math` functions, exponentiation, direct memory access and observability of NaN payloads. The alternative `int` and `reject` modes are described in the [semantic contract](semantics.md).
+Unsupported forms receive diagnostics. These include implicit coercions, string parsing, the `Number(...)` constructor, mixed arithmetic and equality, `Math` functions, Number exponentiation, direct memory access and observability of NaN payloads. The alternative `int` and `reject` modes are described in the [semantic contract](semantics.md).
 
 ## How the runtime works
 

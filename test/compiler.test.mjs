@@ -74,8 +74,8 @@ test('reserved Lean sort keywords cannot be used as namespaces', () => {
 });
 
 const unsupported = {
-  'division with zero and rounding behavior': 'const x = 4n / 2n;',
-  'remainder with different sign conventions': 'const x = -5n % 3n;',
+  'division by signed BigInt zero': 'const x = 4n / -0x0n;',
+  'remainder with a possible zero divisor': 'function f(y: bigint) { return -5n % y; }',
   'coercive equality': 'function f(a: string, b: string) { return a == b; }',
   'string ordering': 'const x = "A" < "B";',
   'unpaired UTF-16 surrogate': 'const s = "\\ud800";',

@@ -82,6 +82,23 @@ pub(crate) fn literal(node: Node<'_>, mode: NumberMode) -> Result<Expr> {
     Ok(Expr::new(Type::Number, ExprKind::Int(digits)))
 }
 
+// Normalize pure operands to Number first without rounding the BigInt.
+pub(crate) fn mixed_order(node: Node<'_>, token: &str, left: Expr, right: Expr) -> Result<Expr> {
+    let swap = left.ty == Type::BigInt;
+    let op = match (token, swap) {
+        ("<", false) | (">", true) => Op::LtInt,
+        ("<=", false) | (">=", true) => Op::LeInt,
+        (">", false) | ("<", true) => Op::GtInt,
+        (">=", false) | ("<=", true) => Op::GeInt,
+        _ => return Err(node.unsupported("Only relational comparisons may mix number and bigint.")),
+    };
+    let (n, i) = if swap { (right, left) } else { (left, right) };
+    Ok(Expr::new(
+        Type::Boolean,
+        ExprKind::NumberBinary(op, n.into(), i.into()),
+    ))
+}
+
 pub(crate) fn binary(node: Node<'_>, token: &str, left: Expr, right: Expr) -> Result<Expr> {
     let (op, ty) = match token {
         "+" => (Op::Add, Type::Number),

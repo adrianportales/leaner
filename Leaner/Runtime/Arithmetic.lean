@@ -70,4 +70,18 @@ def le (x y : Number) : Bool :=
 def gt (x y : Number) : Bool := lt y x
 def ge (x y : Number) : Bool := le y x
 
+/-- Compare the exact finite values in units of the least positive subnormal.
+NaN is unordered, so negating a strict comparison would be incorrect. -/
+private def compareInt (x : Number) (i : Int) (rel : Int → Int → Bool)
+    (negativeInfinity : Bool) : Bool :=
+  match x with
+  | .nan => false
+  | .infinity s => s == negativeInfinity
+  | .finite s m => rel (signed s (units m.val)) (i * (scale : Int))
+
+def ltInt (x : Number) (i : Int) : Bool := compareInt x i (· < ·) true
+def leInt (x : Number) (i : Int) : Bool := compareInt x i (· ≤ ·) true
+def gtInt (x : Number) (i : Int) : Bool := compareInt x i (· > ·) false
+def geInt (x : Number) (i : Int) : Bool := compareInt x i (· ≥ ·) false
+
 end JS.Number

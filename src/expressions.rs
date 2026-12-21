@@ -1,5 +1,5 @@
-//! TypeScript resolves symbols. The narrower model also requires identical
-//! types at every use, including model-specific operators and contextual literals.
+//! TypeScript resolves symbols. Check operand and contextual types against
+//! the selected numeric model before constructing typed terms.
 use crate::ast::Node;
 use crate::ir::{
     BinaryOp, Binding, Expr, ExprKind, NumberBinaryOp, NumberMode, NumberUnaryOp, Type, UnaryOp,
@@ -89,8 +89,15 @@ impl<'m, 'a> Body<'m, 'a> {
             "PrefixUnaryExpression" => self.unary(node)?,
             "BinaryExpression" => {
                 let left = self.expression(node.get("left"), None)?;
-                let right = self.expression(node.get("right"), Some(&left.ty))?;
                 let token = node.get("operatorToken");
+                let relational = matches!(token.text(), "<" | "<=" | ">" | ">=");
+                let expected =
+                    if self.js() && relational && matches!(left.ty, Type::Number | Type::BigInt) {
+                        None
+                    } else {
+                        Some(&left.ty)
+                    };
+                let right = self.expression(node.get("right"), expected)?;
                 self.binary(token, token.text(), left, right)?
             }
             "ConditionalExpression" => {
@@ -272,6 +279,14 @@ impl<'m, 'a> Body<'m, 'a> {
     }
 
     pub fn binary(&self, node: Node<'a>, token: &str, left: Expr, right: Expr) -> Result<Expr> {
+        if self.js()
+            && matches!(
+                (&left.ty, &right.ty),
+                (Type::Number, Type::BigInt) | (Type::BigInt, Type::Number)
+            )
+        {
+            return numbers::mixed_order(node, token, left, right);
+        }
         expect(node, &right.ty, Some(&left.ty))?;
         if left.ty == Type::Number && self.js() {
             return numbers::binary(node, token, left, right);
@@ -282,6 +297,34 @@ impl<'m, 'a> Body<'m, 'a> {
             "+" if numeric => (BinaryOp::Add, left.ty.clone()),
             "-" if numeric => (BinaryOp::Sub, left.ty.clone()),
             "*" if numeric => (BinaryOp::Mul, left.ty.clone()),
+            "/" | "%" if left.ty == Type::BigInt => {
+                // The pure result type cannot represent a RangeError.
+                let magnitude = match &right.kind {
+                    ExprKind::Unary(UnaryOp::Neg, x) => &x.kind,
+                    kind => kind,
+                };
+                if !matches!(magnitude, ExprKind::Int(n) if n != "0") {
+                    return Err(node.unsupported(
+                        "BigInt division and remainder require a nonzero literal divisor.",
+                    ));
+                }
+                (
+                    if token == "/" {
+                        BinaryOp::BigIntDiv
+                    } else {
+                        BinaryOp::BigIntRem
+                    },
+                    Type::BigInt,
+                )
+            }
+            "**" if left.ty == Type::BigInt => {
+                if !matches!(right.kind, ExprKind::Int(_)) {
+                    return Err(node.unsupported(
+                        "BigInt exponentiation requires an unsigned literal exponent.",
+                    ));
+                }
+                (BinaryOp::BigIntPow, Type::BigInt)
+            }
             "+" if left.ty == Type::String => (BinaryOp::Concat, Type::String),
             "<" if numeric => (BinaryOp::Lt, Type::Boolean),
             "<=" if numeric => (BinaryOp::Le, Type::Boolean),

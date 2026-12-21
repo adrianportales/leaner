@@ -130,6 +130,26 @@ theorem mixed_compare_finite (s : Bool) (m : Fin 0x7ff0000000000000) (i : Int) :
     (binary .le (.bigint i) n = .ok (.bool true) ↔ y ≤ x) := by
   simp [binary, toNumeric, less]
 
+/-- The runtime's mixed ordering agrees with IsLessThan in either direction,
+including the unordered case consumed by the non-strict operators. -/
+theorem mixed_order_agrees (x : JS.Number) (i : Int) :
+    binary .lt (.number x) (.bigint i) = .ok (.bool (x.ltInt i)) ∧
+    binary .le (.number x) (.bigint i) = .ok (.bool (x.leInt i)) ∧
+    binary .lt (.bigint i) (.number x) = .ok (.bool (x.gtInt i)) ∧
+    binary .le (.bigint i) (.number x) = .ok (.bool (x.geInt i)) := by
+  cases x with
+  | nan => exact ⟨rfl, rfl, rfl, rfl⟩
+  | infinity s => cases s <;> exact ⟨rfl, rfl, rfl, rfl⟩
+  | finite s m =>
+    let a := JS.Number.signed s (JS.Number.units m.val)
+    let b := i * (JS.Number.scale : Int)
+    change binary .lt _ _ = .ok (.bool (decide (a < b))) ∧
+      binary .le _ _ = .ok (.bool (decide (a ≤ b))) ∧
+      binary .lt _ _ = .ok (.bool (decide (b < a))) ∧
+      binary .le _ _ = .ok (.bool (decide (b ≤ a)))
+    simp [binary, toNumeric, less, a, b]
+    constructor <;> apply Bool.eq_iff_iff.mpr <;> simp
+
 -- 2⁵³ and 2⁵³ + 1 would coincide if both were rounded to Number.
 example : binary .lt (.number (JS.Number.ofInt 9007199254740992))
     (.bigint 9007199254740993) = .ok (.bool true) := by rfl

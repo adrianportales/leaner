@@ -14,6 +14,8 @@ inductive Expr where
   | read (name : String)
   | negated (e : Expr)
   | bin (op : BinOp) (left right : Expr)
+  /-- Exponentiation restricted to a BigInt literal on the right. -/
+  | powBigInt (base : Expr) (exponent : Int)
   | andThen (left right : Expr)
   | orElse (left right : Expr)
   | choose (test yes no : Expr)
@@ -29,6 +31,10 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     let x ← l.eval env
     let y ← r.eval env
     binary op x y
+  | .powBigInt base exponent => do
+    let .bigint x ← base.eval env | throw .typeError
+    if exponent < 0 then throw .rangeError
+    return .bigint (x ^ exponent.toNat)
   | .andThen l r => do
     let x ← l.eval env
     if x.truthy then r.eval env else return x

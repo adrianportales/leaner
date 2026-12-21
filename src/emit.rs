@@ -33,6 +33,10 @@ impl NumberBinaryOp {
             Self::Le => "le",
             Self::Gt => "gt",
             Self::Ge => "ge",
+            Self::LtInt => "ltInt",
+            Self::LeInt => "leInt",
+            Self::GtInt => "gtInt",
+            Self::GeInt => "geInt",
             Self::StrictEq => "strictEq",
             Self::SameValue => "sameValue",
             Self::BitAnd => "bitAnd",
@@ -134,6 +138,25 @@ impl Printer {
 
     fn binary(&mut self, op: BinaryOp, left: &Expr, right: &Expr, indent: usize) {
         let (symbol, decide) = match op {
+            BinaryOp::BigIntDiv | BinaryOp::BigIntRem | BinaryOp::BigIntPow => {
+                let name = match op {
+                    BinaryOp::BigIntDiv => "tdiv",
+                    BinaryOp::BigIntRem => "tmod",
+                    _ => "pow",
+                };
+                write!(self.out, "(_root_.Int.{name} ").unwrap();
+                self.expr(left, indent);
+                if op == BinaryOp::BigIntPow {
+                    self.out.push_str(" (_root_.Int.toNat ");
+                    self.expr(right, indent);
+                    self.out.push(')');
+                } else {
+                    self.out.push(' ');
+                    self.expr(right, indent);
+                }
+                self.out.push(')');
+                return;
+            }
             BinaryOp::Add => ("+", false),
             BinaryOp::Sub => ("-", false),
             BinaryOp::Mul => ("*", false),

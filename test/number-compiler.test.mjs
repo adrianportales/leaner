@@ -103,12 +103,13 @@ test('unsafe, unsupported, or approximated numeric operations fail closed', () =
   for (const expr of [
     'Number("2")', 'isNaN(2)', 'Number.isFinite("1")', 'Object.is(0, 0n)',
     'Number.isNaN?.(0)', 'Object?.is(0, 1)', 'Number.parseFloat("2")',
-    '2 ** 3', 'x & 1n', 'x >>> 1n', 'x / 2n', 'x % 2n', '"a" + 1',
+    '2 ** 3', 'x & 1n', 'x >>> 1n', 'x / x', 'x % 0n', 'x ** -1n', 'x ** x', '"a" + 1',
+    'x + 1', '1 - x', 'x === 0',
   ]) {
     const result = compile('const f = (x: bigint) => ' + expr + ';');
     assert.equal(result.ok, false, expr);
   }
-  for (const expr of ['1 / 2', '5 % 2', '3 << 4', 'Number.MAX_VALUE', 'Object.is(0, -0)', 'Number.isNaN(0)', 'NaN']) {
+  for (const expr of ['1 / 2', '5 % 2', '1 < 2n', '2n >= 1', '3 << 4', 'Number.MAX_VALUE', 'Object.is(0, -0)', 'Number.isNaN(0)', 'NaN']) {
     for (const numbers of ['int', 'reject']) assert.equal(compile('const v = ' + expr + ';', { numbers }).ok, false, expr);
   }
 });
