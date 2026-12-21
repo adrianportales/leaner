@@ -113,6 +113,65 @@ inductive IteratorState where
   | completed
   deriving Repr, DecidableEq
 
+namespace Promises
+
+structure Capability where
+  promise : Val
+  resolve : Val
+  reject : Val
+  deriving Repr, DecidableEq
+
+/-- Both handlers are registered together. Settlement selects one of them.
+An await reaction resumes an existing context without a derived promise. -/
+inductive Reaction where
+  | handlers (capability : Capability) (onFulfilled onRejected : Option Val)
+  | resume (contextId : Nat)
+  deriving Repr
+
+/-- Pending reactions are kept in reverse registration order. An empty
+pending list means that no handler has been attached yet. -/
+inductive Status where
+  | pending (reactions : List Reaction)
+  | fulfilled (value : Val)
+  | rejected (reason : Val) (handled : Bool)
+  deriving Repr
+
+inductive Job where
+  | thenable (promise : Nat) (receiver method : Val)
+  | reaction (target : Reaction) (result : Except Val Val)
+  deriving Repr
+
+structure Jobs where
+  front : List Job := []
+  back : List Job := []
+  deriving Repr
+
+inductive Kind where
+  | all | allSettled | any
+  deriving Repr, DecidableEq
+
+/-- The initial count reserves the unfinished iterator. An occupied
+entry marks a completed element, including one resolved to undefined. -/
+structure Group where
+  kind : Kind
+  capability : Capability
+  remaining : Nat := 1
+  entries : Array (Option Val) := #[]
+  deriving Repr
+
+/-- Private state for anonymous built-ins. The reject function refers to
+its paired resolve function so both share a single AlreadyResolved flag. -/
+inductive Callback where
+  | resolve (promise : Nat) (used : Bool)
+  | reject (resolveId : Nat)
+  | executor (resolve reject : Val)
+  | element (group index : Nat) (rejected : Bool)
+  | onFinally (constructor handler : Val) (rejected : Bool)
+  | restore (value : Val) (rejected : Bool)
+  deriving Repr
+
+end Promises
+
 inductive Slot where
   | moduleNamespace (exports : List (Units × Binding))
   | generator (state : GeneratorState)
@@ -133,6 +192,7 @@ inductive Slot where
   | stringIterator (rest : Units)
   | regexp (pattern : Regex.Pattern)
   | regexpIterator (matcher : Val) (text : Units) (global unicode done running : Bool)
+  | promise (status : Promises.Status)
   | collection (brand : String) (table : Table)
   | collectionIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   /-- A transient Reference Record held only by instructions. -/
@@ -173,6 +233,9 @@ structure World where
   privateSlots : List ((Nat × Nat) × PrivateMember) := []
   templates : List ((Nat × Nat) × Nat) := []
   nativeNames : List (Nat × String) := []
+  promiseJobs : Promises.Jobs := {}
+  promiseCallbacks : Array (Option Promises.Callback) := #[]
+  promiseGroups : Array Promises.Group := #[]
   /-- Arrays currently being converted to strings, for cyclic join. -/
   joining : List Nat := []
   setupError : Option String := none
