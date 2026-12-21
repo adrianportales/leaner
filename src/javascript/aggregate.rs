@@ -6,6 +6,7 @@ use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
 mod methods;
 mod pattern;
 mod typed;
+mod vectors;
 pub(super) use pattern::bound_names;
 use std::borrow::Cow;
 
@@ -203,7 +204,10 @@ impl<'a> Scope<'a> {
     // Account for writes anywhere in this function, including back edges.
     // A shadow's write may conservatively disqualify a name.
     pub(super) fn record_writes(&mut self, e: Node<'a>) {
-        if matches!(e.kind(), "AssignmentExpression" | "ForOfStatement") {
+        if matches!(
+            e.kind(),
+            "AssignmentExpression" | "ForOfStatement" | "ForInStatement"
+        ) {
             let lhs = e.get("left");
             let numeric_update = e.kind() == "AssignmentExpression"
                 && match e.operator() {
@@ -309,6 +313,11 @@ impl<'a> Scope<'a> {
             self.numeric.insert(self.locals.len());
         }
         if let Some(init) = d.child("init")
+            && self.vector_result(init)
+        {
+            self.aggregates
+                .insert(self.locals.len(), Aggregate::stored(self.temp(), false));
+        } else if let Some(init) = d.child("init")
             && matches!(
                 init.kind(),
                 "ArrayExpression" | "ObjectExpression" | "NewExpression"
@@ -323,6 +332,9 @@ impl<'a> Scope<'a> {
 
     pub(super) fn reserve_fields(&self, name: &str, parts: &mut Vec<String>) {
         if let Some(a) = self.aggregate(name) {
+            if let Some(slot) = &a.vector {
+                parts.push(format!("(.reserve \"{slot}\" false)"));
+            }
             for f in &a.fields {
                 parts.push(format!("(.reserve \"{}\" true)", f.slot));
             }
@@ -337,7 +349,14 @@ impl<'a> Scope<'a> {
     ) -> Result<String> {
         let name = d.get("id").identifier()?;
         if let Some(a) = self.aggregate(name) {
-            a.initialize(self, parts, reserved)?;
+            if let Some(slot) = &a.vector {
+                if !reserved {
+                    parts.push(format!("(.reserve \"{slot}\" false)"));
+                }
+                self.vector_build(d.get("init"), &a.reference(), parts)?;
+            } else {
+                a.initialize(self, parts, reserved)?;
+            }
             Ok(UNDEFINED.into())
         } else {
             d.child("init")
@@ -371,12 +390,7 @@ impl<'a> Scope<'a> {
                 a.read(e)?
             )));
         }
-        if matches!(
-            obj.kind(),
-            "ObjectExpression" | "ArrayExpression" | "NewExpression"
-        ) {
-            let a = self.layout(obj)?;
-            a.initialize(self, steps, false)?;
+        if let Some(a) = self.data(obj, steps)? {
             if a.array && dynamic {
                 let value = self.expr(e.get("property"), steps)?;
                 let index = self.save(steps, value);
@@ -415,6 +429,25 @@ impl<'a> Scope<'a> {
         e: Node<'b>,
         steps: &mut Vec<String>,
     ) -> Result<Option<Cow<'b, Aggregate<'b>>>> {
+        if self.vector_result(e) {
+            let layout = self.new_vector(steps);
+            self.vector_build(e, &layout.reference(), steps)?;
+            return Ok(Some(Cow::Owned(layout)));
+        }
+        if let Some((receiver, op)) = vectors::mutator(e) {
+            let Some(layout) = self.data(receiver, steps)? else {
+                return Err(unsupported(e));
+            };
+            if !layout.ordinary_array() {
+                return Err(unsupported(receiver));
+            }
+            let dest = layout.reference();
+            let args = self.vector_args(&e.list("arguments"), steps)?;
+            steps.push(format!(
+                "(.makeArray {dest} (.transform .{op} {dest} {args}))"
+            ));
+            return Ok(Some(layout));
+        }
         match e.kind() {
             "ArrayExpression" | "ObjectExpression" | "NewExpression" => {
                 let layout = self.layout(e)?;
@@ -456,7 +489,14 @@ impl<'a> Scope<'a> {
         } else if !self.locals.contains(&name) || self.aggregate(name).is_some() {
             return Err(unsupported(lhs));
         }
-        let data = self.data(rhs, &mut parts)?;
+        let data = if s.kind() == "ForInStatement" {
+            let keys = self.new_vector(&mut parts);
+            let source = self.properties(rhs, true, true, &mut parts)?;
+            parts.push(format!("(.makeArray {} {source})", keys.reference()));
+            Some(Cow::Owned(keys))
+        } else {
+            self.data(rhs, &mut parts)?
+        };
         let arr = data.as_deref().filter(|a| a.array);
         let counter = self.temp();
         let index = format!("(.read \"{counter}\")");

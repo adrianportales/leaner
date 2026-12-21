@@ -67,8 +67,61 @@ def ordered (x y : Value) : Bool := keyLE (sortKey x) (sortKey y)
 private def decorate (x : Value) := (sortKey x, x)
 private def byKey (a b : Option Units × Value) := keyLE a.1 b.1
 
+-- List.mergeSort uses well-founded recursion. Use a structural depth
+-- bound so the kernel can also check concrete translated executions.
+private def mergeBounded {α : Type} (le : α → α → Bool) : Nat → List α → List α → List α
+  | 0, l, r => l ++ r
+  | _+1, [], r => r
+  | _+1, l, [] => l
+  | k+1, a::l, b::r =>
+    if le a b then a :: mergeBounded le k l (b::r)
+    else b :: mergeBounded le k (a::l) r
+
+private theorem mergeBounded_eq {α : Type} (le : α → α → Bool) (k : Nat) (l r : List α)
+    (h : l.length + r.length ≤ k) : mergeBounded le k l r = List.merge l r le := by
+  induction k generalizing l r with
+  | zero => cases l <;> cases r <;> simp_all [mergeBounded]
+  | succ k ih =>
+    cases l with
+    | nil => simp [mergeBounded]
+    | cons a l =>
+      cases r with
+      | nil => simp [mergeBounded]
+      | cons b r =>
+        rw [mergeBounded, List.merge]
+        split <;> congr 1 <;> apply ih <;> simp only [List.length_cons] at * <;> omega
+
+private def sortBounded {α : Type} (le : α → α → Bool) : Nat → List α → List α
+  | 0, l => l
+  | _+1, [] => []
+  | _+1, [a] => [a]
+  | k+1, a::b::l =>
+    let lr := List.MergeSort.Internal.splitInTwo ⟨a::b::l, rfl⟩
+    mergeBounded le (k+1) (sortBounded le k lr.1) (sortBounded le k lr.2)
+
+private theorem sortBounded_eq {α : Type} (le : α → α → Bool) (k : Nat) (l : List α)
+    (h : l.length ≤ k) : sortBounded le k l = l.mergeSort le := by
+  induction k generalizing l with
+  | zero => cases l <;> simp_all [sortBounded]
+  | succ k ih =>
+    match l with
+    | [] | [_] => simp [sortBounded]
+    | a::b::xs =>
+      let lr := List.MergeSort.Internal.splitInTwo ⟨a::b::xs, rfl⟩
+      have h₁ := lr.1.2
+      have h₂ := lr.2.2
+      simp only [List.length_cons] at h h₁ h₂
+      rw [sortBounded, List.mergeSort]
+      rw [ih lr.1 (by omega), ih lr.2 (by omega)]
+      apply mergeBounded_eq
+      simp only [List.length_mergeSort]
+      omega
+
 def defaultSort (xs : List Value) : List Value :=
-  ((xs.map decorate).mergeSort byKey).map Prod.snd
+  (sortBounded byKey xs.length (xs.map decorate)).map Prod.snd
+
+example : defaultSort [.string [50], .undefined, .string [49,48]] =
+    [.string [49,48], .string [50], .undefined] := by decide +kernel
 
 /-- reverse and sort also supply the contents of toReversed and toSorted.
 Omit the comparator or pass undefined to select the default ordering. -/
@@ -155,7 +208,7 @@ values themselves, even when different types have the same spelling. -/
 theorem defaultSort_eq (xs : List Value) : defaultSort xs = xs.mergeSort ordered := by
   have cached : (xs.mergeSort ordered).map decorate = (xs.map decorate).mergeSort byKey :=
     List.map_mergeSort (fun _ _ _ _ => rfl)
-  rw [defaultSort, ← cached, List.map_map]
+  rw [defaultSort, sortBounded_eq _ _ _ (by simp), ← cached, List.map_map]
   exact List.map_id _
 
 theorem defaultSort_perm (xs : List Value) : (defaultSort xs).Perm xs := by

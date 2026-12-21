@@ -178,7 +178,7 @@ impl<'a> Scope<'a> {
                 }
             }
             "LabeledStatement" => self.hoist(s.get("body"), bindings)?,
-            "ForOfStatement" => {
+            "ForOfStatement" | "ForInStatement" => {
                 self.hoist(s.get("left"), bindings)?;
                 self.hoist(s.get("body"), bindings)?;
             }
@@ -232,7 +232,7 @@ impl<'a> Scope<'a> {
                 return self.loop_body(s, ".skip".into(), &labels);
             }
             "ForStatement" => return self.for_loop(s, &labels),
-            "ForOfStatement" => return self.for_of(s, &labels),
+            "ForOfStatement" | "ForInStatement" => return self.for_of(s, &labels),
             _ => {}
         }
         let mut steps = Vec::new();
@@ -393,6 +393,9 @@ impl<'a> Scope<'a> {
 
     fn effect(&self, e: Node) -> Result<String> {
         let mut steps = Vec::new();
+        if self.array_effect(e, &mut steps)? {
+            return Ok(sequence(&steps));
+        }
         let value = self.expr(e, &mut steps)?;
         steps.push(format!("(.evaluate {value})"));
         Ok(sequence(&steps))

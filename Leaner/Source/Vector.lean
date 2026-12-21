@@ -115,7 +115,8 @@ inductive ArraySource where
   | concat (parts : List ArrayRef)
   | points (receiver : String)
   | keys (source : ArrayRef)
-  | properties (receiver : String) (keys : Bool)
+  | properties (receiver : String) (keys skipNullish : Bool)
+  | fromPrimitive (receiver : String)
   deriving Repr, DecidableEq
 
 private def codePoints : List UInt16 → List Value
@@ -141,9 +142,14 @@ def ArraySource.eval (env : Env) : ArraySource → Except Fault (List Value)
     let .string s ← env.read receiver | throw .typeError
     return codePoints s
   | .keys a => do return indexKeys (← a.read env).length
-  | .properties receiver names => do
+  | .fromPrimitive receiver => do
     let v ← env.read receiver
     if v.nullish then throw .typeError
+    let .string s := v | return []
+    return codePoints s
+  | .properties receiver names skipNullish => do
+    let v ← env.read receiver
+    if !skipNullish && v.nullish then throw .typeError
     let .string s := v | return []
     if names then return indexKeys s.length
     return s.map (fun u => .string [u])

@@ -177,24 +177,21 @@ impl Scope<'_> {
         {
             let name = &function.key;
             self.called.borrow_mut().insert(name.clone());
-            let mut values = Vec::new();
-            for arg in args {
-                let v = self.expr(arg, steps)?;
-                values.push(self.save_slot(steps, v));
-            }
+            let array = function.actuals || args.iter().any(|a| a.kind() == "SpreadElement");
+            let input = if array {
+                self.vector_args(&args, steps)?
+            } else {
+                let mut values = Vec::new();
+                for arg in args {
+                    let v = self.expr(arg, steps)?;
+                    values.push(self.save(steps, v));
+                }
+                format!("[{}]", values.join(", "))
+            };
             let t = self.temp();
             steps.push(format!("(.declare \"{t}\" true {UNDEFINED})"));
-            if function.actuals {
-                steps.push(format!(
-                    "(.callArray \"{t}\" \"{name}\" (.slots {values:?}))"
-                ));
-            } else {
-                let reads = values
-                    .iter()
-                    .map(|s| format!("(.read \"{s}\")"))
-                    .collect::<Vec<_>>();
-                steps.push(format!("(.call \"{t}\" \"{name}\" [{}])", reads.join(", ")));
-            }
+            let op = if array { "callArray" } else { "call" };
+            steps.push(format!("(.{op} \"{t}\" \"{name}\" {input})"));
             return Ok(format!("(.read \"{t}\")"));
         }
         if let Some(value) = self.data_call(e, steps)? {

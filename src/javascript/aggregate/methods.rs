@@ -17,7 +17,7 @@ pub(super) fn index(key: &[u16]) -> u32 {
 }
 
 impl Aggregate<'_> {
-    fn enumerable(&self) -> Vec<&Field<'_>> {
+    pub(super) fn enumerable(&self) -> Vec<&Field<'_>> {
         let mut fields = Vec::new();
         let mut positions = HashMap::new();
         for field in &self.fields {

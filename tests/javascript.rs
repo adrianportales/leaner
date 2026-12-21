@@ -251,7 +251,16 @@ fn unsupported_object_semantics_never_collapse_to_primitive_bindings() {
         "const Int8Array = 4; return Int8Array.BYTES_PER_ELEMENT;",
         "const a = new BigUint64Array(1); return a.length = 1;",
         "const a = new Float32Array(1); return a.set([0]);",
-        "for (const y of [ ...x ]) return y;",
+        "for (const y of [ ...{x} ]) return y;",
+        "const a = [1,2]; const b = a.reverse(); return b[0];",
+        "const a = [1]; const b = a.concat({x}); return b.length;",
+        "const a = x.split('.'); a[1] = 5; return a.length;",
+        "const a = Object.keys(x); const Object = 1; return a.length;",
+        "const a = Array.from(x); const Array = 1; return a.length;",
+        "const a = new Uint8Array(2); a.sort(); return a[0];",
+        "const a = x.split('.'); return a;",
+        "const a = {x}; return [a].length;",
+        "const a = [1]; let i = 0; for (i in {map: 1}) return a[i];",
     ] {
         let source = format!("export function f(x) {{ {body} }}");
         let errors = compile_javascript(&source, &CompileOptions::default()).unwrap_err();

@@ -204,6 +204,80 @@ test('rest parameters and strict arguments preserve the complete original argume
   ]);
 });
 
+test('spread captures each iterable before the next element or call argument', async t => {
+  await checkFunctions(t, `
+    function collect(...xs) { return xs.join("|"); }
+    function sum(a,b,c) { return a+b+c; }
+    export function mixed(x) { const a=[1,2]; return collect(0,...a,a[0]++, ...a, ...x); }
+    export function nested(x) { return sum(...[...[1,2],x++],x++); }
+    export function pass() { return collect(...arguments); }
+    export function missing(x) { return sum(...x); }
+    export function abrupt(x) { return collect(...x,1n/0n); }
+    export function count(x) { return [...x].length; }
+    export function tail(start,...rest) { return [...rest, start].join(":"); }
+  `, [
+    ['mixed', ['A🚀\ud800']], ['nested', [8]], ['pass', [1, null, 2, 'hey']],
+    ['missing', ['a']], ['missing', ['abc']], ['abrupt', [123]], ['abrupt', ['']],
+    ['count', ['🪁']], ['count', [null]], ['tail', [3, 'a', true, 'b']],
+  ]);
+});
+
+test('split, dense array copies and in-place transformations respect receiver and argument order', async t => {
+  await checkBodies(t, [
+    ['return x.split("::").join("|");', '::ab::cd::'],
+    ['return x.split("").join(" ");', 'a🚀b'],
+    ['const a = x.split(","); return a[1] + a.at(-1) + a.length;', 'a,b,c'],
+    ['const [a,b="fallback"] = x.split(":",1); return a+b;', 'foo:bar'],
+    ['return x.split(undefined, 0).length;', 'abc'],
+    ['return x.split("", 2n).join();', 'a'],
+    ['return x.split(1n / 0n).length;', null],
+    ['return x.split(1n / 0n).length;', 3],
+    ['return x.split("x").length;', false],
+    ['const a=x.split("x"); return Object.hasOwn(a,"1") && Array.isArray(a);', 'xx'],
+    ['return JSON.stringify(x.split("").slice(1,-1));', 'A🚀B'],
+    ['const a=[1,2,3]; const b=a.slice(0,(a[0]=2)); a[0]=8; return b.join();'],
+    ['const a=[1,2]; return a.concat(a,a[0]++, ...a, [0]).join();'],
+    ['const a=[1,2]; return a.concat(...a, a[0]++).join();'],
+    ['const a=x.split("/"); a.reverse(); return a.join(" ");', '/ab/cd'],
+    ['const a=[3,1,2]; return a.reverse().fill(7,1,2).join() + a[0];'],
+    ['const a=[1,2,3,4]; a.copyWithin(1,0,3); return a.toString();'],
+    ['const a=[1,2,3]; a.fill((a[0]=7),1); return a.join();'],
+    ['const a=[3,"12",undefined,null,true]; a.sort(); return JSON.stringify(a);'],
+    ['return [1,2].sort(null).length;'],
+    ['const a=[10,2,1,undefined]; return a.toSorted().join() + "-" + a.join();'],
+    ['const a=[1,2,3]; return a.toReversed().with(-1,9).join() + a[0];'],
+    ['const a=["a","b","c"]; const b=a.toSpliced(-2,1,..."x🚀"); return b.join();'],
+    ['return [1,2].with(-3,7).length;'],
+    ['const a=[1,2]; return a.slice(1n,1n/0n).length;'],
+    ['return Array.of(1,2,...x).slice(1).join();', '𝄞'],
+    ['return Array.from(x).join(":");', 'a🚀b'],
+    ['return Array.from(x).length;', 3],
+    ['return Array.from(null).length;'],
+    ['const a=new Int8Array([255,2]); return Array.from(a).join();'],
+    ['switch(x){case 1:const a="a.b".split(".");case 2:return a.join();}', 1],
+    ['switch(x){case 1:const a="a.b".split(".");case 2:return a.join();}', 2],
+  ]);
+});
+
+test('own keys and values use enumeration order and string indices are code units', async t => {
+  await checkBodies(t, [
+    ['const a={z:1,2:2,1:3,y:4,z:5}; return Object.keys(a).join();'],
+    ['const a={z:1,2:2,1:3,y:4,z:5}; const v=Object.values(a); a.z=0; return v.join();'],
+    ['return Object.keys([false,undefined,null]).join();'],
+    ['return Object.values(new Uint8Array([255,42])).join();'],
+    ['return Object.values(x).join("=");', 'a🚀b'],
+    ['return Object.keys(x).join();', true],
+    ['return Object.keys(x).length;', undefined],
+    ['let s="";for (const k in {b:1,3:2,1:1,"01":9,a:0}) s+=k;return s;'],
+    ['let s="";for (const k in [1,2,3]) s+=k;return s;'],
+    ['let s="";for (const k in x) s+=k;return s;', '🚀'],
+    ['let s="";for (const k in x) s+=k;return s;', null],
+    ['for(var k in x){} return k;', 'abc'],
+    ['for(const k in {k}) return k;'],
+    ['let i=0;next:for (let k in x.split(",")) { if (k === "1") continue next; i++; } return i;', 'a,b,c'],
+  ]);
+});
+
 test('dense arrays and records preserve initialization, updates and array iteration', async t => {
   await checkBodies(t, [
     ['const a = [x++, ++x, x]; return a[0] + a[1] + a[2];', 3],
