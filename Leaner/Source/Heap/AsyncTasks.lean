@@ -1,4 +1,4 @@
-import Leaner.Source.Heap.Promises.Core
+import Leaner.Source.Heap.AsyncGenerators.Core
 
 /-!
 Async functions start synchronously. An await installs a reaction and
@@ -8,13 +8,6 @@ job is distinct from both an exception and successful termination.
 -/
 namespace Leaner.Source.Heap.AsyncTasks
 
-private def context (id : Nat) : Eval AsyncActivation := do
-  let some a := (← world).asyncContexts[id]?.join | block "invalid async context"
-  return a
-
-private def save (id : Nat) (value : Option AsyncActivation) : Eval Unit :=
-  editWorld fun w => { w with asyncContexts := w.asyncContexts.setIfInBounds id value }
-
 /-- Execute up to the next await, return, or throw. Only the terminal
 two outcomes settle the function's own promise. -/
 private def segment (id : Nat) (f : Frame) : Eval Unit := do
@@ -22,29 +15,28 @@ private def segment (id : Nat) (f : Frame) : Eval Unit := do
   let a ← context id
   if a.suspended.isNone then
     save id none
-    discard <| Promises.deliver a.capability result
+    let .task cap := a.target | block "invalid async function"
+    discard <| Promises.deliver cap result
 
 def start (f : Frame) : Eval Val := do
   let capability ← Promises.newCapability
-  let id := (← world).asyncContexts.size
-  editWorld fun w => { w with asyncContexts := w.asyncContexts.push (some ⟨capability, none⟩) }
+  let id ← create (.task capability)
   segment id { f with asyncId := some id }
   return capability.promise
 
-def suspend (v : Val) : Eval Unit := do
-  let f ← frame
-  let some id := f.asyncId | block "await outside async context"
-  Promises.awaitValue v id
-  save id (some { (← context id) with suspended := some f })
-  editFrame fun current => { current with handlers := [] }
-  abrupt (.returned .undefined)
-
 def resume (id : Nat) (rejected : Bool) (value : Val) : Eval Unit := do
   let a ← context id
+  if let .returning g := a.target then
+    save id none
+    return ← AsyncGenerators.resumeReturn g (if rejected then .error value else .ok value)
   let some f := a.suspended | block "async context is already running"
-  save id (some { a with suspended := none })
   let kind := if rejected then ResumeKind.throwing else .next
-  segment id { f with sent := ⟨kind, value⟩ }
+  let f := { f with sent := ⟨kind, value⟩ }
+  if let .generator g := a.target then
+    save id none
+    return ← AsyncGenerators.resume g f
+  save id (some { a with suspended := none })
+  segment id f
 
 /-- One machine request per microtask, including jobs that call no JS. -/
 def drain : Eval Unit := do

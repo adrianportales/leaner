@@ -43,6 +43,7 @@ struct Builder<'a, 'b> {
     jobs: &'b mut Vec<Job<'a>>,
     file: usize,
     allow_await: bool,
+    async_generator: bool,
     ops: Vec<Op>,
     labels: Vec<Option<usize>>,
     controls: Vec<Control<'a>>,
@@ -172,6 +173,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             jobs,
             file,
             allow_await: false,
+            async_generator: false,
             ops: vec![],
             labels: vec![],
             controls: vec![],
@@ -232,7 +234,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         source: Node<'a>,
     ) -> Result<()> {
         let form = match (node.asynchronous(), node.generator(), form) {
-            (true, true, _) => return Err(unsupported(node)),
+            (true, true, _) => "asyncGenerator",
             (false, true, _) => "generator",
             (true, false, "arrow") => "asyncArrow",
             (true, false, _) => "asyncFn",

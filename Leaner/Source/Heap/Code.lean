@@ -11,7 +11,7 @@ namespace Leaner.Source.Heap
 inductive Form where
   | module | ordinary | arrow | method | getter | setter
   | baseClass | derivedClass
-  | generator
+  | generator | asyncGenerator
   | asyncFn | asyncArrow
   deriving Repr, DecidableEq, Inhabited
 
@@ -72,6 +72,10 @@ inductive Instr where
   | superApply
   | superDefault
   | startGenerator
+  | startAsyncGenerator
+  | asyncYield
+  | asyncDelegate
+  | asyncDelegated
   | yieldValue
   | resumeYield
   | delegateYield

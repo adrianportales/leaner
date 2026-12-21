@@ -65,6 +65,7 @@ def closure (index : Nat) : Eval Nat := do
   let fn ← functionAt index
   let scope := (← frame).scope
   let kind := if fn.form.asynchronous then "AsyncFunction"
+    else if fn.form == .asyncGenerator then "AsyncGeneratorFunction"
     else if fn.form == .generator then "GeneratorFunction" else "Function"
   let id ← namedFunction (.closure index scope) ((← world).proto kind)
     (utf16 fn.name) (.ofNat fn.arity)
@@ -77,6 +78,8 @@ def closure (index : Nat) : Eval Nat := do
     defineValue id "prototype" (.obj proto) (fn.form == .ordinary) false
   if fn.form == .generator then
     defineValue id "prototype" (.obj (← make "Generator")) true false
+  if fn.form == .asyncGenerator then
+    defineValue id "prototype" (.obj (← make "AsyncGenerator")) true false
   return id
 
 /-- Only methods and accessors acquire a [[HomeObject]]. -/

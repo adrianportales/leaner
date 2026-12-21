@@ -81,6 +81,10 @@ structure Sent where
   value : Val := .undefined
   deriving Repr
 
+inductive DelegateStep where
+  | forward | returning | missingReturn | missingThrow
+  deriving Repr, DecidableEq
+
 structure Frame where
   index : Nat := 0
   pc : Nat := 0
@@ -92,6 +96,7 @@ structure Frame where
   asyncId : Option Nat := none
   sent : Sent := {}
   delegate : Option Iterator := none
+  delegateStep : DelegateStep := .forward
   deriving Repr
 
 inductive GeneratorState where
@@ -176,13 +181,32 @@ inductive Callback where
 
 end Promises
 
+inductive AsyncTarget where
+  | task (capability : Promises.Capability)
+  | generator (id : Nat)
+  | returning (id : Nat)
+
 structure AsyncActivation where
-  capability : Promises.Capability
+  target : AsyncTarget
   suspended : Option Frame
+
+structure AsyncRequest where
+  sent : Sent
+  capability : Promises.Capability
+
+/-- Busy includes waiting for an await reaction or for an early return.
+An idle generator with no remaining frame has completed. -/
+structure AsyncGenerator where
+  paused : Option Frame
+  atStart : Bool := true
+  busy : Bool := false
+  front : List AsyncRequest := []
+  back : List AsyncRequest := []
 
 inductive Slot where
   | moduleNamespace (exports : List (Units × Binding))
   | generator (state : GeneratorState)
+  | asyncGenerator (state : AsyncGenerator)
   | function (fn : Callable)
   /-- Target and handler are cleared together. The internal call and
   construct methods are fixed at creation, including after revocation. -/

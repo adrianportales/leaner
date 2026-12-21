@@ -434,7 +434,15 @@ impl<'a> Builder<'a, '_> {
                 } else {
                     self.emit(UNDEFINED);
                 }
-                if n.delegate() {
+                if self.async_generator && n.delegate() {
+                    self.emit(".asyncDelegate");
+                    self.emit(".asyncDelegated");
+                } else if self.async_generator {
+                    self.emit(".awaitValue");
+                    self.emit(".resumeYield");
+                    self.emit(".asyncYield");
+                    self.emit(".resumeYield");
+                } else if n.delegate() {
                     self.emit(".delegateYield");
                 } else {
                     self.emit(".yieldValue");

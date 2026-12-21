@@ -228,6 +228,7 @@ impl<'a> Builder<'a, '_> {
 
     pub(super) fn body(&mut self, job: &Job<'a>) -> Result<()> {
         self.allow_await = job.node.asynchronous();
+        self.async_generator = job.form == "asyncGenerator";
         match job.node.js_kind() {
             "ClassExpression" | "ClassDeclaration" => {
                 self.emit(if job.form == "derivedClass" {
@@ -268,6 +269,8 @@ impl<'a> Builder<'a, '_> {
         self.predeclare(&items, true)?;
         if job.form == "generator" {
             self.emit(".startGenerator");
+        } else if self.async_generator {
+            self.emit(".startAsyncGenerator");
         }
         for s in items {
             self.statement(s)?;

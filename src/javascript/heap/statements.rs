@@ -294,6 +294,10 @@ impl<'a> Builder<'a, '_> {
             "ReturnStatement" | "ThrowStatement" => {
                 if let Some(v) = n.child("argument") {
                     self.expression(v)?;
+                    if self.async_generator && n.js_kind() == "ReturnStatement" {
+                        self.emit(".awaitValue");
+                        self.emit(".resumeYield");
+                    }
                 } else {
                     self.emit(super::UNDEFINED);
                 }

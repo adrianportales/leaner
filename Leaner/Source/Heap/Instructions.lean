@@ -1,6 +1,5 @@
 import Leaner.Source.Heap.Classes
-import Leaner.Source.Heap.Generators
-import Leaner.Source.Heap.AsyncIterators
+import Leaner.Source.Heap.AsyncGenerators
 import Leaner.Source.Heap.Modules
 import Leaner.Source.Heap.RegexObjects
 
@@ -235,6 +234,14 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     push (← Classes.superCall (← pop) args)
   | .superDefault => push (← Classes.superCall (← Classes.superConstructor) (← frame).args)
   | .startGenerator => Generators.start
+  | .startAsyncGenerator => AsyncGenerators.start
+  | .asyncYield => AsyncGenerators.yieldValue (← pop)
+  | .asyncDelegate =>
+    let it ← match (← frame).delegate with
+      | some it => pure it
+      | none => do AsyncIterators.get (← pop)
+    AsyncGenerators.delegate it
+  | .asyncDelegated => push (← AsyncGenerators.delegated)
   | .awaitValue => AsyncTasks.suspend (← pop)
   | .yieldValue => Generators.yieldValue (← pop)
   | .resumeYield => push (← Generators.receive)
