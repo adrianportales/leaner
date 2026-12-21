@@ -24,8 +24,11 @@ private def integral (negative inverse : Bool) (x top n : Nat) : JS.Number :=
   | true => roundUnits negative (b * scale) a
   | false => roundUnits negative (a * scale) b
 
--- Fixed-point values below are in units of 2⁻²⁵⁶.
-private def unit := pow2 256
+namespace Fixed
+
+/-- Fixed-point arithmetic shared with the elementary Math functions.
+All series values are in units of 2⁻²⁵⁶. -/
+def unit := pow2 256
 
 private def logSeries (w : Nat) : Nat → Nat → Nat
   | 0, acc => acc
@@ -43,10 +46,16 @@ private def logMantissa (a b : Nat) : Nat :=
   if z = 0 then 0 else
     2 * z * logSeries (z * z / unit) 82 0 / unit
 
-private def ln2 : Nat := 0xb17217f7d1cf79abc9e3b39803f2f6af40f343267298b62d8a0d175b8baafa2a
+def ln2 : Nat := 0xb17217f7d1cf79abc9e3b39803f2f6af40f343267298b62d8a0d175b8baafa2a
 
 -- Checked cache of the common endpoint, using exactly the same series.
 example : logMantissa 2 1 = ln2 := by decide +kernel
+
+/-- |ln(x/scale)| with x positive and top = floor(log₂(x)). -/
+def logMagnitude (x top : Nat) : Nat :=
+  let mantissa := logMantissa x (pow2 top)
+  if top < 1074 then (1074 - top) * ln2 - mantissa
+  else (top - 1074) * ln2 + mantissa
 
 private def expSeries (r : Nat) : Nat → Nat → Nat
   | 0, acc => acc
@@ -55,8 +64,12 @@ private def expSeries (r : Nat) : Nat → Nat → Nat
 /-- exp(r) on [0, ln 2] through degree 56. The tail is at most
 2·0.7^57/57! < 2⁻²⁵⁶ and the propagated division errors are bounded by
 exp(0.7) fixed-point units. -/
-private def expRemainder (r : Nat) : Nat :=
+def expRemainder (r : Nat) : Nat :=
   if r = 0 then unit else expSeries r 56 unit
+
+end Fixed
+
+open Fixed
 
 /-- For X = x/scale and Y = y/scale compute |Y ln X| = k ln 2 + r.
 Keep k separate when rounding to avoid intermediate overflow and
@@ -71,10 +84,7 @@ factor. Round that factor to a 160-bit fractional grid before binary64
 rounding. This preserves exact halfway cases, including underflow ties.
 Values extremely close to a tie may still round to the adjacent number. -/
 private def approximate (negative grows : Bool) (x top y : Nat) : JS.Number :=
-  let mantissa := logMantissa x (pow2 top)
-  let log := if top < 1074 then (1074 - top) * ln2 - mantissa
-    else (top - 1074) * ln2 + mantissa
-  let product := log * y / scale
+  let product := logMagnitude x top * y / scale
   let k := product / ln2
   if k ≥ 1076 then limit negative grows else
     let e := expRemainder (product % ln2)
