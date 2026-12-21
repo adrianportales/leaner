@@ -22,6 +22,7 @@ run_cmd do
     (`JavaScriptProofs.quotient, `Safe.quotient),
     (`JavaScriptProofs.zero_divisor, `FormulaExample.compute42),
     (`JavaScriptProofs.formula, `FormulaExample.compute42),
+    (`Positive.total_exact, `Positive.total),
     (`JavaScriptProofs.factorial, `Factorial.fact)]
   for (name, decl) in checks do
     let some (.thmInfo t) := env.checked.get.find? name

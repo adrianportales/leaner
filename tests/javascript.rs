@@ -151,16 +151,16 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
 }
 
 #[test]
-fn generated_recursive_example_is_current() {
-    let source = include_str!("../examples/javascript/factorial.js");
-    let options = CompileOptions {
-        namespace: "Factorial".into(),
-        ..Default::default()
-    };
-    assert_eq!(
-        compile_javascript(source, &options).unwrap(),
-        include_str!("../examples/javascript/Factorial.lean")
-    );
+fn generated_programs_used_by_local_machine_proofs_are_current() {
+    for (stem, namespace) in [("factorial", "Factorial"), ("positive", "Positive")] {
+        let options = CompileOptions {
+            namespace: namespace.into(),
+            ..Default::default()
+        };
+        let source = fs::read_to_string(format!("examples/javascript/{stem}.js")).unwrap();
+        let expected = fs::read_to_string(format!("examples/javascript/{namespace}.lean")).unwrap();
+        assert_eq!(compile_javascript(&source, &options).unwrap(), expected);
+    }
 }
 
 #[test]

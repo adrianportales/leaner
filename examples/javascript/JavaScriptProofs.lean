@@ -1,4 +1,5 @@
 import Factorial
+import PositiveProof
 import Leaner.Source.Local.Calls
 import Grant
 import Negate
