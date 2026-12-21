@@ -37,6 +37,7 @@ inductive Define where
 the top. A new function starts with an empty stack and its saved arguments. -/
 inductive Instr where
   | lit (v : Value)
+  | regexp (source flags : Units)
   | dup (depth : Nat)
   | swap
   | pop

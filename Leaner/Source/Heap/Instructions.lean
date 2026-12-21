@@ -1,4 +1,5 @@
 import Leaner.Source.Heap.Functions
+import Leaner.Source.Heap.RegexObjects
 
 /-!
 One source instruction starts an action. The frame's program counter
@@ -164,6 +165,7 @@ private def objectRest (copyData : CopyData) (count : Nat) : Eval Unit := do
 def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   match ins with
   | .lit v => push (.prim v)
+  | .regexp source flags => push (← RegexObjects.literal source flags)
   | .dup n => push (← peek n)
   | .swap =>
     let x ← pop

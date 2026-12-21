@@ -4,6 +4,7 @@ import Leaner.Source.Heap.Arrays
 import Leaner.Source.Heap.Dates
 import Leaner.Source.Heap.JsonObjects
 import Leaner.Source.Heap.Maps
+import Leaner.Source.Heap.RegexObjects
 
 /-!
 Executable reference-aware ECMAScript modules. Each entry starts a fresh
@@ -34,6 +35,7 @@ private def setup : Realm.Setup Unit := do
   Dates.setup
   Json.setup
   Maps.setup
+  RegexObjects.setup
 
 private def native : Native := fun name receiver args newTarget =>
   if "Object".toList.isPrefixOf name.toList || "Reflect.".toList.isPrefixOf name.toList then
@@ -42,12 +44,13 @@ private def native : Native := fun name receiver args newTarget =>
   else if "Array".toList.isPrefixOf name.toList then Arrays.run name receiver args newTarget
   else if "Date".toList.isPrefixOf name.toList then Dates.run name receiver args newTarget
   else if "JSON.".toList.isPrefixOf name.toList then Json.run name receiver args newTarget
+  else if "RegExp".toList.isPrefixOf name.toList then RegexObjects.run name receiver args newTarget
   else if ["Map", "Set", "Weak"].any (fun p => p.toList.isPrefixOf name.toList) then
     Maps.run name receiver args newTarget
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 333
+private def librarySize := 358
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize

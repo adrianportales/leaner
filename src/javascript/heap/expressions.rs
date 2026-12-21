@@ -353,6 +353,11 @@ impl<'a> Builder<'a, '_> {
             "null" | "boolean" | "number" | "bigint" | "string" => {
                 self.emit(format!(".lit {}", modules::literal(n)?))
             }
+            "RegExp" => self.emit(format!(
+                ".regexp {:?} {:?}",
+                n.units(),
+                n.text().encode_utf16().collect::<Vec<_>>()
+            )),
             "Identifier" => self.emit(format!(".read {}", quote(n.identifier()?))),
             "ThisExpression" => self.emit(".read \"*this*\""),
             "MetaProperty" if n.get("meta").text() == "new" => self.emit(".read \"*new.target*\""),

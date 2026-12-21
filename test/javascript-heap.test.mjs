@@ -245,3 +245,28 @@ compare('heap collection identity, weak keys and live cursors match Node', [
   "return Object.prototype.toString.call(new Map().keys())",
   "let s=Symbol(\"k\");return new WeakMap([[s,9]]).get(s)",
 ]);
+
+compare('heap regular expressions, Unicode captures, lastIndex and symbol hooks match Node', [
+  "const m=/(?<letter>[a-z]+)-(\\d+)/di.exec(\"01Foo-42!\");return JSON.stringify([m.index,m.groups,m.indices,m.indices.groups,m.input])",
+  "const re=/🌺|a/gu;let m=re.exec(\"🌺a\"),n=re.exec(\"🌺a\");return JSON.stringify([m.index,n.index,re.lastIndex,re.test(\"🌺a\"),re.lastIndex])",
+  "const f=()=>/x/g;let r=f();r.lastIndex=7;return r!==f()&&f().lastIndex===0",
+  "const a=/abc/g;return RegExp(a)===a && new RegExp(a)!==a",
+  "let RegExp=null;return /abc/g.test(\"xxabc\")",
+  "const r=new RegExp(\"a/b\",\"ysig\");return r.source+\" \"+r.flags+\" \"+r.toString()",
+  "return /(?<=\\bfoo)(bar)\\1(?=!)/i.exec(\"FooBarbar!\")[0]",
+  "return /[\\p{Letter}&&\\p{ASCII}]+/v.exec(\"øßCity\")[0]",
+  "return /^(?<part>.)-\\k<part>$/u.test(\"🙃-🙃\")",
+  "const r=/a/y;r.lastIndex=1;return r.test(\"abaaa\")||r.lastIndex",
+  "return new RegExp(\"x\",\"uu\")",
+  "return new RegExp(\"[a-\")",
+  "let r=/x/g;Object.freeze(r);return r.exec(\"x\")",
+  "let r=/a/;r.exec=s=>({x:1});return r.test(\"z\")",
+  "return RegExp.prototype.exec.call({}, \"input\")",
+  "return JSON.stringify([...\"abcaba\"].map(s=>/a/.test(s)))",
+  "return [.../(a)|b/g[Symbol.matchAll](\"abac\")].map(m=>m[1]??\"X\").join()",
+  "return /(?<x>\\w+)/g[Symbol.replace](\"one TWO\",\"[$<x>]\")",
+  "return JSON.stringify(/(\\d)/[Symbol.split](\"a1b2c\"))",
+  "let r=/q/g;r.lastIndex=7;return r[Symbol.search](\"qa\")+\":\"+r.lastIndex",
+  "let r=/x/;return r[Symbol.match](\"x\")[0]+(r instanceof RegExp)+Object.prototype.toString.call(r)",
+  "let r=/(?:)/u;return r.source+new RegExp(\"\").source",
+]);

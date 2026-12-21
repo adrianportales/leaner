@@ -57,6 +57,8 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Proof",
     "Source/Heap/Properties",
     "Source/Heap/Realm",
+    "Source/Heap/RegexObjects",
+    "Source/Heap/RegexObjects/Text",
     "Source/Heap/Regexp",
     "Source/Heap/Regexp/Exec",
     "Source/Heap/Regexp/Model",
