@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 
 const lean = process.env.LEAN || 'lean';
-const options = { cwd: new URL('../', import.meta.url), timeout: 60_000, windowsHide: true };
+const options = { cwd: new URL('../', import.meta.url), timeout: 180_000, windowsHide: true };
 const probe = spawnSync(lean, ['--version'], { ...options, encoding: 'utf8' });
 if (probe.error?.code === 'ENOENT' && process.env.LEANER_REQUIRE_LEAN !== '1') {
   process.exit(0);
@@ -15,8 +15,8 @@ assert.equal(probe.status, 0, probe.stdout + probe.stderr);
 const lake = join(dirname(lean), 'lake');
 const build = spawnSync(lake, [
   'build', 'Leaner.Runtime.Number', 'Leaner.Source', 'Leaner.Source.BigInt.Controls',
-  'Leaner.Source.Local.Certified', 'Leaner.Source.Local.Formula', 'Leaner.Source.Local.Control',
-  'Leaner.Source.Local.Calls',
+  'Leaner.Source.Local.Certified', 'Leaner.Source.Local.Formula', 'Leaner.Source.Local.Infix', 'Leaner.Source.Local.Control',
+  'Leaner.Source.Local.Calls', 'Leaner.Source.Local.Switch',
 ], { ...options, stdio: 'inherit' });
 assert.ifError(build.error);
 assert.equal(build.status, 0, 'Lake failed to build the Leaner runtime');

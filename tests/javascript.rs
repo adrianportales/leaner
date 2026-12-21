@@ -108,6 +108,7 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
         ("negate", "Negate"),
+        ("price", "Pricing"),
     ] {
         let options = CompileOptions {
             namespace: name.into(),
@@ -117,7 +118,7 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         let expected = fs::read_to_string(format!("examples/javascript/{name}.lean")).unwrap();
         assert_eq!(javascript_certificate(&source, &options).unwrap(), expected);
         for changed in [
-            source.replace('\n', "\r\n"),
+            source.replace("export ", "export /* outside */ "),
             source.replace("return ", "return\n"),
             format!("{source};"),
         ] {
@@ -159,4 +160,24 @@ fn generated_recursive_example_is_current() {
         compile_javascript(source, &options).unwrap(),
         include_str!("../examples/javascript/Factorial.lean")
     );
+}
+
+#[test]
+fn infix_witness_preserves_source_precedence_and_encoded_entry() {
+    let options = CompileOptions::default();
+    let src = " export function $charge(a,b) {\r\n\treturn a - b * 2n - (a % 3n); }\n";
+    let result = leaner::javascript_certificate(src, &options).unwrap();
+    assert!(result.contains("Infix.Correct"));
+    assert!(result.contains("(.binary .sub (.binary .sub .first (.binary .mul .second (.lit 2))) (.binary .rem .first (.lit 3)))"));
+    assert!(result.contains("«ts_u24_63_68_61_72_67_65»"));
+    for invalid in [
+        src.replace("return ", "return\n"),
+        src.replace("2n", "0x2n"),
+        src.replace("2n", "2"),
+        src.replace("3n", "3_0n"),
+        src.replace("; }", " }"),
+        src.replace("return ", "return /* noop */ "),
+    ] {
+        assert!(leaner::javascript_certificate(&invalid, &options).is_err());
+    }
 }

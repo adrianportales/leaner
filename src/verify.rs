@@ -23,6 +23,7 @@ const LOCAL: &[(&str, &str)] = modules![
     "Source/Machine",
     "Source/Value",
     "Source/Env",
+    "Source/Math",
     "Source/NumberText",
     "Source/StringNumeric",
     "Source/Operators",
@@ -42,6 +43,7 @@ const CERTIFIED: &[(&str, &str)] = modules![
 ];
 const EXACT: &[(&str, &str)] = modules!["Source/Local/Certified"];
 const FORMULA: &[(&str, &str)] = modules!["Source/Local/Formula"];
+const INFIX: &[(&str, &str)] = modules!["Source/Local/Infix"];
 
 pub enum Error {
     Environment(io::Error),
@@ -78,10 +80,23 @@ pub fn check(code: &str) -> Result<(), Error> {
         };
         let checker = match code.lines().next() {
             Some("import Leaner.Source.Local.Certified") => EXACT,
-            Some("import Leaner.Source.Local.Formula") => FORMULA,
+            Some("import Leaner.Source.Local.Formula" | "import Leaner.Source.Local.Infix") => {
+                FORMULA
+            }
             _ => &[],
         };
-        for (module, text) in RUNTIME.iter().chain(extra).chain(proofs).chain(checker) {
+        let infix = if code.starts_with("import Leaner.Source.Local.Infix\n") {
+            INFIX
+        } else {
+            &[]
+        };
+        for (module, text) in RUNTIME
+            .iter()
+            .chain(extra)
+            .chain(proofs)
+            .chain(checker)
+            .chain(infix)
+        {
             let source = target.join(format!("{module}.lean"));
             fs::create_dir_all(source.parent().unwrap())?;
             fs::write(&source, text)?;

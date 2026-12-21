@@ -1,11 +1,35 @@
 import Leaner.Source.Value
+import Leaner.Source.Math
 import Leaner.Source.NumberText
 import Leaner.Source.StringNumeric
 
 /-! Operators on the primitive fragment. Operands cannot invoke user code. Operand evaluation belongs to the caller. -/
 namespace Leaner.Source
 
+inductive MathUnary where
+  | abs | sign | trunc | ceil | floor | round | clz32
+  deriving Repr, DecidableEq
+
+def MathUnary.apply : MathUnary → JS.Number → JS.Number
+  | .abs => Math.abs
+  | .sign => Math.sign
+  | .trunc => Math.trunc
+  | .ceil => Math.ceil
+  | .floor => Math.floor
+  | .round => Math.round
+  | .clz32 => Math.clz32
+
+inductive MathBinary where
+  | imul | min | max
+  deriving Repr, DecidableEq
+
+def MathBinary.apply : MathBinary → JS.Number → JS.Number → JS.Number
+  | .imul => Math.imul
+  | .min => Math.min
+  | .max => Math.max
+
 inductive UnaryOp where
+  | math (op : MathUnary)
   | numeric | plus | minus | bitNot | inc | dec | voidOp
   | length | index (i : Nat)
   | typeOf | toString | number | bigint | boolean
@@ -13,6 +37,7 @@ inductive UnaryOp where
   deriving Repr, DecidableEq
 
 inductive BinOp where
+  | math (op : MathBinary)
   | add | sub | mul | div | rem | strictEq | eq | lt | le | gt | ge
   | bitAnd | bitOr | bitXor | shl | shr | ushr
   deriving Repr, DecidableEq
@@ -89,6 +114,8 @@ assignment writes it back when the old result is discarded. Unary plus
 uses ToNumber, so applying it to a BigInt throws. -/
 def unary (op : UnaryOp) (x : Value) : Except Fault Value :=
   match op, toNumeric x with
+  | .math fn, .number n => .ok (.number (fn.apply n))
+  | .math _, .bigint _ => .error .typeError
   | .length, _ =>
     match x with
     | .null | .undefined => .error .typeError
@@ -223,6 +250,10 @@ private def addValues (l r : Value) : Except Fault Value :=
 
 def binary (op : BinOp) (l r : Value) : Except Fault Value :=
   match op with
+  | .math fn =>
+    match toNumeric l, toNumeric r with
+    | .number x, .number y => .ok (.number (fn.apply x y))
+    | _, _ => .error .typeError
   | .strictEq => .ok (.bool (l.strictEq r))
   | .eq => .ok (.bool (l.looseEq r))
   | .lt => .ok (.bool ((isLess l r) == some true))

@@ -64,6 +64,34 @@ test('generated strict functions match Node returns, faults and binding rules', 
     ['return 2n ** -1n;'],
     ['return -1e-999;'],
     ['return null;'],
+    ['return Math.abs(x);', -Infinity],
+    ['return Math.sign(x);', -0],
+    ['return Math.round(x);', -0.5],
+    ['return Math.round(x);', 0.49999999999999994],
+    ['return Math.floor(x);', '-3.2'],
+    ['return Math.ceil(x);', -0.01],
+    ['return Math.trunc(x);', '4.6'],
+    ['return Math.min(1, +0, -0, 4);'],
+    ['return Math.max(-0, x);', 0],
+    ['return Math.max();'],
+    ['return Math.min();'],
+    ['return Math.max(NaN, 1n);'],
+    ['return Math.min(1n, 1n / 0n);'],
+    ['return Math.imul(x, x++);', 4294967295],
+    ['return Math.clz32(x);', 0x8000],
+    ['return Math.round(Math.PI * Math.E);'],
+    ['return Number(x, x++);', 4],
+    ['return Object.is();'],
+    ['let y = 0; switch (x) { case 1: y += 2; case 2: y += 3; break; default: y = -1; } return y;', 1],
+    ['switch (x) { case 1: return 0; default: x++; case 3: return x; }', 2],
+    ['switch (x) { case 1: return 0; default: return 2; case 3: return 3; }', 3],
+    ['switch (x) { case 1: return 0; } return x;', 1n],
+    ['switch (x) { case 1: const y = 3; case 2: return y; }', 1],
+    ['switch (x) { case 1: const y = 3; case 2: return y; }', 2],
+    ['switch (x) { case 1: let x = 5; return x; }', 1],
+    ['switch (x) { case x: let x; }', 1],
+    ['switch (x++) { case x++: break; case 0: break; case 1n / 0n: break; } return x;', 0],
+    ['let n = 0; while (x--) { switch (x) { case 1: continue; default: n++; } } return n;', 3],
     ['return x + x++;', 3],
     ['return ++x * x--;', '4'],
     ['return x++ + x;', true],
@@ -170,7 +198,8 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const formula = readFileSync(new URL('../examples/javascript/FormulaExample.lean', import.meta.url), 'utf8');
   const grant = readFileSync(new URL('../examples/javascript/Grant.lean', import.meta.url), 'utf8');
   const negate = readFileSync(new URL('../examples/javascript/Negate.lean', import.meta.url), 'utf8');
-  for (const original of [formula, grant, negate]) {
+  const price = readFileSync(new URL('../examples/javascript/Pricing.lean', import.meta.url), 'utf8');
+  for (const original of [formula, grant, negate, price]) {
     if (verify(t, original) === null) return;
   }
   for (const [original, from, to] of [
@@ -180,6 +209,9 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     [formula, '"compute42"', '"compute43"'],
     [grant, 'args[1]?', 'args[0]?'],
     [grant, '.bin .le', '.bin .lt'],
+    [price, '98, 32, 42', '98, 32, 43'],
+    [price, '.bin .add', '.bin .sub'],
+    [price, '"total"', '"other"'],
     [negate, '.negated', '.unary .bitNot'],
   ]) {
     const changed = original.replace(from, to);

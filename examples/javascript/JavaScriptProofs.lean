@@ -3,9 +3,10 @@ import Leaner.Source.Local.Calls
 import Grant
 import Negate
 import FormulaExample
+import Pricing
 
 /-! Properties of the actual compiled functions. The certificates in the
-imports also classify source traces for negate, grant and compute42. -/
+imports also classify source traces for negate, grant, compute42 and total. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
@@ -19,6 +20,12 @@ theorem grant (balance request : Int) (ys : List Local.Event) :
     Local.Observes (Grant.grant [.bigint balance, .bigint request]) ys ↔
       ys = [.returned (.bigint (max 0 (min balance request)))] :=
   Grant.grant_correct.grant balance request ys
+
+/-- The ordinary precedence parser includes multiplication in the second summand. -/
+theorem total (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Pricing.total [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (a + b * 2))] :=
+  (Pricing.total_correct.2 ⟨a, b⟩).2 ys
 
 /-- A branch-free calculation can still throw on a valid BigInt argument. -/
 theorem zero_divisor (a : Int) (ys : List Local.Event) :
@@ -35,7 +42,7 @@ theorem formula (a b : Int) (nonzero : b ≠ 1) (ys : List Local.Event) :
     Pure.pure, Except.pure, h, Local.bigIntEvent]
 
 /-- This proof applies to the generated recursive program. Its source
-translation is trusted, unlike the three independently parsed examples. -/
+translation is trusted, unlike the four independently parsed examples. -/
 theorem factorial (n : Nat) (xs : List Local.Event) :
     Local.Observes (Factorial.fact [.bigint n]) xs ↔
       xs = [.returned (.bigint (Local.Calls.factorial n))] :=

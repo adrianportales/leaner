@@ -3,6 +3,7 @@
 //! printer. Effectful expressions are sequenced before their residual terms.
 mod certificate;
 mod expressions;
+mod switch;
 
 use crate::ast::Node;
 use crate::names::safe_name;
@@ -245,6 +246,13 @@ impl<'a> Scope<'a> {
                     self.hoist(child, bindings)?;
                 }
             }
+            "SwitchStatement" => {
+                for case in s.list("cases") {
+                    for item in case.list("consequent") {
+                        self.hoist(item, bindings)?;
+                    }
+                }
+            }
             "TryStatement" => {
                 self.hoist(s.get("block"), bindings)?;
                 if let Some(catch) = s.child("handler") {
@@ -368,6 +376,7 @@ impl<'a> Scope<'a> {
                 }
                 body
             }
+            "SwitchStatement" => self.switch(s)?,
             "ForStatement" => self.for_loop(s)?,
             "ContinueStatement" if !s.has("label") => ".continueLoop".into(),
             "BreakStatement" if !s.has("label") => ".breakLoop".into(),

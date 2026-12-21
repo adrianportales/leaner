@@ -142,42 +142,60 @@ impl Scope<'_> {
             ));
             return Ok(format!("(.read \"{t}\")"));
         }
-        let op = match callee.kind() {
-            "Identifier" if self.intrinsic(callee.text()) => match callee.text() {
-                "String" if args.is_empty() => return Ok("(.lit (.string []))".into()),
-                "Number" if args.is_empty() => return Ok("(.lit (.number .zero))".into()),
-                "String" => "toString",
-                "Boolean" => "boolean",
-                "Number" => "number",
-                "BigInt" => "bigint",
-                _ => return Err(unsupported(e)),
-            },
+        self.intrinsic_call(e, steps)
+    }
+
+    // ECMA calls evaluate *all* arguments before conversion, even if a
+    // builtin ignores extras or converting its first argument will throw.
+    fn intrinsic_call(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        let callee = e.get("callee");
+        let (base, name) = match callee.kind() {
+            "Identifier" if self.intrinsic(callee.text()) => ("", callee.text()),
             "MemberExpression" => {
-                let name = callee.get("object").identifier()?;
-                if !self.intrinsic(name) {
+                let base = callee.get("object").identifier()?;
+                if !self.intrinsic(base) {
                     return Err(unsupported(e));
                 }
-                match (name, callee.get("property").identifier()?) {
-                    ("Number", "isFinite") => "isFinite",
-                    ("Number", "isNaN") => "isNaN",
-                    ("Number", "isInteger") => "isInteger",
-                    ("Number", "isSafeInteger") => "isSafeInteger",
-                    ("Object", "is") if args.len() == 2 => {
-                        let first = self.expr(args[0], steps)?;
-                        let (x, y) = self.ordered(steps, first, args[1])?;
-                        return Ok(format!("(.sameValue {x} {y})"));
-                    }
-                    _ => return Err(unsupported(e)),
-                }
+                (base, callee.get("property").identifier()?)
             }
             _ => return Err(unsupported(e)),
         };
-        let arg = match args.as_slice() {
-            [] => UNDEFINED.into(),
-            [a] => self.expr(*a, steps)?,
+        let mut values = Vec::new();
+        let args = e.list("arguments");
+        for arg in &args {
+            let v = self.expr(*arg, steps)?;
+            values.push(if args.len() > 1 {
+                self.save(steps, v)
+            } else {
+                v
+            });
+        }
+        let x = values.first().map_or(UNDEFINED, String::as_str);
+        let y = values.get(1).map_or(UNDEFINED, String::as_str);
+        let op = match (base, name) {
+            ("", "String") if args.is_empty() => return Ok("(.lit (.string []))".into()),
+            ("", "Number") if args.is_empty() => return Ok("(.lit (.number .zero))".into()),
+            ("", "String") => "toString",
+            ("", "Boolean") => "boolean",
+            ("", "Number") => "number",
+            ("", "BigInt") => "bigint",
+            ("Number", "isFinite" | "isNaN" | "isInteger" | "isSafeInteger") => name,
+            ("Object", "is") => return Ok(format!("(.sameValue {x} {y})")),
+            ("Math", "abs" | "ceil" | "floor" | "trunc" | "sign" | "round" | "clz32") => {
+                return Ok(format!("(.unary (.math .{name}) {x})"));
+            }
+            ("Math", "imul") => return Ok(format!("(.bin (.math .imul) {x} {y})")),
+            ("Math", "min" | "max") => {
+                let seed = if name == "min" { "posInf" } else { "negInf" };
+                let mut current = format!("(.lit (.number .{seed}))");
+                for v in values {
+                    current = format!("(.bin (.math .{name}) {current} {v})");
+                }
+                return Ok(current);
+            }
             _ => return Err(unsupported(e)),
         };
-        Ok(format!("(.unary .{op} {arg})"))
+        Ok(format!("(.unary .{op} {x})"))
     }
 
     fn template(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
@@ -244,6 +262,24 @@ impl Scope<'_> {
                     "POSITIVE_INFINITY" => "7ff0000000000000",
                     "NEGATIVE_INFINITY" => "fff0000000000000",
                     "NaN" => "7ff8000000000000",
+                    _ => return Err(unsupported(e)),
+                };
+                format!("(.lit (.number (.ofBits 0x{word})))")
+            }
+            "MemberExpression"
+                if e.get("object").kind() == "Identifier"
+                    && e.get("object").text() == "Math"
+                    && self.intrinsic("Math") =>
+            {
+                let word = match e.get("property").identifier()? {
+                    "E" => "4005bf0a8b145769",
+                    "LN10" => "40026bb1bbb55516",
+                    "LN2" => "3fe62e42fefa39ef",
+                    "LOG10E" => "3fdbcb7b1526e50e",
+                    "LOG2E" => "3ff71547652b82fe",
+                    "PI" => "400921fb54442d18",
+                    "SQRT1_2" => "3fe6a09e667f3bcd",
+                    "SQRT2" => "3ff6a09e667f3bcd",
                     _ => return Err(unsupported(e)),
                 };
                 format!("(.lit (.number (.ofBits 0x{word})))")

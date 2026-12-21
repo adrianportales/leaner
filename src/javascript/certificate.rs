@@ -1,6 +1,7 @@
 //! Propose witnesses only. Lean independently checks the entire byte list,
 //! entry, derivation and definitional equality to the actual emitted body.
 use crate::ast::Node;
+use crate::names::safe_name;
 
 const GRANT: &str = "export function grant(available, requested) {\n    if (available <= 0n || requested <= 0n)\n        return 0n;\n    return requested <= available ? requested : available;\n}\n";
 
@@ -41,6 +42,48 @@ fn formula(e: Node) -> Option<(String, String)> {
 }
 
 pub(super) fn propose(source: &str, name: &str, f: Node) -> Option<Witness> {
+    canonical(source, name, f).or_else(|| infix(source, name, f))
+}
+
+fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
+    if f.kind() != "FunctionDeclaration"
+        || !source.is_ascii()
+        || source.contains("//")
+        || source.contains("/*")
+    {
+        return None;
+    }
+    // This filter only chooses a candidate checker. The Lean parser consumes
+    // the original, unmodified bytes, including whitespace and line breaks.
+    let compact: String = source
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\r' | '\n' | '\t'))
+        .collect();
+    let expr = compact
+        .strip_prefix(&format!("exportfunction{name}(a,b){{return"))?
+        .strip_suffix(";}")?;
+    if !expr.bytes().all(|b| b"abn0123456789()+-*/%".contains(&b)) {
+        return None;
+    }
+    let body = f.get("body").list("body");
+    let [stmt] = body.as_slice() else {
+        return None;
+    };
+    if stmt.kind() != "ReturnStatement" {
+        return None;
+    }
+    let (_, term) = formula(stmt.child("argument")?)?;
+    Some(witness(
+        "Infix",
+        source,
+        name,
+        "Infix.Correct",
+        &format!(" {term}"),
+        "Infix.certify (by decide) rfl",
+    ))
+}
+
+fn canonical(source: &str, name: &str, f: Node) -> Option<Witness> {
     let (module, predicate, proof) = match name {
         "negate" | "flip" => {
             let p = ["value", "x"].into_iter().find(|p| {
@@ -119,13 +162,14 @@ fn witness(
         })
         .collect::<Vec<_>>()
         .join(",\n      ");
+    let target = safe_name(name);
     let theorem = format!(
         "
 open Leaner.Source Leaner.Source.Local in
 set_option maxRecDepth 4096 in
-theorem {name}_correct :
+theorem {target}_correct :
     {predicate}
-      [{bytes}] \"{name}\"{term} «{name}» :=
+      [{bytes}] \"{name}\"{term} «{target}» :=
   {proof}
 "
     );
