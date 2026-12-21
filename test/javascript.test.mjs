@@ -150,10 +150,14 @@ test('generated strict functions match Node returns, faults and binding rules', 
 
 async function checkBodies(t, fixtures) {
   const source = fixtures.map(([body], i) => 'export function f' + i + '(x) {' + body + '}').join('\n');
+  await checkFunctions(t, source, fixtures.map(([, ...args], i) => ['f' + i, args]));
+}
+
+async function checkFunctions(t, source, calls) {
   const module = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   let code = translate(source) + observer;
-  for (const [i, [, ...args]] of fixtures.entries()) {
-    const f = 'f' + i;
+  for (const [f, args] of calls) {
+    assert.equal(typeof module[f], 'function', f);
     let expected;
     try { expected = returned(module[f](...args)); }
     catch (e) {
@@ -163,7 +167,7 @@ async function checkBodies(t, fixtures) {
         expected = '(.threw .' + e.name[0].toLowerCase() + e.name.slice(1) + ')';
       }
     }
-    code += 'example : result (Generated.' + f + ' [' + args.map(value) +
+    code += 'example : result (Generated.«' + f + '» [' + args.map(value) +
       ']) 200 = some ' + expected + ' := by decide +kernel\n';
   }
   verify(t, code);
@@ -457,4 +461,29 @@ test('Math.f16round covers ties, subnormal spacing and overflow with no host hal
       returned(y) + ' := by decide +kernel\n';
   }
   verify(t, code);
+});
+
+test('defaults create a temporal dead zone and evaluate exactly once in parameter order', async t => {
+  const source = `
+    export function add(a = 2n, b = a + 1n) { return a + b; }
+    export const guard = (v = 1n / 0n) => v;
+    export function before(a = b, b) { return a; }
+    export function self(v = v) { return v; }
+    export function update(a, b = a++, c = ++a) { return a + ":" + b + ":" + c; }
+    export function unshadowed(x = NaN) { var NaN = 0; return x; }
+    export function scoped(x = add()) { let add = 1n; return x + add; }
+    export function nested(x) { return add(x); }
+    export function guarded(x) { try { return guard(x); } catch { return 17n; } }
+    export function internal() { return before(undefined, 3); }
+    export function early(a = b, b = 1n / 0n) { return a; }
+    export function redefine(a = 9) { var a; return ++a; }
+  `;
+  await checkFunctions(t, source, [
+    ['add', []], ['add', [3n]], ['add', [1n, 10n]], ['add', [undefined, 10n]],
+    ['guard', []], ['guard', [null]], ['guard', [false]], ['guard', [0]],
+    ['before', [undefined, 3]], ['before', [7]], ['self', []], ['self', [7n]],
+    ['update', [3]], ['update', [4, 0]], ['unshadowed', []], ['scoped', []],
+    ['nested', [2n]], ['nested', [undefined]], ['guarded', []], ['guarded', [null]],
+    ['internal', []], ['early', []], ['redefine', []],
+  ]);
 });

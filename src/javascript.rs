@@ -4,6 +4,7 @@
 mod aggregate;
 mod certificate;
 mod expressions;
+mod functions;
 mod strings;
 mod switch;
 
@@ -166,11 +167,9 @@ pub(super) fn emit<'a>(
         writeln!(out,"\nprivate def ts_moduleFunctions (entry : _root_.Leaner.Source.Local.Stmt) : _root_.Leaner.Source.Local.Stmt :=").unwrap();
         for (i, f) in funcs.iter().enumerate() {
             if let Some(name) = f.binding.filter(|n| called.contains(*n)) {
-                let params = f
-                    .node
-                    .list("params")
+                let params = functions::parameter_slots(&f.node.list("params"))
                     .iter()
-                    .map(|p| format!("\"{}\"", p.text()))
+                    .map(|name| format!("\"{name}\""))
                     .collect::<Vec<_>>()
                     .join(", ");
                 writeln!(
@@ -215,39 +214,6 @@ struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    fn function(&mut self, f: Node<'a>) -> Result<(String, String)> {
-        self.record_writes(f);
-        let mut bindings = Vec::new();
-        for (i, p) in f.list("params").into_iter().enumerate() {
-            let name = p.identifier()?;
-            self.locals.push(name);
-            bindings.push(format!(
-                "(.declare \"{name}\" true (.lit (args[{i}]?.getD .undefined)))"
-            ));
-        }
-        let params = bindings.len();
-        let b = f.get("body");
-        let body = if b.kind() == "BlockStatement" {
-            self.hoist(b, &mut bindings)?;
-            self.block(b)?
-        } else {
-            let mut steps = Vec::new();
-            let result = self.expr(b, &mut steps)?;
-            steps.push(format!("(.ret {result})"));
-            sequence(&steps)
-        };
-        // Caller-supplied environments already contain the parameters.
-        let mut callee = body;
-        for binding in bindings.drain(params..).rev() {
-            callee = format!("(.seq {binding}\n    {callee})");
-        }
-        let mut entry = callee.clone();
-        for binding in bindings.into_iter().rev() {
-            entry = format!("(.seq {binding}\n    {entry})");
-        }
-        Ok((entry, callee))
-    }
-
     fn hoist(&mut self, s: Node<'a>, bindings: &mut Vec<String>) -> Result<()> {
         match s.kind() {
             "VariableDeclaration" if s.declaration_kind() == "var" => {
