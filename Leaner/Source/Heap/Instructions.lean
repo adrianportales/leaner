@@ -1,5 +1,6 @@
 import Leaner.Source.Heap.Classes
 import Leaner.Source.Heap.Generators
+import Leaner.Source.Heap.Modules
 import Leaner.Source.Heap.RegexObjects
 
 /-!
@@ -181,6 +182,7 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .lit v => push (.prim v)
   | .regexp source flags => push (← RegexObjects.literal source flags)
   | .template parts => push (← templateObject parts)
+  | .importMeta file => push (← Modules.meta file)
   | .dup n => push (← peek n)
   | .swap =>
     let x ← pop

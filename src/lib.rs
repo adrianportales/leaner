@@ -16,7 +16,8 @@ mod types;
 
 pub use ir::NumberMode;
 pub use javascript::{
-    JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_modules,
+    JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_heap_modules,
+    compile_javascript_modules,
 };
 
 use serde::{Deserialize, Serialize};

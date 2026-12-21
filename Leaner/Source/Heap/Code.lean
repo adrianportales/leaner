@@ -40,6 +40,7 @@ inductive Instr where
   | lit (v : Value)
   | regexp (source flags : Units)
   | template (parts : List (Option Units × Units))
+  | importMeta (file : Nat)
   | dup (depth : Nat)
   | swap
   | pop
@@ -131,12 +132,25 @@ structure Function where
   body : Array Instr
   deriving Repr
 
+/-- A resolved name denotes a binding, never a snapshot of its value.
+The two offsets split declaration instantiation from evaluation. -/
+structure ModulePlan where
+  path : String
+  hoist : Nat
+  evaluate : Nat
+  spaces : List (String × Nat) := []
+  imports : List (String × Nat × String) := []
+  exports : List (String × Nat × String) := []
+  deriving Repr
+
 structure Program where
   /-- Entry zero instantiates and evaluates the source module. -/
   code : Array Function
   /-- Exported name to local live binding. -/
   exports : List (String × String)
   sources : Array String := #[]
+  modules : Array ModulePlan := #[]
+  order : List Nat := []
   deriving Repr
 
 end Leaner.Source.Heap

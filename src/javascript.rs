@@ -16,7 +16,10 @@ mod switch;
 
 use crate::ast::Node;
 use crate::{Rejection, Result};
-pub use link::{JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_modules};
+pub use link::{
+    JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_heap_modules,
+    compile_javascript_modules,
+};
 use program::Program;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};

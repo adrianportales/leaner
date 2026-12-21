@@ -2,7 +2,7 @@
 //! absolute instruction indices. Every abrupt transfer also knows how many
 //! lexical scopes, iterator records and exception frames it crosses.
 mod classes;
-mod declarations;
+pub(super) mod declarations;
 mod expressions;
 mod patterns;
 mod statements;
@@ -41,6 +41,7 @@ struct Control<'a> {
 
 struct Builder<'a, 'b> {
     jobs: &'b mut Vec<Job<'a>>,
+    file: usize,
     ops: Vec<Op>,
     labels: Vec<Option<usize>>,
     controls: Vec<Control<'a>>,
@@ -101,7 +102,7 @@ fn strings(items: &[&str]) -> String {
     )
 }
 
-fn export_name(n: Node) -> Result<String> {
+pub(super) fn export_name(n: Node) -> Result<String> {
     match n.kind() {
         "Identifier" => Ok(n.identifier()?.into()),
         "string" => String::from_utf16(n.units()).map_err(|_| unsupported(n)),
@@ -165,9 +166,10 @@ fn exports(root: Node) -> Result<Vec<(String, String)>> {
 }
 
 impl<'a, 'b> Builder<'a, 'b> {
-    fn new(jobs: &'b mut Vec<Job<'a>>) -> Self {
+    fn new(jobs: &'b mut Vec<Job<'a>>, file: usize) -> Self {
         Self {
             jobs,
+            file,
             ops: vec![],
             labels: vec![],
             controls: vec![],
@@ -272,7 +274,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             .map_or_else(|| "none".into(), |s| format!("some {}", quote(s)));
         let span = job.source.map_or_else(String::new, |n| {
             let (offset, count) = n.span();
-            format!("source := some (0, {offset}, {count}), ")
+            format!("source := some ({}, {offset}, {count}), ", self.file)
         });
         format!(
             "{{ name := {}, form := .{}, arity := {arity}, selfName := {self_name}, {span}body := #[\n    {}] }}",
@@ -295,14 +297,126 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
     let mut bodies = vec![];
     while bodies.len() < jobs.len() {
         let job = jobs[bodies.len()].clone();
-        let mut builder = Builder::new(&mut jobs);
+        let mut builder = Builder::new(&mut jobs, 0);
         builder.body(&job)?;
         bodies.push(builder.finish(&job));
     }
-    let mut out = format!(
-        "import Leaner.Source.Heap\n\n-- ECMAScript module SHA-256: {:x}\nnamespace {namespace}\n",
-        Sha256::digest(source)
+    let identity = format!("-- ECMAScript module SHA-256: {:x}", Sha256::digest(source));
+    Ok(assemble(
+        namespace,
+        &identity,
+        &bodies,
+        &exports,
+        &source_literal(source),
+        "",
+    ))
+}
+
+pub(super) type Resolved = (String, usize, String);
+
+pub(super) struct ModuleInput<'a> {
+    pub root: Node<'a>,
+    pub path: &'a str,
+    pub source: &'a str,
+    pub spaces: Vec<(String, usize)>,
+    pub imports: Vec<Resolved>,
+    pub exports: Vec<Resolved>,
+}
+
+fn resolved_names(names: &[Resolved]) -> String {
+    names
+        .iter()
+        .map(|(name, file, local)| format!("({}, {file}, {})", quote(name), quote(local)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl ModuleInput<'_> {
+    fn record(&self, (hoist, evaluate): (usize, usize)) -> String {
+        let spaces = self
+            .spaces
+            .iter()
+            .map(|(name, target)| format!("({}, {target})", quote(name)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "{{ path := {}, hoist := {hoist}, evaluate := {evaluate}, spaces := [{spaces}], imports := [{}], exports := [{}] }}",
+            quote(self.path),
+            resolved_names(&self.imports),
+            resolved_names(&self.exports)
+        )
+    }
+}
+
+pub(super) fn linked(
+    inputs: &[ModuleInput<'_>],
+    order: &[usize],
+    exports: &[(String, String)],
+    namespace: &str,
+) -> std::result::Result<String, (usize, crate::Rejection)> {
+    // Module streams occupy the leading positions. Nested functions in
+    // every module share the same index space and keep their source file.
+    let mut jobs: Vec<_> = inputs
+        .iter()
+        .map(|m| Job {
+            node: m.root,
+            source: None,
+            name: String::new(),
+            form: "module",
+            self_name: None,
+        })
+        .collect();
+    let mut files: Vec<_> = (0..jobs.len()).collect();
+    let mut records = vec![];
+    let mut bodies = vec![];
+    while bodies.len() < jobs.len() {
+        let index = bodies.len();
+        let job = jobs[index].clone();
+        let file = files[index];
+        let mut builder = Builder::new(&mut jobs, file);
+        if let Some(m) = inputs.get(index) {
+            let bounds = builder.linked_body(job.node).map_err(|e| (file, e))?;
+            records.push(m.record(bounds));
+        } else {
+            builder.body(&job).map_err(|e| (file, e))?;
+        }
+        bodies.push(builder.finish(&job));
+        files.resize(jobs.len(), file);
+    }
+    let identity = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            format!(
+                "-- ECMAScript module {i} SHA-256: {:x}",
+                Sha256::digest(m.source)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sources = inputs
+        .iter()
+        .map(|m| source_literal(m.source))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let plan = format!(
+        ",\n    modules := #[{}], order := {order:?}",
+        records.join(",\n      ")
     );
+    Ok(assemble(
+        namespace, &identity, &bodies, exports, &sources, &plan,
+    ))
+}
+
+fn assemble(
+    namespace: &str,
+    identity: &str,
+    bodies: &[String],
+    exports: &[(String, String)],
+    sources: &str,
+    plan: &str,
+) -> String {
+    let mut out = format!("import Leaner.Source.Heap\n\n{identity}\nnamespace {namespace}\n");
     let pairs = exports
         .iter()
         .map(|(e, b)| format!("({}, {})", quote(e), quote(b)))
@@ -320,11 +434,23 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
         .map(|i| format!("ts_function{i}"))
         .collect::<Vec<_>>()
         .join(", ");
-    writeln!(out,"\ndef ts_program : _root_.Leaner.Source.Heap.Program :=\n  {{ code := #[{code}], exports := [{}], sources := #[{}] }}",pairs.join(", "),source_literal(source)).unwrap();
-    writeln!(out,"\ndef ts_init : _root_.Leaner.Source.Heap.State :=\n  _root_.Leaner.Source.Heap.instantiate ts_program").unwrap();
+    let heap = "_root_.Leaner.Source.Heap";
+    writeln!(out, "\ndef ts_program : {heap}.Program :=").unwrap();
+    writeln!(
+        out,
+        "  {{ code := #[{code}], exports := [{}], sources := #[{sources}]{plan} }}",
+        pairs.join(", ")
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "\ndef ts_init : {heap}.State :=\n  {heap}.instantiate ts_program"
+    )
+    .unwrap();
     for (e, _) in exports {
-        writeln!(out,"\ndef «{}» (args : List _root_.Leaner.Source.Value) : _root_.Leaner.Source.Heap.State :=\n  _root_.Leaner.Source.Heap.entry ts_program {} args",safe_name(&e),quote(&e)).unwrap();
+        writeln!(out, "\ndef «{}» (args : List _root_.Leaner.Source.Value) : {heap}.State :=\n  {heap}.entry ts_program {} args",
+            safe_name(e), quote(e)).unwrap();
     }
     writeln!(out, "\nend {namespace}").unwrap();
-    Ok(out)
+    out
 }

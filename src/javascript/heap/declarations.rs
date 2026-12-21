@@ -1,13 +1,13 @@
 use super::{Builder, HashSet, Job, Node, Result, UNDEFINED, quote, unsupported};
 
-pub(super) fn function_name(n: Node<'_>) -> Result<&str> {
+pub(in crate::javascript) fn function_name(n: Node<'_>) -> Result<&str> {
     Ok(n.child("id")
         .map(Node::identifier)
         .transpose()?
         .unwrap_or("*default*"))
 }
 
-pub(super) fn names(n: Node<'_>) -> Result<Vec<&str>> {
+pub(in crate::javascript) fn names(n: Node<'_>) -> Result<Vec<&str>> {
     let mut result = vec![];
     match n.js_kind() {
         "Identifier" => result.push(n.identifier()?),
@@ -172,6 +172,11 @@ impl<'a> Builder<'a, '_> {
     }
 
     pub(super) fn predeclare(&mut self, items: &[Node<'a>], body: bool) -> Result<()> {
+        self.reserve_declarations(items, body)?;
+        self.hoist_functions(items, body)
+    }
+
+    fn reserve_declarations(&mut self, items: &[Node<'a>], body: bool) -> Result<()> {
         for &s in items {
             let Some(n) = item(s) else { continue };
             match n.js_kind() {
@@ -183,6 +188,10 @@ impl<'a> Builder<'a, '_> {
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    fn hoist_functions(&mut self, items: &[Node<'a>], body: bool) -> Result<()> {
         let mut seen = HashSet::new();
         for n in items.iter().rev().copied().filter_map(item) {
             if n.js_kind() != "FunctionDeclaration" {
@@ -197,6 +206,24 @@ impl<'a> Builder<'a, '_> {
             self.emit(format!("{op} {}", quote(name)));
         }
         Ok(())
+    }
+
+    pub(super) fn linked_body(&mut self, root: Node<'a>) -> Result<(usize, usize)> {
+        let items = root.list("body");
+        self.vars(&items, &HashSet::new(), false)?;
+        self.reserve_declarations(&items, true)?;
+        self.emit(".moduleEnd");
+        let hoist = self.ops.len();
+        self.hoist_functions(&items, true)?;
+        self.emit(".moduleEnd");
+        let evaluate = self.ops.len();
+        for s in items {
+            if !matches!(s.js_kind(), "ImportDeclaration" | "ExportAllDeclaration") {
+                self.statement(s)?;
+            }
+        }
+        self.emit(".moduleEnd");
+        Ok((hoist, evaluate))
     }
 
     pub(super) fn body(&mut self, job: &Job<'a>) -> Result<()> {

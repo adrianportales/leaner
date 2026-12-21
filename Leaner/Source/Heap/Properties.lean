@@ -36,7 +36,17 @@ private def Numeric.write (p : Numeric) (v : Val) : Eval Unit := do
   let b ← readBuffer p.buffer
   putSlot p.buffer (.buffer (← checked (Bytes.typedSet b p.view p.index value)))
 
+private def exportBinding (id : Nat) (k : Key) : Eval (Option Binding) := do
+  let .str name := k | return none
+  let some (.moduleNamespace entries) ← getSlot id | return none
+  return entries.lookup name
+
 private def defineOwn (id : Nat) (k : Key) (d : Descriptor) : Eval Bool := do
+  if let some binding ← exportBinding id k then
+    let v ← checked ((← world).cells.readAt binding)
+    if d.configurable == some true || d.enumerable == some false ||
+        d.isAccessor || d.writable == some false then return false
+    return d.value.all (·.sameValue v)
   if let some p ← numeric id k then
     if !(← p.valid) || d.isAccessor || d.configurable == some false ||
         d.enumerable == some false || d.writable == some false then return false
@@ -51,6 +61,8 @@ private def defineOwn (id : Nat) (k : Key) (d : Descriptor) : Eval Bool := do
   editStore (·.define id k d)
 
 private def getOwn (id : Nat) (k : Key) : Eval (Option Property) := do
+  if let some binding ← exportBinding id k then
+    return some (.data (← checked ((← world).cells.readAt binding)) true true false)
   if let some p ← numeric id k then
     let v ← p.read
     if v == .undefined then return none
@@ -59,6 +71,8 @@ private def getOwn (id : Nat) (k : Key) : Eval (Option Property) := do
 
 private def ownKeys (id : Nat) : Eval (List Key) := do
   let regular := (← world).store.ownKeys id
+  if let some (.moduleNamespace entries) ← getSlot id then
+    return (entries.map fun p => Key.str p.1) ++ regular
   if let some (.typed b view) ← getSlot id then
     let n := Bytes.typedLength (← readBuffer b) view
     if n > 1048576 then block "large typed array enumeration"
@@ -66,6 +80,7 @@ private def ownKeys (id : Nat) : Eval (List Key) := do
   return regular
 
 private def read (id : Nat) (k : Key) (receiver : Val) : Eval Val := do
+  if let some binding ← exportBinding id k then return ← checked ((← world).cells.readAt binding)
   if let some p ← numeric id k then return ← p.read
   match (← world).store.getOwn id k with
   | some (.data v ..) => return v
@@ -76,12 +91,14 @@ private def read (id : Nat) (k : Key) (receiver : Val) : Eval Val := do
     getKey parent k (some receiver)
 
 private def has (id : Nat) (k : Key) : Eval Bool := do
+  if (← exportBinding id k).isSome then return true
   if let some p ← numeric id k then return ← p.valid
   if (← world).store.hasOwn id k then return true
   let some parent := (← world).store.getPrototype id | return false
   hasKey parent k
 
 private def assign (id : Nat) (k : Key) (v receiver : Val) : Eval Bool := do
+  if let some (.moduleNamespace _) ← getSlot id then return false
   if let some p ← numeric id k then
     if receiver == .obj id then
       p.write v
@@ -104,6 +121,7 @@ private def assign (id : Nat) (k : Key) (v receiver : Val) : Eval Bool := do
   | none => define target k (.data v)
 
 private def remove (id : Nat) (k : Key) : Eval Bool := do
+  if (← exportBinding id k).isSome then return false
   if let some p ← numeric id k then return !(← p.valid)
   editStore (·.delete id k)
 

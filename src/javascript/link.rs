@@ -1,5 +1,6 @@
 //! Closed, explicitly supplied ES modules. Discover dependencies in JavaScript
 //! syntax, independent of compiler resolution, filesystem contents or Node.
+mod live;
 use super::modules::{External, Module};
 use super::{Digest, HashMap, HashSet, Node, Program, Sha256, unsupported};
 use crate::ast::Syntax;
@@ -103,6 +104,29 @@ pub fn compile_javascript_modules(
     options: &CompileOptions,
 ) -> Checked<JavaScriptBundle> {
     crate::validate_options(Mode::JavaScript, options).map_err(|e| diagnostics(entry, "", e))?;
+    let (units, requests) = discover(entry, files)?;
+    compiler_stack(|| link(&units, requests, &options.namespace))
+        .map_err(|err| diagnostics(entry, "", vec![err]))?
+}
+
+/// Resolve an explicit closed set of strict ECMAScript modules and lower
+/// their initialization, live imports and namespace objects to the Lean heap.
+/// The linker reads only the supplied sources, in discovery order.
+pub fn compile_javascript_heap_modules(
+    entry: &str,
+    files: &[(&str, &str)],
+    options: &CompileOptions,
+) -> Checked<JavaScriptBundle> {
+    crate::validate_options(Mode::Heap, options).map_err(|e| diagnostics(entry, "", e))?;
+    let (units, requests) = discover(entry, files)?;
+    compiler_stack(|| live::link(&units, requests, &options.namespace))
+        .map_err(|err| diagnostics(entry, "", vec![err]))?
+}
+
+fn discover<'a>(
+    entry: &str,
+    files: &[(&'a str, &'a str)],
+) -> Checked<(Vec<Unit<'a>>, Vec<ModuleRequest>)> {
     let mut sources = HashMap::new();
     for &(path, source) in files {
         if !valid(path) || sources.insert(path, source).is_some() {
@@ -165,8 +189,7 @@ pub fn compile_javascript_modules(
         }
         units.push(unit);
     }
-    compiler_stack(|| link(&units, requests, &options.namespace))
-        .map_err(|err| diagnostics(entry, "", vec![err]))?
+    Ok((units, requests))
 }
 
 #[derive(Clone, Copy)]

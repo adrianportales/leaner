@@ -371,6 +371,9 @@ impl<'a> Builder<'a, '_> {
             "PrivateIdentifier" => self.emit(format!(".read {}", super::classes::private_name(n))),
             "ThisExpression" | "Super" => self.emit(".read \"*this*\""),
             "MetaProperty" if n.get("meta").text() == "new" => self.emit(".read \"*new.target*\""),
+            "MetaProperty" if n.get("meta").text() == "import" => {
+                self.emit(format!(".importMeta {}", self.file))
+            }
             "ArrowFunctionExpression" | "FunctionExpression" | "ClassExpression" => {
                 self.named(n, "")?
             }

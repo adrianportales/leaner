@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { translateJavaScript, verify } from './support.mjs';
+import { cli, translateJavaScript, verify } from './support.mjs';
 
 function translate(source) {
   return translateJavaScript(source, ['--heap']);
@@ -500,3 +501,35 @@ compare('heap iterator helpers, generator pipelines and nested cleanup match Nod
   "let a=[1,2,3].values().filter(x=>x!==2);return Object.prototype.toString.call(a)+a[Symbol.iterator]().toArray()",
   "return Iterator.prototype[Symbol.iterator].call(7)",
 ]);
+
+test('heap module cycles preserve live bindings, namespace identity and initialization order', async t => {
+  const root = 'test/javascript/live/';
+  const deps = ['base.mjs', 'left.mjs', 'right.mjs', 'barrel.mjs'];
+  const result = spawnSync(cli, ['--heap', '--namespace', 'Live', root + 'main.mjs',
+    ...deps.flatMap(name => ['--module', name + '=' + root + name])],
+  { encoding: 'utf8', timeout: 60_000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+
+  const fixture = await import('./javascript/live/main.mjs');
+  // ModuleNamespaceCreate orders all string keys by UTF-16 code unit.
+  // Node 22 lists array-index strings in numeric order here.
+  const properties = JSON.parse(fixture.properties());
+  properties[0].sort();
+  assert.deepEqual(properties[0].slice(0, 2), ['10', '2']);
+  const expectedExports = ['identity', 'write', 'metadata', 'source', 'default', 'bindings'];
+  const checks = expectedExports.map((name, i) =>
+    '#eval checkCase ' + i + ' (Live.«' + name + '» []) (.ok ' + scalar(fixture[name]()) + ')\n'
+  ).join('');
+  const log = verify(t, result.stdout + harness + checks + `
+#eval checkCase 6 (Live.properties []) (.ok ${scalar(JSON.stringify(properties))})
+private def shared : Bool := Id.run do
+  let ([first], .done) := run 20000 (Live.inc []) | return false
+  if first.result != .returned (.nat 1) then return false
+  let second := resumeCall Live.ts_program first.world "default" []
+  return observe 2000 second == .returned (.nat 1)
+#guard shared
+`);
+  if (log != null) assert.equal(log.trim(), '');
+});

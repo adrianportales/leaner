@@ -197,6 +197,7 @@ def start (p : Program) (w : World) (action : Eval Val) : State :=
   | none => .running c (.deliver (.ok (.value .undefined))) [beginAction, endAction] []
 
 def initializeModule : Eval Val := do
+  if !(← program).modules.isEmpty then return ← Modules.instantiate
   let scope ← bindValue [] "*this*" false (some .undefined)
   askValue (.enterUser { scope })
 

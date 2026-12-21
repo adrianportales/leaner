@@ -114,6 +114,7 @@ inductive IteratorState where
   deriving Repr, DecidableEq
 
 inductive Slot where
+  | moduleNamespace (exports : List (Units × Binding))
   | generator (state : GeneratorState)
   | function (fn : Callable)
   /-- Target and handler are cleared together. The internal call and
@@ -146,6 +147,8 @@ structure SymbolInfo where
 /-- Explicit host inputs keep executions reproducible. A caller can
 quantify over clocks and random samples when stating a theorem. -/
 structure Host where
+  /-- Optional import.meta.url values, indexed by discovery order. -/
+  moduleURLs : List (Nat × Units) := []
   clock : List Int := []
   random : List JS.Number := []
   deriving Repr, DecidableEq
@@ -160,6 +163,9 @@ structure World where
   intrinsics : List (String × Nat) := []
   global : Nat := 0
   moduleScope : Lexical := []
+  moduleEnvs : Array Lexical := #[]
+  namespaces : Array Nat := #[]
+  metaObjects : List (Nat × Nat) := []
   classes : List (Nat × ClassData) := []
   /-- Hidden tokens allocated afresh at each class evaluation. They
   cannot appear in descriptors, ownKeys or the global symbol registry. -/

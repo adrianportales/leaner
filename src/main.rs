@@ -3,7 +3,7 @@ mod verify;
 use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
 use leaner::{
     CompileOptions, Diagnostic, NumberMode, compile, compile_javascript, compile_javascript_heap,
-    compile_javascript_modules, javascript_certificate,
+    compile_javascript_heap_modules, compile_javascript_modules, javascript_certificate,
 };
 use same_file::Handle;
 use std::env;
@@ -30,7 +30,7 @@ struct Args {
     javascript: bool,
 
     /// Translate JavaScript with reference identity, lexical closures and a shared heap
-    #[arg(long, conflicts_with_all = ["certify", "module"])]
+    #[arg(long, conflicts_with = "certify")]
     heap: bool,
 
     /// Supply a dependency by logical ID relative to the entry directory (repeatable)
@@ -152,6 +152,7 @@ fn link(
     source: &str,
     options: &CompileOptions,
     output: Option<&str>,
+    heap: bool,
 ) -> Result<String, Vec<Diagnostic>> {
     let entry = Path::new(&options.file_name)
         .file_name()
@@ -181,7 +182,12 @@ fn link(
     }
     let mut inputs = vec![(entry, source)];
     inputs.extend(files.iter().map(|(path, data)| (*path, data.as_str())));
-    Ok(compile_javascript_modules(entry, &inputs, options)?.code)
+    let compile = if heap {
+        compile_javascript_heap_modules
+    } else {
+        compile_javascript_modules
+    };
+    Ok(compile(entry, &inputs, options)?.code)
 }
 
 fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
@@ -224,7 +230,7 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
         numbers: args.numbers,
     };
     let code = if !args.module.is_empty() {
-        link(&args.module, &source, &options, output)
+        link(&args.module, &source, &options, output, args.heap)
     } else if args.heap {
         compile_javascript_heap(&source, &options)
     } else if args.certify {

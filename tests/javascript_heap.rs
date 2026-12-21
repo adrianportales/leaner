@@ -108,3 +108,67 @@ fn compiler_rejects_adversarial_nesting_without_a_stack_overflow() {
         "L003"
     );
 }
+
+#[test]
+fn live_graph_is_closed_deterministic_and_preserves_binding_identity() {
+    use leaner::compile_javascript_heap_modules as link;
+    let units = [
+        (
+            "main.js",
+            "import {x} from './both.js';export const f=()=>x;",
+        ),
+        ("both.js", "export * from './a.js';export * from './b.js';"),
+        ("a.js", "export {v as x} from './v.js';"),
+        ("b.js", "import {v} from './v.js';export {v as x};"),
+        ("v.js", "export let v=10; v++;"),
+        ("unreachable.js", "syntax error"),
+    ];
+    let opts = CompileOptions::default();
+    let bundle = link("main.js", &units, &opts).unwrap();
+    assert_eq!(bundle.modules.len(), 5);
+    assert_eq!(bundle.requests.len(), 5);
+    assert!(!bundle.code.contains("syntax error"));
+    assert!(bundle.code.contains("order := [4, 2, 3, 1, 0]"));
+    let mut reversed = units;
+    reversed.reverse();
+    assert_eq!(link("main.js", &reversed, &opts).unwrap(), bundle);
+    let mut conflict = units;
+    conflict[3].1 = "export const x=10;";
+    let error = link("main.js", &conflict, &opts).unwrap_err();
+    assert_eq!(error[0].code, "JS_LINK");
+    assert!(error[0].message.contains("Ambiguous"));
+    // An ambiguous star name does not by itself prevent linking.
+    conflict[0].1 = "import * as ns from './both.js';export const f=()=>Object.keys(ns);";
+    assert!(link("main.js", &conflict, &opts).is_ok());
+}
+
+#[test]
+fn live_graph_checks_unused_requests_and_protects_module_boundaries() {
+    use leaner::compile_javascript_heap_modules as link;
+    let opts = CompileOptions::default();
+    for (main, dep) in [
+        ("import {missing} from './dep.js';", "export default 0;"),
+        (
+            "export {foo} from './dep.js';",
+            "export {foo} from './main.js';",
+        ),
+        ("export * from './dep.js';", "export * from './absent.mjs';"),
+        ("import './dep.js';", "import '../external.js';"),
+        ("import './dep.js';", "import 'built-in';"),
+    ] {
+        let failure = link("main.js", &[("main.js", main), ("dep.js", dep)], &opts).unwrap_err();
+        assert_eq!(failure[0].code, "JS_LINK");
+        assert!(failure[0].message.contains("Import chain: main.js"));
+    }
+    let duplicate = [("main.js", ""), ("main.js", "")];
+    assert_eq!(
+        link("main.js", &duplicate, &opts).unwrap_err()[0].code,
+        "JS_LINK"
+    );
+    let mut bad = opts;
+    bad.numbers = NumberMode::Int;
+    assert_eq!(
+        link("main.js", &[], &bad).unwrap_err()[0].code,
+        "JS_NUMBERS"
+    );
+}
