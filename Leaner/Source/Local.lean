@@ -13,11 +13,14 @@ inductive Expr where
   | lit (v : Value)
   | read (name : String)
   | negated (e : Expr)
+  | unary (op : UnaryOp) (e : Expr)
   | bin (op : BinOp) (left right : Expr)
   /-- Exponentiation restricted to a BigInt literal on the right. -/
   | powBigInt (base : Expr) (exponent : Int)
   | andThen (left right : Expr)
   | orElse (left right : Expr)
+  | coalesce (left right : Expr)
+  | comma (left right : Expr)
   | choose (test yes no : Expr)
   deriving Repr, DecidableEq
 
@@ -27,6 +30,7 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
   | .lit v => .ok v
   | .read name => env.read name
   | .negated e => do return .bool (!(← e.eval env).truthy)
+  | .unary op e => do Leaner.Source.unary op (← e.eval env)
   | .bin op l r => do
     let x ← l.eval env
     let y ← r.eval env
@@ -41,8 +45,34 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
   | .orElse l r => do
     let x ← l.eval env
     if x.truthy then return x else r.eval env
+  | .coalesce l r => do
+    let x ← l.eval env
+    if x.nullish then r.eval env else return x
+  | .comma l r => do
+    let _ ← l.eval env
+    r.eval env
   | .choose g y n => do
     if (← g.eval env).truthy then y.eval env else n.eval env
+
+theorem Expr.coalesce_value (env : Env) (x : Value) (r : Expr) :
+    (coalesce (.lit x) r).eval env =
+      if x.nullish then r.eval env else .ok x := by rfl
+
+/-- Discarding the first operand never suppresses an abrupt completion. -/
+theorem Expr.comma_fault {env : Env} {l : Expr} {f : Fault}
+    (h : l.eval env = .error f) (r : Expr) :
+    (comma l r).eval env = .error f := by
+  rw [eval, h]
+  rfl
+
+example : (Expr.coalesce (.lit (.bool false)) (.read "absent")).eval .empty =
+    .ok (.bool false) := rfl
+example : (Expr.coalesce (.lit .null) (.read "absent")).eval .empty =
+    .error .referenceError := rfl
+example : (Expr.unary .voidOp (.read "absent")).eval .empty = .error .referenceError := rfl
+example : (Expr.comma (.lit .null) (.lit (.bigint 3))).eval .empty = .ok (.bigint 3) := rfl
+example : (Expr.bin .gt (.read "absent") (.unary .plus (.lit (.bigint 1)))).eval .empty =
+    .error .referenceError := rfl
 
 /-- Each branch and loop body denotes a braced statement list.
 For `forLet`, the update is an assignment to the header binding. -/
