@@ -19,7 +19,7 @@ const options = {
 };
 const leanArgs = ['-j1', '--stdin'];
 const cliArgs = ['--javascript', '--heap', '--json', '-'];
-const observer = `
+const observer = (tag = '') => `
 open Leaner.Source.Heap
 
 -- Test262Error instances carry an ordinary own message. Read just this
@@ -42,7 +42,7 @@ private def describeThrow (out : Outcome) (v : Val) : String := Id.run do
       | .threw v => describeThrow out v
     | (_, .blocked why _) => "blocked " ++ why
     | _ => "exhausted"
-  IO.println ("test262 " ++ result)
+  IO.println ("${tag}test262 " ++ result)
 `;
 
 function failure(run, tool) {
@@ -87,7 +87,7 @@ function execute(input, expected) {
     return { status: 'failed', reason: 'wrong generated module or source digest' };
   }
   const run = spawnSync(process.env.LEAN || 'lean', leanArgs, {
-    ...options, input: compiled.stdout + observer,
+    ...options, input: compiled.stdout + observer(),
     env: { ...process.env, LEAN_PATH: resolve(root, '.lake/build/lib/lean') },
   });
   return { moduleSha256, generatedSha256: sha256(compiled.stdout), ...observation(run, expected) };
@@ -152,6 +152,10 @@ export function replay(cache, selection = cases, progress = () => {}) {
     controls: checks, selected: selection.length, counts, results,
   };
 }
+
+// The optional larger replay uses the same compiler invocation, observation
+// and negative controls. Its batch tags are internal numeric indices.
+export { cli, cliArgs, leanArgs, options, limits, observer, controls, failure };
 
 function main(args) {
   if (args.length === 1 && args[0] === '--paths') {

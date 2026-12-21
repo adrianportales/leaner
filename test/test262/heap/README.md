@@ -9,6 +9,9 @@ operations, arrays, collections, binary data, JSON, Date, RegExp, Proxy
 and Reflect. The four division files also appear in the
 [earlier expression comparisons](../README.md).
 
+For a wider sample, the [optional offline survey](broad.md) uses the
+same archive to check 768 more runtime files and 256 syntax errors.
+
 ## Prepare an offline cache
 
 Use the existing [corpus cache layout](../../corpus/README.md).
