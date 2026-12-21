@@ -62,4 +62,8 @@ def Query.eval (env : Env) : Query → Except Fault Value
   | .relation op left k right => do
     return .bool (relate op (← left.read env) (keys k (← right.read env)))
 
+@[simp] theorem Query.eval_scope (q : Query) (env : Env) :
+    q.eval (.scope env) = q.eval env := by
+  cases q <;> simp only [Query.eval, ArrayRef.read_scope]
+
 end Leaner.Source.Collection

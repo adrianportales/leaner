@@ -306,7 +306,7 @@ private theorem guard_eval {bytes entry x y op l r} (distinct : x ≠ y) (a : Bi
   cases Predicate.test a op l r <;> rfl
 
 private theorem eval_scope (e : Expr) (env : Env) : e.eval (.scope env) = e.eval env := by
-  induction e <;> simp_all only [Expr.eval, Env.read, ArrayRef.read_scope]
+  induction e <;> simp_all only [Expr.eval, Env.read, ArrayRef.read_scope, Collection.Query.eval_scope]
 
 private theorem branch_step (env : Env) (g : Expr) (yes no : Stmt) (k : Kont) :
     machine.step (.exec env (.branch g yes no) k) =
