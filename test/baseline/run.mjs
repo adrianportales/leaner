@@ -163,7 +163,8 @@ function reproduce() {
     assert.ok(report.rustTests.includes('installed_cli_matches_the_library_from_an_unrelated_directory'));
   });
   check('runtime', () => {
-    run(process.execPath, ['test/build-runtime.mjs']);
+    // Account for the probe and both cold-build budgets in build-runtime.mjs.
+    run(process.execPath, ['test/build-runtime.mjs'], checkout, { timeout: 1_020_000 });
     report.embedded = embeddedModules(readFileSync(join(checkout, 'src/verify.rs'), 'utf8'), sources);
   });
   check('node', () => {

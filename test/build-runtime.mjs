@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 
 const lean = process.env.LEAN || 'lean';
-const options = { cwd: new URL('../', import.meta.url), timeout: 180_000, windowsHide: true };
+const options = { cwd: new URL('../', import.meta.url), timeout: 30_000, windowsHide: true };
 const probe = spawnSync(lean, ['--version'], { ...options, encoding: 'utf8' });
 if (probe.error?.code === 'ENOENT' && process.env.LEANER_REQUIRE_LEAN !== '1') {
   process.exit(0);
@@ -22,13 +22,13 @@ const build = spawnSync(lake, [
   'Leaner.Source.Local.Equality', 'Leaner.Source.Local.Unary', 'Leaner.Source.Local.Branch',
   'Leaner.Source.Local.Compose', 'Leaner.Source.Local.Arithmetic', 'Leaner.Source.Local.While',
   'Leaner.Source.Local.Conditional', 'Leaner.Source.Local.Fold',
-], { ...options, stdio: 'inherit' });
+], { ...options, timeout: 360_000, stdio: 'inherit' });
 assert.ifError(build.error);
 assert.equal(build.status, 0, 'Lake failed to build the Leaner runtime');
 
 // Heap verification has a separate import graph and cold build budget.
 const heap = spawnSync(lake, ['build', 'Leaner.Source.Heap'], {
-  ...options, timeout: 300_000, stdio: 'inherit',
+  ...options, timeout: 600_000, stdio: 'inherit',
 });
 assert.ifError(heap.error);
 assert.equal(heap.status, 0, 'Lake failed to build the ECMAScript heap runtime');
