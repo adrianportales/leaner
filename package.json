@@ -1,7 +1,7 @@
 {
   "name": "leaner",
   "version": "0.1.0",
-  "description": "A deterministic compiler from a pure subset of TypeScript to Lean 4",
+  "description": "Translate supported JavaScript and TypeScript modules to Lean 4 for verification",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.13" },
@@ -13,6 +13,7 @@
     "baseline:isolation": "node test/workers/isolation.mjs",
     "baseline:latency": "node test/baseline/latency.mjs",
     "test": "cargo test --locked && npm run build && node test/build-runtime.mjs && node --test test/*.test.mjs",
+    "test:javascript": "npm run build && cargo test --locked --test javascript --test javascript_modules --test project_emit && node test/build-runtime.mjs && node --test test/javascript.test.mjs && npm run verify:javascript",
     "test:node-buffer": "npm run build && lake build Leaner.Runtime.Number && lake env node --test test/node-buffer.test.mjs",
     "test:test262": "npm run build && lake build Leaner.Source.Local && lake env node --test test/test262.test.mjs test/test262-conversions.test.mjs test/test262-bigint.test.mjs test/test262-reference.test.mjs",
     "test:test262:bigint:reference": "node test/test262/extract-bigint.mjs target/corpus-cache && node test/test262/reference.mjs --bigint target/corpus-cache",
@@ -21,7 +22,8 @@
     "example:numbers": "cargo run --locked -- --verify --namespace Numbers examples/Numbers.ts -o examples/Numbers.lean",
     "example:vscode": "cargo run --locked -- --verify --namespace VSCode examples/vscode/uint.ts -o examples/vscode/VSCodeUInt.lean",
     "example": "npm run example:quota && npm run example:numbers && npm run example:vscode && lake build",
-    "verify": "npm test && npm run example:quota -- --check && npm run example:numbers -- --check && npm run example:vscode -- --check && lake build && lake build JavaScriptProofs && lake env lean test/javascript-audit.lean && node test/audit-proofs.mjs"
+    "verify:javascript": "lake build JavaScriptProofs && lake env lean test/javascript-audit.lean && node test/javascript/differential.mjs",
+    "verify": "npm test && npm run example:quota -- --check && npm run example:numbers -- --check && npm run example:vscode -- --check && lake build && npm run verify:javascript && node test/audit-proofs.mjs"
   },
   "dependencies": {
     "acorn": "8.15.0",

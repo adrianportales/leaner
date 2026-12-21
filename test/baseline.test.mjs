@@ -3,13 +3,50 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules } from './baseline/check.mjs';
+import { checkFiles, checkJavaScriptReport, checkNode, checkRust, checkTraces, embeddedModules } from './baseline/check.mjs';
+import javascript from './baseline/javascript.json' with { type: 'json' };
 import { sha256 } from './baseline/observe.mjs';
 import { compareReports } from './baseline/compare.mjs';
 import { capturePair } from './baseline/linux/capture.mjs';
 import { checkProofReport, compiledFiles } from './proofs/audit.mjs';
 import { claims, challenge } from './proofs/claims.mjs';
 import sources from './proofs/sources.json' with { type: 'json' };
+
+test('JavaScript replay requires the installed certificate, all proofs and every comparison', () => {
+  const roots = javascript.roots.map(r => r + ' uses #[propext, Quot.sound]');
+  const differential = { ...javascript.differential, generated: sha256('generated') };
+  const Same = { source: sha256('source'), output: sha256('output') };
+  const command = (args, stdout = '') => ({
+    lane: 'javascript', args, status: 0, stdoutSha256: sha256(stdout),
+  });
+  const report = {
+    javascript: { roots, differential }, examples: { Same },
+    inputs: { 'examples/javascript/same.js': Same.source, 'examples/javascript/Same.lean': Same.output },
+    commands: [
+      command(['--certify', '--check', '/examples/javascript/same.js', '-o', '/examples/javascript/Same.lean']),
+      command(['build', 'JavaScriptProofs']),
+      command(['test/javascript-audit.lean'], roots.join('\r\n') + '\r\n'),
+      command(['test/javascript/differential.mjs'], JSON.stringify(differential) + '\n'),
+    ],
+  };
+  checkJavaScriptReport(report);
+  for (const change of [
+    r => r.examples.Same.source = sha256('stale'),
+    r => r.javascript.roots.pop(),
+    r => r.commands.shift(),
+    r => r.commands[2].stdoutSha256 = sha256('missing proof'),
+    r => r.commands[3].status = 1,
+    r => {
+      r.javascript.differential.returns--;
+      r.javascript.differential.cases--;
+      r.commands[3] = command(['test/javascript/differential.mjs'], JSON.stringify(r.javascript.differential) + '\n');
+    },
+  ]) {
+    const altered = structuredClone(report);
+    change(altered);
+    assert.throws(() => checkJavaScriptReport(altered));
+  }
+});
 
 test('a successful process alone is insufficient for either test lane', () => {
   const tap = n => '# tests ' + n + '\n# pass ' + n + '\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';

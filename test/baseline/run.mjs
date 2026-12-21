@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import profile from '../../specs/coverage/profile.json' with { type: 'json' };
 import sources from '../proofs/sources.json' with { type: 'json' };
 import expected from './expected.json' with { type: 'json' };
-import { checkFiles, checkNode, checkRust, checkTraces, embeddedModules, readTraces } from './check.mjs';
+import { checkFiles, checkJavaScriptReport, checkNode, checkRust, checkTraces, embeddedModules, readTraces } from './check.mjs';
 import { digestFile, sha256 } from './observe.mjs';
 import { startTreeMemory } from './process-memory.mjs';
 import { checkProofReport } from '../proofs/audit.mjs';
@@ -25,7 +25,7 @@ const examples = [
   ['VSCode', 'examples/vscode/uint.ts', 'examples/vscode/VSCodeUInt.lean'],
 ];
 const required = ['inputs', 'tools', 'build', 'install', 'rust', 'runtime', 'node',
-  ...examples.map(([name]) => name), 'lake', 'proofs'];
+  ...examples.map(([name]) => name), 'lake', 'javascript', 'proofs'];
 const report = {
   kind: 'BaselineReport', version: 1, id: randomUUID(), started: new Date().toISOString(),
   status: 'incomplete', profile: profile.key, scope: 'compatibility and generated-definition checks',
@@ -198,6 +198,25 @@ function reproduce() {
     report.examples[name] = { source: report.inputs[source], output: digestFile(join(checkout, target)) };
   });
   check('lake', () => run(lake, ['build']));
+  check('javascript', () => {
+    // Exercise the installed binary in a directory with no package tree or
+    // Lake outputs. The certificate must be checked before freshness.
+    const source = 'examples/javascript/same.js';
+    const target = 'examples/javascript/Same.lean';
+    run(installed, ['--namespace', 'Same', '--certify', '--check',
+      join(checkout, source), '-o', join(checkout, target)], cwd, { env: {
+      PATH: env[pathKey], SystemRoot: process.env.SystemRoot,
+      TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR,
+      LEAN: env.LEAN, LEANER_ACORN: env.LEANER_ACORN,
+    } });
+    report.examples.Same = { source: report.inputs[source], output: digestFile(join(checkout, target)) };
+    run(lake, ['build', 'JavaScriptProofs']);
+    const audit = run(lake, ['env', 'lean', 'test/javascript-audit.lean']);
+    const roots = audit.trim().split(/\r?\n/);
+    const differential = JSON.parse(run(process.execPath, ['test/javascript/differential.mjs']));
+    report.javascript = { roots, differential };
+    checkJavaScriptReport(report);
+  });
   check('proofs', () => {
     run(process.execPath, ['test/audit-proofs.mjs', '--json'], checkout, {}, stdout => {
       if (stdout) report.proof = JSON.parse(stdout);

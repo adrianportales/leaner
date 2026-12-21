@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { checkProofReport } from '../proofs/audit.mjs';
 import sources from '../proofs/sources.json' with { type: 'json' };
 import expected from './expected.json' with { type: 'json' };
-import { checkTraces } from './check.mjs';
+import { checkJavaScriptReport, checkTraces } from './check.mjs';
 import { sha256 } from './observe.mjs';
 
 // Compare trusted runner output. This is a reproducibility check, not a
@@ -17,7 +17,7 @@ function evidence(report) {
   assert.equal(report.dirty, false, 'uncommitted tracked changes');
   const { lanes, commands, inputs, examples, tools, environment, proof } = report;
   for (const name of ['inputs', 'tools', 'build', 'install', 'rust', 'runtime', 'node',
-    'Quota', 'Numbers', 'VSCode', 'lake', 'proofs']) {
+    'Quota', 'Numbers', 'VSCode', 'lake', 'javascript', 'proofs']) {
     assert.equal(lanes?.[name], 'passed', 'missing lane or failure in ' + name);
     assert.ok(commands.some(c => c.lane === name), 'missing command for ' + name);
   }
@@ -28,6 +28,7 @@ function evidence(report) {
     const file = name === 'VSCode' ? 'vscode/VSCodeUInt' : name;
     assert.equal(examples[name].output, sources['examples/' + file + '.lean'], name);
   }
+  checkJavaScriptReport(report);
   assert.ok(report.rustPassed > 0 && report.rustPassed === report.rustTests.length);
   assert.ok(report.node.pass > 0 && report.node.pass === report.node.tests);
   assert.equal(report.node.skipped, 0);
@@ -42,6 +43,7 @@ function evidence(report) {
     revision: report.revision, profile: report.profile, platform: environment.platform,
     arch: environment.arch, toolchain, inputs, embedded: report.embedded, examples,
     nodeTests: report.nodeTests, rustTests: report.rustTests, fixtures: report.fixtures, proof,
+    javascript: report.javascript,
   };
 }
 

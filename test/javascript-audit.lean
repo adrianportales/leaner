@@ -44,3 +44,72 @@ run_cmd do
       unless [`propext, `Quot.sound, `Classical.choice].contains ax do
         throwError "{name} relies on {ax}"
     IO.println s!"{name} uses {closure.axioms}"
+
+/- Expected application properties are written independently of the
+generated witnesses. A weaker statement that mentions the right constants
+can pass the dependency check above but cannot inhabit these types. -/
+open Leaner.Source
+
+example (a b : Value) :
+    (∃ r s, Local.Observes (Same.same [a,b]) [.returned (.bool r)] ∧
+      Local.Observes (Strict.strict [a,b]) [.returned (.bool s)] ∧ r ≠ s) ↔
+      (a = .number .nan ∧ b = .number .nan) ∨
+      (a = .number .zero ∧ b = .number .negZero) ∨
+      (a = .number .negZero ∧ b = .number .zero) :=
+  JavaScriptProofs.comparisons_differ a b
+
+example (a b : Bool) (ys : List Local.Event) :
+    Local.Observes (Access.allowed [.bool a, .bool b]) ys ↔
+      ys = [.returned (.bool (a && !b))] := JavaScriptProofs.allowed a b ys
+
+example (a : Bool) (ys : List Local.Event) :
+    Local.Observes (Negate.negate [.bool a]) ys ↔
+      ys = [.returned (.bool (!a))] := JavaScriptProofs.negate a ys
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Grant.grant [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (max 0 (min a b)))] := JavaScriptProofs.grant a b ys
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Revenue.revenue [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (a * b - 1))] := JavaScriptProofs.revenue a b ys
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Pricing.total [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (a + b * 2))] := JavaScriptProofs.total a b ys
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Budget.affordable [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bool (decide (b * 2 ≤ a)))] := JavaScriptProofs.affordable a b ys
+
+set_option maxRecDepth 4096 in
+example (a b : Int) (xs : List Local.Predicate.Event) :
+    Local.Named.PredicateTrace
+      "export function affordable(balance, cost) {\n    return balance >= cost * 2n;\n}\n".toUTF8.data.toList
+      "affordable" ⟨a, b⟩ xs ↔
+      xs = [.initialized, .resolved "affordable", .completed (.bool (decide (b * 2 ≤ a)))] :=
+  JavaScriptProofs.affordable_source a b xs
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Safe.quotient [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (if b = 0 then 0 else a.tdiv b))] :=
+  JavaScriptProofs.quotient a b ys
+
+example (a : Int) (ys : List Local.Event) :
+    Local.Observes (FormulaExample.compute42 [.bigint a, .bigint 1]) ys ↔
+      ys = [.threw .rangeError] := JavaScriptProofs.zero_divisor a ys
+
+example (a b : Int) (h : b ≠ 1) (ys : List Local.Event) :
+    Local.Observes (FormulaExample.compute42 [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint ((a + b * 2).tdiv (b - 1)))] :=
+  JavaScriptProofs.formula a b h ys
+
+example (a b c : Int) (ys : List Local.Event) :
+    Local.Observes (Positive.total [.bigint a, .bigint b, .bigint c]) ys ↔
+      ys = [.returned (.bigint (max 0 a + max 0 b + max 0 c))] :=
+  Positive.total_exact a b c ys
+
+example (n : Nat) (ys : List Local.Event) :
+    Local.Observes (Factorial.fact [.bigint n]) ys ↔
+      ys = [.returned (.bigint (Local.Calls.factorial n))] :=
+  JavaScriptProofs.factorial n ys

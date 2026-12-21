@@ -1,0 +1,38 @@
+{
+  "roots": [
+    "Same.same_correct",
+    "Strict.strict_correct",
+    "JavaScriptProofs.comparisons_differ",
+    "Revenue.revenue_correct",
+    "JavaScriptProofs.revenue",
+    "Access.allowed_correct",
+    "JavaScriptProofs.allowed",
+    "Negate.negate_correct",
+    "Grant.grant_correct",
+    "FormulaExample.compute42_correct",
+    "Pricing.total_correct",
+    "Budget.affordable_correct",
+    "JavaScriptProofs.affordable",
+    "JavaScriptProofs.affordable_source",
+    "Safe.quotient_correct",
+    "JavaScriptProofs.negate",
+    "JavaScriptProofs.grant",
+    "JavaScriptProofs.total",
+    "JavaScriptProofs.quotient",
+    "JavaScriptProofs.zero_divisor",
+    "JavaScriptProofs.formula",
+    "Positive.total_exact",
+    "JavaScriptProofs.factorial"
+  ],
+  "differential": {
+    "seed": 20261221,
+    "programs": 83,
+    "cases": 3740,
+    "returns": 2928,
+    "throws": 450,
+    "faults": 362,
+    "source": "7a30a2224e4d7d446620def7e4ea16baec64071d46fd0dfb1cfebf06c9e14254",
+    "harness": "c695bb9d78d75253ecf727f299fcacc5fa97e58d43c31eba6b513aae48ee4fac",
+    "observations": "f224687a7693e26bb3bd13177babb0b7ff77ed68affe110bf54fabff97164d54"
+  }
+}

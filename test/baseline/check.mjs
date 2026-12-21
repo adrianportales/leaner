@@ -2,6 +2,29 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { digestFile, sha256 } from './observe.mjs';
+import javascript from './javascript.json' with { type: 'json' };
+
+export function checkJavaScriptReport({ examples, inputs, commands, javascript: { roots, differential } }) {
+  const source = 'examples/javascript/same.js';
+  const target = 'examples/javascript/Same.lean';
+  const Same = examples.Same;
+  assert.match(Same.source, /^[a-f0-9]{64}$/);
+  assert.match(Same.output, /^[a-f0-9]{64}$/);
+  assert.deepEqual(Same, { source: inputs[source], output: inputs[target] });
+  assert.deepEqual(roots.map(line => line.split(' uses ')[0]), javascript.roots);
+  const { generated, ...fixed } = differential;
+  assert.match(generated, /^[a-f0-9]{64}$/);
+  assert.deepEqual(fixed, javascript.differential);
+  const js = commands.filter(c => c.lane === 'javascript' && c.status === 0);
+  assert.ok(js.some(({ args }) => args.includes('--certify') && args.includes('--check') &&
+    args.some(s => s.replaceAll('\\', '/').endsWith('/' + source)) &&
+    args.some(s => s.replaceAll('\\', '/').endsWith('/' + target))));
+  assert.ok(js.some(c => c.args.includes('JavaScriptProofs') && c.args.includes('build')));
+  assert.ok(js.some(c => c.args.includes('test/javascript-audit.lean') &&
+    ['\n', '\r\n'].some(eol => c.stdoutSha256 === sha256(roots.join(eol) + eol))));
+  assert.ok(js.some(c => c.args.includes('test/javascript/differential.mjs') &&
+    c.stdoutSha256 === sha256(JSON.stringify(differential) + '\n')));
+}
 
 export function checkFiles(root, pins) {
   assert.ok(Object.keys(pins).length, 'empty file selection');
