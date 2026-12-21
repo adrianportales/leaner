@@ -30,7 +30,7 @@ pub(super) struct Module<'a> {
     pub local_names: HashMap<&'a str, &'a str>,
 }
 
-fn literal(e: Node) -> Result<String> {
+pub(super) fn literal(e: Node) -> Result<String> {
     Ok(match e.kind() {
         "null" => ".null".into(),
         "boolean" => format!("(.bool {})", e.text()),

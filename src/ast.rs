@@ -22,6 +22,13 @@ pub(crate) struct Syntax {
     units: Vec<u16>,
     prefix: bool,
     optional: bool,
+    original: String,
+    method: bool,
+    shorthand: bool,
+    computed: bool,
+    generator: bool,
+    asynchronous: bool,
+    await_loop: bool,
     invalid_unicode: bool,
     non_decimal: bool,
     declaration: String,
@@ -100,6 +107,34 @@ impl<'a> Node<'a> {
 
     pub fn optional(self) -> bool {
         self.data.optional
+    }
+
+    /// The scalar adapter marks several unsupported forms with synthetic
+    /// kinds. Keep the underlying ESTree shape for the reference compiler.
+    pub fn js_kind(self) -> &'a str {
+        match self.data.original.as_str() {
+            "" => self.kind(),
+            kind => kind,
+        }
+    }
+
+    pub fn method(self) -> bool {
+        self.data.method
+    }
+    pub fn shorthand(self) -> bool {
+        self.data.shorthand
+    }
+    pub fn computed(self) -> bool {
+        self.data.computed
+    }
+    pub fn generator(self) -> bool {
+        self.data.generator
+    }
+    pub fn asynchronous(self) -> bool {
+        self.data.asynchronous
+    }
+    pub fn await_loop(self) -> bool {
+        self.data.await_loop
     }
 
     pub fn units(self) -> &'a [u16] {

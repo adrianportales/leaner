@@ -34,6 +34,37 @@ const BUNDLED: &[Module] = modules![
     "Source/Elementary",
     "Source/Env",
     "Source/Eval",
+    "Source/Heap",
+    "Source/Heap/Action",
+    "Source/Heap/Arrays",
+    "Source/Heap/Base",
+    "Source/Heap/Bytes",
+    "Source/Heap/Cells",
+    "Source/Heap/Code",
+    "Source/Heap/Collection",
+    "Source/Heap/Convert",
+    "Source/Heap/Dates",
+    "Source/Heap/Functions",
+    "Source/Heap/Instructions",
+    "Source/Heap/Iterator",
+    "Source/Heap/Json",
+    "Source/Heap/JsonObjects",
+    "Source/Heap/Machine",
+    "Source/Heap/Object",
+    "Source/Heap/Objects",
+    "Source/Heap/Primitive",
+    "Source/Heap/Proof",
+    "Source/Heap/Properties",
+    "Source/Heap/Realm",
+    "Source/Heap/Regexp",
+    "Source/Heap/Regexp/Exec",
+    "Source/Heap/Regexp/Model",
+    "Source/Heap/Regexp/Parser",
+    "Source/Heap/Regexp/Unicode",
+    "Source/Heap/Regexp/UnicodeData",
+    "Source/Heap/Scalar",
+    "Source/Heap/Steps",
+    "Source/Heap/World",
     "Source/Json",
     "Source/Keyed",
     "Source/Local",
@@ -121,9 +152,12 @@ impl From<io::Error> for Error {
 
 pub fn check(code: &str) -> Result<(), Error> {
     let local = code.starts_with("import Leaner.Source.Local");
+    let heap = code.starts_with("import Leaner.Source.Heap\n");
     // Exact-byte certificates rebuild a larger independent source model.
     let certified = code.starts_with("import Leaner.Source.Local.");
-    let timeout = Duration::from_secs(if certified {
+    let timeout = Duration::from_secs(if heap {
+        480
+    } else if certified {
         360
     } else if local {
         180
@@ -138,7 +172,7 @@ pub fn check(code: &str) -> Result<(), Error> {
     let dir = tempfile::Builder::new()
         .prefix("leaner-verify-")
         .tempdir()?;
-    if local || code.starts_with("import Leaner.Runtime.Number\n") {
+    if heap || local || code.starts_with("import Leaner.Runtime.Number\n") {
         // Give every invocation a private search path, independent of previously built oleans.
         let target = dir.path().join("Leaner");
         for (module, text) in dependencies(code)? {
@@ -263,6 +297,10 @@ mod tests {
             1
         );
         assert!(!order.iter().any(|(id, _)| *id == "Source/Local/While"));
+        let heap = dependencies("import Leaner.Source.Heap\n").unwrap();
+        assert_eq!(heap.last().unwrap().0, "Source/Heap");
+        assert!(heap.iter().any(|(id, _)| *id == "Source/Heap/Machine"));
+        assert!(!heap.iter().any(|(id, _)| *id == "Source/Local"));
         assert!(dependencies("import Leaner.OutOfTree").is_err());
     }
 }

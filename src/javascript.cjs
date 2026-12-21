@@ -29,7 +29,7 @@ function flatten(root) {
       if (value?.type) children[key] = index(value, depth + 1);
       if (Array.isArray(value)) {
         // Each elision still advances a destructuring iterator.
-        const items = node.type === 'ArrayPattern' && key === 'elements'
+        const items = (node.type === 'ArrayPattern' || node.type === 'ArrayExpression') && key === 'elements'
           ? value.map(n => n ?? { type: 'Elision', start: node.start }) : value.filter(Boolean);
         children[key] = items.map(n => index(n, depth + 1));
       }
@@ -39,12 +39,19 @@ function flatten(root) {
     if (node.type === 'ArrayExpression' && node.elements.includes(null)) out.kind = 'SparseArray';
     if (node.prefix) out.prefix = true;
     if (node.optional) out.optional = true;
+    if (node.method) out.method = true;
+    if (node.shorthand) out.shorthand = true;
+    if (node.computed || node.generator || node.async) out.original = node.type;
+    if (node.computed) out.computed = true;
+    if (node.generator) out.generator = true;
+    if (node.async) out.asynchronous = true;
+    if (node.await) out.await_loop = true;
     if (node.computed) out.kind = 'ComputedMember';
     if (node.async || node.generator) out.kind = 'AsyncOrGenerator';
     if (node.directive !== undefined) out.kind = 'Directive';
     if (node.kind) out.declaration = node.kind;
     if (node.operator) out.operator = node.operator;
-    if (node.type === 'Identifier') out.text = node.name;
+    if (node.type === 'Identifier' || node.type === 'PrivateIdentifier') out.text = node.name;
     if (node.type === 'TemplateElement' && node.value.cooked != null) {
       out.units = units(node.value.cooked);
     }

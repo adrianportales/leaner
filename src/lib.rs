@@ -95,6 +95,16 @@ pub fn compile_javascript(
     compile_module(source, options, Mode::JavaScript)
 }
 
+/// Translate a strict ECMAScript module into reference-aware Lean bytecode.
+/// Generated entry points create a fresh realm. The module program remains
+/// available for reasoning about calls with a shared heap.
+pub fn compile_javascript_heap(
+    source: &str,
+    options: &CompileOptions,
+) -> std::result::Result<String, Vec<Diagnostic>> {
+    compile_module(source, options, Mode::Heap)
+}
+
 /// Emit a candidate exact-byte proof with the JavaScript translation.
 /// Check the resulting file in Lean before relying on its theorem. The CLI
 /// does this automatically with `--certify`.
@@ -109,6 +119,7 @@ pub fn javascript_certificate(
 enum Mode {
     TypeScript,
     JavaScript,
+    Heap,
     Certificate,
 }
 
@@ -186,6 +197,9 @@ fn translate(
         check::check(source)?
     };
     compiler_stack(|| {
+        if mode == Mode::Heap {
+            return javascript::heap::emit(ast::Node::root(&nodes), source, namespace);
+        }
         if mode != Mode::TypeScript {
             return javascript::emit(
                 ast::Node::root(&nodes),

@@ -5,6 +5,7 @@ mod aggregate;
 mod certificate;
 mod expressions;
 mod functions;
+pub(crate) mod heap;
 mod link;
 mod modules;
 mod optional;

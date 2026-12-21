@@ -1,0 +1,250 @@
+use super::{Builder, HashSet, Job, Node, Result, UNDEFINED, quote, unsupported};
+
+pub(super) fn function_name(n: Node<'_>) -> Result<&str> {
+    Ok(n.child("id")
+        .map(Node::identifier)
+        .transpose()?
+        .unwrap_or("*default*"))
+}
+
+pub(super) fn names(n: Node<'_>) -> Result<Vec<&str>> {
+    let mut result = vec![];
+    match n.js_kind() {
+        "Identifier" => result.push(n.identifier()?),
+        "AssignmentPattern" => result.extend(names(n.get("left"))?),
+        "RestElement" => result.extend(names(n.get("argument"))?),
+        "ArrayPattern" => {
+            for item in n.list("elements") {
+                result.extend(names(item)?);
+            }
+        }
+        "ObjectPattern" => {
+            for p in n.list("properties") {
+                result.extend(names(p.child("value").unwrap_or(p))?);
+            }
+        }
+        "VariableDeclaration" => {
+            for d in n.list("declarations") {
+                result.extend(names(d.get("id"))?);
+            }
+        }
+        "FunctionDeclaration" | "ClassDeclaration" => result.push(function_name(n)?),
+        "Elision" => {}
+        _ => return Err(unsupported(n)),
+    }
+    Ok(result)
+}
+
+fn item(s: Node<'_>) -> Option<Node<'_>> {
+    match s.js_kind() {
+        "ExportDefaultDeclaration" | "ExportNamedDeclaration" => s.child("declaration"),
+        _ => Some(s),
+    }
+}
+
+fn variables<'a>(s: Node<'a>, out: &mut Vec<&'a str>) -> Result<()> {
+    let Some(s) = item(s) else { return Ok(()) };
+    match s.js_kind() {
+        "VariableDeclaration" if s.declaration_kind() == "var" => out.extend(names(s)?),
+        "BlockStatement" => {
+            for child in s.list("body") {
+                variables(child, out)?;
+            }
+        }
+        "SwitchStatement" => {
+            for case in s.list("cases") {
+                for child in case.list("consequent") {
+                    variables(child, out)?;
+                }
+            }
+        }
+        "TryStatement" => {
+            variables(s.get("block"), out)?;
+            if let Some(catch) = s.child("handler") {
+                variables(catch.get("body"), out)?;
+            }
+            if let Some(finally) = s.child("finalizer") {
+                variables(finally, out)?;
+            }
+        }
+        "IfStatement" => {
+            variables(s.get("consequent"), out)?;
+            if let Some(alt) = s.child("alternate") {
+                variables(alt, out)?;
+            }
+        }
+        "ForStatement" | "ForOfStatement" | "ForInStatement" | "WhileStatement"
+        | "DoWhileStatement" | "LabeledStatement" => {
+            if let Some(start) = s.child("init").or_else(|| s.child("left")) {
+                variables(start, out)?;
+            }
+            variables(s.get("body"), out)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn uses_arguments(n: Node) -> bool {
+    match n.js_kind() {
+        "Identifier" => n.text() == "arguments",
+        "FunctionDeclaration" | "FunctionExpression" => false,
+        _ => n.children().any(uses_arguments),
+    }
+}
+
+fn parameter_effects(n: Node) -> bool {
+    n.js_kind() == "AssignmentPattern" || n.computed() || n.children().any(parameter_effects)
+}
+
+impl<'a> Builder<'a, '_> {
+    pub(super) fn reserve(&mut self, name: &str, writable: bool) {
+        self.emit(format!(".reserve {} {writable}", quote(name)));
+    }
+
+    pub(super) fn lexical(&mut self, decl: Node<'a>) -> Result<()> {
+        for name in names(decl)? {
+            self.reserve(name, decl.declaration_kind() != "const");
+        }
+        Ok(())
+    }
+
+    fn parameters(&mut self, job: &Job<'a>) -> Result<HashSet<&'a str>> {
+        let params = job.node.list("params");
+        let mut seen = HashSet::new();
+        for &param in &params {
+            for name in names(param)? {
+                seen.insert(name);
+                self.reserve(name, true);
+            }
+        }
+        if job.form != "arrow" && job.node.children().any(uses_arguments) {
+            seen.insert("arguments");
+            self.reserve("arguments", true);
+            self.emit(".actuals");
+            self.emit(".init \"arguments\"");
+        }
+        for (i, &param) in params.iter().enumerate() {
+            if param.js_kind() == "RestElement" {
+                self.emit(format!(".rest {i}"));
+                self.pattern(param.get("argument"), true)?;
+            } else {
+                self.emit(format!(".param {i}"));
+                self.pattern(param, true)?;
+            }
+        }
+        Ok(seen)
+    }
+
+    // Hoist var through control flow, stopping at nested functions and
+    // classes. Closures created in parameter initializers retain the distinct
+    // parameter environment, even when a body var repeats a parameter name.
+    fn vars(
+        &mut self,
+        items: &[Node<'a>],
+        params: &HashSet<&'a str>,
+        split: bool,
+    ) -> Result<HashSet<&'a str>> {
+        let mut vars = vec![];
+        for &s in items {
+            variables(s, &mut vars)?;
+            if let Some(f) = item(s).filter(|d| d.js_kind() == "FunctionDeclaration") {
+                vars.push(function_name(f)?);
+            }
+        }
+        let mut seen = HashSet::new();
+        for name in vars {
+            if !seen.insert(name) {
+                continue;
+            }
+            if params.contains(name) {
+                if !split {
+                    continue;
+                }
+                self.emit(format!(".read {}", quote(name)));
+            } else {
+                self.emit(UNDEFINED);
+            }
+            self.reserve(name, true);
+            self.emit(format!(".init {}", quote(name)));
+        }
+        Ok(seen)
+    }
+
+    pub(super) fn predeclare(&mut self, items: &[Node<'a>], body: bool) -> Result<()> {
+        for &s in items {
+            let Some(n) = item(s) else { continue };
+            match n.js_kind() {
+                "VariableDeclaration" if n.declaration_kind() != "var" => self.lexical(n)?,
+                "ClassDeclaration" => self.lexical(n)?,
+                "FunctionDeclaration" if !body => self.lexical(n)?,
+                "FunctionDeclaration" => {}
+                _ if s.js_kind() == "ExportDefaultDeclaration" => self.reserve("*default*", false),
+                _ => {}
+            }
+        }
+        let mut seen = HashSet::new();
+        for n in items.iter().rev().copied().filter_map(item) {
+            if n.js_kind() != "FunctionDeclaration" {
+                continue;
+            }
+            let name = function_name(n)?;
+            if !seen.insert(name) {
+                continue;
+            }
+            self.function(n, "default", "ordinary")?;
+            let op = if body { ".write" } else { ".init" };
+            self.emit(format!("{op} {}", quote(name)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn body(&mut self, job: &Job<'a>) -> Result<()> {
+        let module = job.form == "module";
+        let mut params = HashSet::new();
+        let body = if module {
+            job.node
+        } else {
+            params = self.parameters(job)?;
+            job.node.get("body")
+        };
+        if !module && body.js_kind() != "BlockStatement" {
+            self.expression(body)?;
+            self.emit(".ret");
+            return Ok(());
+        }
+        let items = body.list("body");
+        self.vars(
+            &items,
+            &params,
+            job.node.list("params").into_iter().any(parameter_effects),
+        )?;
+        self.predeclare(&items, true)?;
+        for s in items {
+            self.statement(s)?;
+        }
+        if module {
+            self.emit(".moduleEnd");
+        } else {
+            self.emit(UNDEFINED);
+            self.emit(".ret");
+        }
+        Ok(())
+    }
+
+    pub(super) fn declaration(&mut self, n: Node<'a>) -> Result<()> {
+        let lexical = n.declaration_kind() != "var";
+        for d in n.list("declarations") {
+            let target = d.get("id");
+            if let Some(value) = d.child("init") {
+                self.named(value, target.text())?;
+            } else if lexical {
+                self.emit(UNDEFINED);
+            } else {
+                continue;
+            }
+            self.pattern(target, lexical)?;
+        }
+        Ok(())
+    }
+}

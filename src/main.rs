@@ -2,7 +2,7 @@ mod verify;
 
 use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
 use leaner::{
-    CompileOptions, Diagnostic, NumberMode, compile, compile_javascript,
+    CompileOptions, Diagnostic, NumberMode, compile, compile_javascript, compile_javascript_heap,
     compile_javascript_modules, javascript_certificate,
 };
 use same_file::Handle;
@@ -28,6 +28,10 @@ struct Args {
     /// Parse as a strict ECMAScript module (automatic for .js and .mjs)
     #[arg(long)]
     javascript: bool,
+
+    /// Translate JavaScript with reference identity, lexical closures and a shared heap
+    #[arg(long, conflicts_with_all = ["certify", "module"])]
+    heap: bool,
 
     /// Supply a dependency by logical ID relative to the entry directory (repeatable)
     #[arg(long, value_name = "ID=FILE", conflicts_with = "certify")]
@@ -190,6 +194,7 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
     }
     let stdin = args.input == "-";
     let javascript = args.certify
+        || args.heap
         || !args.module.is_empty()
         || args.javascript
         || args.input.ends_with(".js")
@@ -220,6 +225,8 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
     };
     let code = if !args.module.is_empty() {
         link(&args.module, &source, &options, output)
+    } else if args.heap {
+        compile_javascript_heap(&source, &options)
     } else if args.certify {
         javascript_certificate(&source, &options)
     } else if javascript {
