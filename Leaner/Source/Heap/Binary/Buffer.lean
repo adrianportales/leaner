@@ -1,7 +1,7 @@
 import Leaner.Source.Heap.Binary.Base
 
 /-!
-ECMA-262 2025 §§25.1 and 25.3. The caller has already evaluated the
+ECMA-262 2025 §§25.1–25.3. The caller has already evaluated the
 argument expressions. Observe the buffer again after any coercion or
 constructor that could have resized, detached or written to it.
 -/
@@ -33,13 +33,25 @@ def setupBuffers : Realm.Setup Unit := do
   Realm.methods view (accessors.map fun (name, _, write) => (name, if write then 2 else 1))
   Realm.tag view "DataView"
 
-private def createBuffer (args : List Val) (ctor : Val) : Eval Val := do
+private def bufferType (shared : Bool) : String :=
+  if shared then "SharedArrayBuffer" else "ArrayBuffer"
+
+/-- Buffer prototype methods require the particular brand. DataView
+and typed array access use readBuffer for either kind. -/
+def brandedBuffer (id : Nat) (shared : Bool) : Eval Bytes.Buffer := do
+  let b ← readBuffer id
+  ensure ((← world).shared.contains id == shared)
+  return b
+
+def createBuffer (args : List Val) (ctor : Val) (shared := false) : Eval Val := do
   let n ← toIndex (arg args)
   let maxLength ← match arg args 1 with
     | .obj id => do optionalIndex (← getName id "maxByteLength")
     | _ => pure .undefined
   let b ← checked (Bytes.allocate (.number (.ofNat n)) maxLength)
-  return .obj (← makeFrom ctor "ArrayBuffer" (some (.buffer b)))
+  let id ← makeFrom ctor (bufferType shared) (some (.buffer b))
+  if shared then editWorld fun w => { w with shared := id :: w.shared }
+  return .obj id
 
 private def isView (v : Val) : Eval Bool := do
   let .obj id := v | return false
@@ -47,14 +59,16 @@ private def isView (v : Val) : Eval Bool := do
   | some (.view ..) | some (.typed ..) => return true
   | _ => return false
 
-private def sliceBuffer (id : Nat) (initial : Bytes.Buffer) (args : List Val) : Eval Val := do
+def sliceBuffer (id : Nat) (initial : Bytes.Buffer) (args : List Val) (shared := false) :
+    Eval Val := do
   if initial.detached then fault .typeError
   let first ← endpoint initial.byteLength (arg args)
   let last ← endpoint initial.byteLength (arg args 1) initial.byteLength
   let count := last - first
-  let ctor ← speciesConstructor id "ArrayBuffer"
+  let ctor ← speciesConstructor id (bufferType shared)
   let target ← requireObject (← construct ctor [.nat count])
-  let dest ← readBuffer target
+  let dest ← brandedBuffer target shared
+  -- In this realm a shared data block has one buffer identity.
   if dest.detached || target == id || dest.byteLength < count then fault .typeError
   let source ← readBuffer id
   if source.detached then fault .typeError
@@ -65,7 +79,7 @@ private def sliceBuffer (id : Nat) (initial : Bytes.Buffer) (args : List Val) : 
 
 private def bufferMethod (name : String) (receiver : Val) (args : List Val) : Eval Val := do
   let id ← requireObject receiver
-  let b ← readBuffer id
+  let b ← brandedBuffer id false
   match name with
   | "ArrayBuffer.prototype.get byteLength" => return .nat (if b.detached then 0 else b.byteLength)
   | "ArrayBuffer.prototype.get resizable" => return .bool b.resizable

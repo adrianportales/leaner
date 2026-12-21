@@ -227,6 +227,9 @@ structure World where
   store : Store := {}
   cells : Cells := {}
   slots : Array (Option Slot) := #[]
+  /-- SharedArrayBuffer identities. All views use the same underlying
+  buffer slot, and writing bytes preserves this internal brand. -/
+  shared : List Nat := []
   symbols : Array SymbolInfo := #[]
   wellKnown : List (String × Nat) := []
   intrinsics : List (String × Nat) := []
