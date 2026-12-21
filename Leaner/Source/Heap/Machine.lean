@@ -1,6 +1,6 @@
 import Leaner.Source.Machine
 import Leaner.Source.Heap.Instructions
-import Leaner.Source.Heap.Properties
+import Leaner.Source.Heap.Proxies
 
 /-!
 A deterministic small-step machine. The machine carries pending actions
@@ -113,10 +113,10 @@ private def unwind (ctx : Context) (a : Abrupt) (callers : List Caller) : Tick :
 
 def Runtime.perform (rt : Runtime) (q : Request) : Eval Reply := do
   match q with
-  | .call fn receiver args newTarget => return .value (← invoke rt.native fn receiver args newTarget)
+  | .call fn receiver args newTarget => return .value (← Proxies.invoke rt.native fn receiver args newTarget)
   | .primitive v hint => return .value (← primitiveAction v hint)
   | .enterUser _ => block "call frame entered out of sequence"
-  | _ => Properties.action q
+  | _ => Proxies.action q
 
 def Runtime.tick (rt : Runtime) : State → Tick
   | .done | .blocked .. => .stuck
