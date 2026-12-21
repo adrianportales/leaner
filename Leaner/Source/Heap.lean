@@ -29,6 +29,7 @@ private def setup : Realm.Setup Unit := do
   discard <| Realm.add "Array.prototype" (.array (some (← Realm.ref "Object.prototype")))
   discard <| Realm.attach "Array" 1
   Realm.methods "Array" Arrays.statics
+  ArrayFromAsync.setup
   Realm.methods "Array.prototype" Arrays.methods
   Realm.symbolAlias "Array.prototype" "iterator" "Array.prototype.values"
   Realm.species "Array"
@@ -64,6 +65,7 @@ private def native : Native := fun name receiver args newTarget =>
   else if name == "Array.get @@species" then pure receiver
   else if Atomics.handles name then Atomics.run name receiver args newTarget
   else if Binary.handles name then Binary.run name receiver args newTarget
+  else if name == "Array.fromAsync" then ArrayFromAsync.run name receiver args newTarget
   else if "Array".toList.isPrefixOf name.toList then Arrays.run name receiver args newTarget
   else if "Date".toList.isPrefixOf name.toList then Dates.run name receiver args newTarget
   else if "JSON.".toList.isPrefixOf name.toList then Json.run name receiver args newTarget
@@ -83,7 +85,7 @@ private def native : Native := fun name receiver args newTarget =>
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 571
+private def librarySize := 572
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize

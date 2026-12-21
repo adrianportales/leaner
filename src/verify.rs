@@ -36,6 +36,8 @@ const BUNDLED: &[Module] = modules![
     "Source/Eval",
     "Source/Heap",
     "Source/Heap/Action",
+    "Source/Heap/Arguments",
+    "Source/Heap/ArrayFromAsync",
     "Source/Heap/Arrays",
     "Source/Heap/AsyncGenerators",
     "Source/Heap/AsyncGenerators/Core",

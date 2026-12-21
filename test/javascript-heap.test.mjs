@@ -1259,3 +1259,44 @@ open Leaner.Source.Heap
 #guard observe 12000 (Generated.f []) == .blocked "pending top-level await without scheduled jobs"
 `);
 });
+
+compareAsync('heap Array.fromAsync preserves iterator priority, values, constructors and job order', [
+  "return Array.fromAsync.name+':'+Array.fromAsync.length+':'+Object.keys(Array).includes('fromAsync')",
+  "let a=await Array.fromAsync([4,Promise.resolve(2),8],async(x,i)=>x+i);return a.join()",
+  "let a=await Array.fromAsync('a𐌂b');return a.length+'|'+a.join()",
+  "let a=await Array.fromAsync({0:Promise.resolve(4),length:2},function(x,i){return this.y+(x??i)}, {y:3});return a.join()",
+  "let a=await Array.fromAsync(new Set([1n,2n,1n]));return a[0]+a[1]",
+  "async function* g(){yield 2n; yield await Promise.resolve(3n)}return (await Array.fromAsync(g(),v=>v*3n)).join()",
+  "let i=0,obj={[Symbol.asyncIterator](){return this},get [Symbol.iterator](){throw 5},next(){return {done:i++>0,value:Promise.resolve(2)}}};return (await Array.fromAsync(obj))[0] instanceof Promise",
+  "let i=0,obj={[Symbol.asyncIterator](){return this},next(){return {done:i++>0,value:Promise.resolve(2)}}};return (await Array.fromAsync(obj,x=>x instanceof Promise))[0]",
+  "let log='';const p=Array.fromAsync({get 0(){log+='a';return 1}, get 1(){log+='b';return 2},length:2},async x=>{log+='m'+x;await 0;log+='d'+x;return x});log+='s';await p;return log",
+  "class C extends Array{};const a=await C.fromAsync([1,2,3]);return a instanceof C&&a.length===3",
+  "function C(n){this.n=arguments.length+':'+n};let a=await Array.fromAsync.call(C,{length:2,1:'x'});return a.n+'-'+a[1]+'-'+a.length",
+  "function C(n){this.n=arguments.length};let a=await Array.fromAsync.call(C,['a','b']);return a.n+'-'+a[0]+'-'+a.length",
+  "const a=await Array.fromAsync.call(()=>0,[1]);return Array.isArray(a)",
+  "const f=Array.fromAsync.call(null,[1],null);return f instanceof Promise&&await f.then(()=>false,e=>e instanceof TypeError)",
+  "let s='';const p=Array.fromAsync({get [Symbol.asyncIterator](){s+='x';throw 2}});s+='y';return s+await p.catch(x=>x)",
+  "let s='';async function* values(){try{yield 'a';yield 'b'}finally{s+='f'}}try{await Array.fromAsync(values(),async x=>{s+=x;throw 5})}catch(e){return s+e}",
+  "let r=await Array.fromAsync([{then(ok){ok(2)}},3],(x,i)=>Array.fromAsync([x+i]));return r.flat().join()",
+  "try{await Array.fromAsync({0:Promise.reject(4n),length:1})}catch(e){return e}",
+  "let r=await Array.fromAsync([,undefined]);return Object.keys(r).join()",
+]);
+
+// ECMA-262 2026 §§23.1.2.2 and 7.4.14. Node 22 differs or hangs on
+// these producer errors and rejected cleanup paths. Keep them independent.
+test('heap Array.fromAsync distinguishes producer failure and consumer cleanup', t => {
+  const cases = [
+    ["let log='';const src={[Symbol.iterator](){return this},get next(){log+='n';return ()=>({done:true})}};await Array.fromAsync(src);return log","n"],
+    ["let log='';const src={[Symbol.asyncIterator](){return this},next(){throw 'e'},return(){log+='r';return {}}};try{await Array.fromAsync(src)}catch(e){return log+e}","e"],
+    ["let log='';const src={[Symbol.asyncIterator](){return this},next(){return {done:false}},async return(){log+='r';await 0;log+='d';throw 4}};try{await Array.fromAsync(src,()=>{throw 3})}catch(e){return log+e}","rd3"],
+    ["let log='';const src={[Symbol.asyncIterator](){return this},next(){return {done:false}},get return(){log+='r';throw 4}};try{await Array.fromAsync(src,()=>{throw 3})}catch(e){return log+e}","r3"],
+    ["let log='';const src={[Symbol.asyncIterator](){return this},next(){return {done:true}},return(){log+='r';return {}}};function C(){return Object.freeze({})}try{await Array.fromAsync.call(C,src)}catch(e){return log+e.name}","TypeError"],
+  ];
+  const source = cases.map(([body], i) =>
+    'export async function run' + i + '(){' + body + '}\n').join('');
+  const checks = cases.map(([, want], i) =>
+    '#eval checkCase ' + i + ' (awaitEntry Generated.ts_program "run' + i + '" []) (.ok ' +
+    scalar(want) + ')\n').join('');
+  const log = verify(t, translate(source) + harness + checks);
+  if (log != null) assert.equal(log.trim(), '');
+});
