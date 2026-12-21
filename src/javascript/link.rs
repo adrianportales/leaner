@@ -5,6 +5,7 @@ use super::{Digest, HashMap, HashSet, Node, Program, Sha256, unsupported};
 use crate::ast::Syntax;
 use crate::{CompileOptions, Diagnostic, Mode, Rejection, check, compiler_stack, diagnostics};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Checked<T> = std::result::Result<T, Vec<Diagnostic>>;
@@ -84,6 +85,8 @@ impl Unit<'_> {
 /// Translate reachable JavaScript modules in memory. IDs use portable,
 /// case-sensitive paths with explicit .js or .mjs extensions. No additional
 /// file is loaded when resolving an import. Extra files do not enter the graph.
+/// Plain `export *` contributes unambiguous non-default names. Explicit
+/// declarations take priority, and all named links must resolve uniquely.
 ///
 /// ~~~
 /// let files = [
@@ -166,48 +169,152 @@ pub fn compile_javascript_modules(
         .map_err(|err| diagnostics(entry, "", vec![err]))?
 }
 
+#[derive(Clone, Copy)]
 enum Binding<'a> {
     Function(usize),
     Literal(&'a str),
 }
 
+enum Export<'a> {
+    Local { name: &'a str, value: Binding<'a> },
+    Forward(External<'a>),
+}
+
+struct Links<'a> {
+    offset: usize,
+    explicit: HashMap<&'a str, Export<'a>>,
+    stars: Vec<usize>,
+}
+
+enum Resolution<'a> {
+    Found(Binding<'a>),
+    Missing,
+    Ambiguous,
+}
+
 struct Graph<'a> {
     units: &'a [Unit<'a>],
-    modules: Vec<Module<'a>>,
-    offsets: Vec<usize>,
+    links: Vec<Links<'a>>,
 }
 
 impl<'a> Graph<'a> {
-    // Follow re-exported bindings. A cycle of modules may be well-founded,
-    // but a cycle of aliases with no declaration has no binding to call.
-    fn lookup(&self, mut from: usize, mut reference: External<'a>) -> Checked<Binding<'_>> {
-        let mut seen = HashSet::new();
-        loop {
-            let file = &self.units[from];
-            let target = file.edges[reference.source.units()];
-            let name = reference.imported;
-            let module = &self.modules[target];
-            if !module.internal
-                && let Some((_, index)) = module.exports.iter().find(|(s, _)| *s == name)
-            {
-                return Ok(Binding::Function(self.offsets[target] + index));
+    fn new(units: &'a [Unit<'a>], modules: &'a [Module<'a>]) -> Self {
+        let mut offset = 0;
+        let mut links = Vec::new();
+        for (unit, module) in units.iter().zip(modules) {
+            let mut explicit = HashMap::new();
+            let mut local = |name, value| {
+                let binding = module.local_names.get(name).copied().unwrap_or(name);
+                explicit.insert(
+                    name,
+                    Export::Local {
+                        name: binding,
+                        value,
+                    },
+                );
+            };
+            // Internal entry points cannot be imported through a cycle.
+            if !module.internal {
+                for &(name, index) in &module.exports {
+                    local(name, Binding::Function(offset + index));
+                }
             }
-            if let Some((_, value)) = module.values.iter().find(|(s, _)| *s == name) {
-                return Ok(Binding::Literal(value));
+            for (name, value) in &module.values {
+                local(*name, Binding::Literal(value));
             }
-            if seen.insert((target, name))
-                && let Some((_, next)) = module.forwards.iter().find(|(s, _)| *s == name)
-            {
-                from = target;
-                reference = *next;
+            for &(name, reference) in &module.forwards {
+                explicit.insert(name, Export::Forward(reference));
+            }
+            let stars = module.stars.iter().map(|s| unit.edges[s.units()]).collect();
+            links.push(Links {
+                offset,
+                explicit,
+                stars,
+            });
+            offset += module.functions.len();
+        }
+        Self { units, links }
+    }
+
+    // GetExportedNames (§16.2.1.7.2.1). The entry's explicit exports are
+    // emitted separately. Collect candidates only along star edges, including
+    // names that may turn out to be ambiguous. Keep output order deterministic.
+    fn star_names(&self) -> BTreeSet<&'a str> {
+        let entry = &self.links[0];
+        let mut names = BTreeSet::new();
+        let mut seen = HashSet::from([0]);
+        let mut pending = entry.stars.clone();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
                 continue;
             }
-            let path = self.units[target].path;
-            return Err(file.error(reference.source.reject(
-                "JS_LINK",
-                format!("Missing or cyclic export {name:?} in {path}."),
-            )));
+            let links = &self.links[id];
+            for &name in links.explicit.keys() {
+                if name != "default" && !entry.explicit.contains_key(name) {
+                    names.insert(name);
+                }
+            }
+            pending.extend(&links.stars);
         }
+        names
+    }
+
+    // ResolveExport (§16.2.1.7.2.2). A named edge replaces every star
+    // alternative at that node. All remaining branches must reach at most
+    // one (module, local binding) pair, regardless of the value it holds.
+    // An iterative worklist shares the resolve set across branches.
+    fn resolve(&self, start: usize, name: &'a str) -> Resolution<'a> {
+        let mut pending = vec![(start, name)];
+        let mut seen = HashSet::new();
+        let mut found = None;
+        while let Some((id, name)) = pending.pop() {
+            if !seen.insert((id, name)) {
+                continue;
+            }
+            let links = &self.links[id];
+            match links.explicit.get(name) {
+                Some(Export::Local { name: local, value }) => {
+                    let origin = (id, *local);
+                    if let Some((previous, _)) = found
+                        && previous != origin
+                    {
+                        return Resolution::Ambiguous;
+                    }
+                    found = Some((origin, *value));
+                }
+                Some(Export::Forward(next)) => {
+                    let target = self.units[id].edges[next.source.units()];
+                    pending.push((target, next.imported));
+                }
+                None if name != "default" => {
+                    pending.extend(links.stars.iter().map(|&target| (target, name)));
+                }
+                None => {}
+            }
+        }
+        match found {
+            Some((_, value)) => Resolution::Found(value),
+            None => Resolution::Missing,
+        }
+    }
+
+    // Imported names and explicit indirect exports must resolve, even if
+    // the binding is never used by an exported function.
+    fn lookup(&self, from: usize, reference: External<'a>) -> Checked<Binding<'a>> {
+        let file = &self.units[from];
+        let target = file.edges[reference.source.units()];
+        let name = reference.imported;
+        let problem = match self.resolve(target, name) {
+            Resolution::Found(binding) => return Ok(binding),
+            Resolution::Missing => "Missing or cyclic",
+            Resolution::Ambiguous => "Ambiguous",
+        };
+        let path = self.units[target].path;
+        Err(file.error(
+            reference
+                .source
+                .reject("JS_LINK", format!("{problem} export {name:?} in {path}.")),
+        ))
     }
 }
 
@@ -216,13 +323,8 @@ fn link(
     requests: Vec<ModuleRequest>,
     namespace: &str,
 ) -> Checked<JavaScriptBundle> {
-    let mut graph = Graph {
-        units,
-        modules: Vec::new(),
-        offsets: Vec::new(),
-    };
+    let mut parsed = Vec::new();
     let mut modules = Vec::new();
-    let mut total = 0;
     let mut identity = String::from("-- ECMAScript modules in discovery order, entry first");
     for (i, unit) in units.iter().enumerate() {
         let module =
@@ -233,17 +335,20 @@ fn link(
             path: unit.path.into(),
             sha256,
         });
-        graph.offsets.push(total);
-        total += module.functions.len();
-        graph.modules.push(module);
+        parsed.push(module);
     }
+    let graph = Graph::new(units, &parsed);
     let mut program = Program::default();
-    let entry = &graph.modules[0];
+    let entry = &parsed[0];
     let mut exports = entry.exports.clone();
     let mut values = entry.values.clone();
+    let mut expose = |name, binding| match binding {
+        Binding::Function(id) => exports.push((name, id)),
+        Binding::Literal(value) => values.push((name, value.to_owned())),
+    };
     let key = |id: usize| format!("#fn{id}");
-    for (i, module) in graph.modules.iter().enumerate() {
-        let offset = graph.offsets[i];
+    for (i, module) in parsed.iter().enumerate() {
+        let offset = graph.links[i].offset;
         let mut constants = module.constants.clone();
         let mut globals = HashMap::new();
         for (j, f) in module.functions.iter().enumerate() {
@@ -264,16 +369,20 @@ fn link(
         for &(name, reference) in &module.forwards {
             let binding = graph.lookup(i, reference)?;
             if i == 0 {
-                match binding {
-                    Binding::Function(id) => exports.push((name, id)),
-                    Binding::Literal(value) => values.push((name, value.to_owned())),
-                }
+                expose(name, binding);
             }
         }
         for (j, f) in module.functions.iter().enumerate() {
             program
                 .lower(f.node, Some(key(offset + j)), &globals, &constants)
                 .map_err(|e| units[i].error(e))?;
+        }
+    }
+    for name in graph.star_names() {
+        // Unlike a named import, an ambiguous star name is simply absent
+        // from the observable exports of the entry.
+        if let Resolution::Found(binding) = graph.resolve(0, name) {
+            expose(name, binding);
         }
     }
     let code = program.render(

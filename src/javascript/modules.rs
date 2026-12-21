@@ -23,6 +23,11 @@ pub(super) struct Module<'a> {
     pub internal: bool,
     pub imports: Vec<(&'a str, External<'a>)>,
     pub forwards: Vec<(&'a str, External<'a>)>,
+    pub stars: Vec<Node<'a>>,
+    // Explicit aliases share the local binding. A default expression such
+    // as "export default f" has a fresh, synthetic binding even if f itself
+    // is also exported. The key "default" cannot be a local identifier.
+    pub local_names: HashMap<&'a str, &'a str>,
 }
 
 fn literal(e: Node) -> Result<String> {
@@ -51,6 +56,11 @@ impl<'a> Module<'a> {
     fn register(&mut self, name: Option<&'a str>, function: Node<'a>, export: Option<&'a str>) {
         if let Some(key) = export {
             self.exports.push((key, self.functions.len()));
+            if let Some(local) = name
+                && key != local
+            {
+                self.local_names.insert(key, local);
+            }
         }
         self.functions.push(Function {
             binding: name,
@@ -82,6 +92,11 @@ impl<'a> Module<'a> {
                     }
                     continue;
                 }
+                "ExportAllDeclaration" if linked && !item.has("exported") => {
+                    declared_exports = true;
+                    module.stars.push(item.get("source"));
+                    continue;
+                }
                 "ExportNamedDeclaration" if linked && item.has("source") => {
                     declared_exports = true;
                     for spec in item.list("specifiers") {
@@ -99,11 +114,13 @@ impl<'a> Module<'a> {
                 "ExportNamedDeclaration" if !item.has("declaration") => {
                     declared_exports = true;
                     for spec in item.list("specifiers") {
-                        aliases.push((
-                            spec.get("exported").identifier()?,
-                            spec.get("local"),
-                            false,
-                        ));
+                        let name = spec.get("exported").identifier()?;
+                        let local = spec.get("local");
+                        let binding = local.identifier()?;
+                        if name != binding {
+                            module.local_names.insert(name, binding);
+                        }
+                        aliases.push((name, local, false));
                     }
                     continue;
                 }
@@ -195,6 +212,7 @@ impl<'a> Module<'a> {
             && module.exports.is_empty()
             && module.values.is_empty()
             && module.forwards.is_empty()
+            && module.stars.is_empty()
         {
             return Err(root.reject(
                 "JS_EXPORT",

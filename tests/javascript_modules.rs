@@ -121,7 +121,8 @@ fn imports_cannot_expose_uninitialized_or_effectful_top_level_state() {
             "import './b.js' with { type: 'json' }; export const k = 1;",
             "",
         ),
-        ("export * from './b.js';", "export const g = 2n;"),
+        ("export * as ns from './b.js';", "export const g = 2n;"),
+        ("export * from './b.js' with { type: 'json' };", ""),
         ("export const f = () => import('./b.js');", ""),
         (
             "import {g} from './b.js'; export const k = () => ++g;",
@@ -193,4 +194,226 @@ fn cli_checks_transitive_freshness_and_protects_each_input() {
     fs::write(tmp.path().join("rates.js"), "throw 'error';").unwrap();
     assert_eq!(run("Generated.lean", &[]).status.code(), Some(1));
     assert_eq!(fs::read(tmp.path().join("Generated.lean")).unwrap(), old);
+}
+
+#[test]
+fn star_diamonds_preserve_binding_identity_and_request_order() {
+    let files = [
+        (
+            "main.js",
+            "export * from './a.js'; export * from './b.js'; export * from './a.js';",
+        ),
+        (
+            "a.js",
+            "export {f, rate, default as selected} from './base.js';",
+        ),
+        (
+            "b.js",
+            "import {f as g, rate as x} from './base.js'; export {g as f, x as rate, g as selected};",
+        ),
+        (
+            "base.js",
+            "export default function f(x) { return x * rate; } export {f}; export const rate = 2n;",
+        ),
+    ];
+    let options = CompileOptions::default();
+    let bundle = compile_javascript_modules("main.js", &files, &options).unwrap();
+    for name in ["f", "rate", "selected"] {
+        assert_eq!(bundle.code.matches(&format!("def «{name}»")).count(), 1);
+    }
+    assert!(!bundle.code.contains("def «default»"));
+    assert_eq!(
+        bundle
+            .modules
+            .iter()
+            .map(|m| m.path.as_str())
+            .collect::<Vec<_>>(),
+        ["main.js", "a.js", "b.js", "base.js"]
+    );
+    assert_eq!(
+        bundle
+            .requests
+            .iter()
+            .map(|r| (r.importer.as_str(), r.resolved.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("main.js", "a.js"),
+            ("main.js", "b.js"),
+            ("main.js", "a.js"),
+            ("a.js", "base.js"),
+            ("b.js", "base.js")
+        ]
+    );
+    let reordered = [
+        files[3],
+        files[1],
+        ("unused.js", "throw 1;"),
+        files[2],
+        files[0],
+    ];
+    assert_eq!(
+        bundle,
+        compile_javascript_modules("main.js", &reordered, &options).unwrap()
+    );
+}
+
+#[test]
+fn star_conflicts_compare_defining_bindings_and_allow_explicit_overrides() {
+    let files = [
+        (
+            "barrel.js",
+            "export * from './a.js'; export * from './b.js';",
+        ),
+        (
+            "a.js",
+            "export {one as same, f as alias} from './origin.js'; export const count = 1n, ok = 2n;",
+        ),
+        (
+            "b.js",
+            "export {two as same, default as alias} from './origin.js'; export const count = 1n;",
+        ),
+        (
+            "origin.js",
+            "export const one = 1n, two = 1n; export function f() {} export default f;",
+        ),
+    ];
+    let options = CompileOptions::default();
+    let barrel = compile_javascript_modules("barrel.js", &files, &options).unwrap();
+    assert!(barrel.code.contains("def «ok»"));
+    // Different modules, equal values in the same module, and the separate
+    // default-expression binding for f are all genuine conflicts.
+    for name in ["count", "same", "alias"] {
+        assert!(!barrel.code.contains(&format!("def «{name}»")));
+    }
+    let main = "export {same} from './a.js'; export * from './barrel.js'; export const count = 42n; export {alias} from './b.js';";
+    let files = [("main.js", main), files[0], files[1], files[2], files[3]];
+    let bundle = compile_javascript_modules("main.js", &files, &options).unwrap();
+    for name in ["same", "count", "ok", "alias"] {
+        assert_eq!(bundle.code.matches(&format!("def «{name}»")).count(), 1);
+    }
+    assert!(bundle.code.contains("(.bigint 42)"));
+}
+
+#[test]
+fn missing_and_ambiguous_star_names_fail_only_when_requested() {
+    for (request, message) in [
+        ("import {x} from './facade.js';", "Ambiguous"),
+        ("export {x as y} from './facade.js';", "Ambiguous"),
+        ("import ignored from './facade.js';", "Missing"),
+        ("export {default as y} from './facade.js';", "Missing"),
+    ] {
+        let source = format!("{request} export const answer = 42n;");
+        let files = [
+            ("main.js", source.as_str()),
+            (
+                "facade.js",
+                "export * from './a.js'; export * from './shared.js';",
+            ),
+            (
+                "shared.js",
+                "export * from './a.js'; export * from './b.js';",
+            ),
+            ("a.js", "export const x = 1n; export default 1n;"),
+            ("b.js", "export const x = 2n;"),
+        ];
+        let errors =
+            compile_javascript_modules("main.js", &files, &Default::default()).unwrap_err();
+        assert_eq!(errors[0].code, "JS_LINK");
+        assert_eq!(errors[0].file_name, "main.js");
+        assert!(errors[0].message.contains(message), "{errors:?}");
+        assert!(errors[0].message.contains("facade.js"));
+    }
+}
+
+#[test]
+fn an_ambiguous_child_cannot_be_ignored_in_favor_of_another_star() {
+    let files = [
+        (
+            "main.js",
+            "export * from './a.js'; export * from './shared.js';",
+        ),
+        (
+            "shared.js",
+            "export * from './a.js'; export * from './b.js';",
+        ),
+        ("a.js", "export const x = 1n;"),
+        ("b.js", "export const x = 2n;"),
+    ];
+    let bundle = compile_javascript_modules("main.js", &files, &Default::default()).unwrap();
+    assert!(!bundle.code.contains("def «x»"));
+    assert_eq!(bundle.modules.len(), 4);
+    assert_eq!(bundle.requests.len(), 4);
+}
+
+#[test]
+fn cycles_terminate_without_hiding_noncyclic_paths() {
+    let files = [
+        (
+            "main.js",
+            "export * from './a.js'; import {twice} from './b.js'; export const run = n => twice(n);",
+        ),
+        ("a.js", "export * from './b.js'; export * from './leaf.js';"),
+        ("b.js", "export * from './a.js'; export * from './b.js';"),
+        ("leaf.js", "export const twice = n => n * 2n;"),
+    ];
+    let bundle = compile_javascript_modules("main.js", &files, &Default::default()).unwrap();
+    assert!(bundle.code.contains("def «twice»"));
+    assert!(bundle.code.contains("def «run»"));
+    assert!(bundle.code.contains(".call "));
+    assert_eq!(bundle.requests.len(), 6);
+    // Returning to a module under a different name can reach a real binding.
+    let renamed = [
+        ("a.js", "export * from './b.js'; export const x = 7n;"),
+        ("b.js", "export {x as y} from './a.js';"),
+    ];
+    let bundle = compile_javascript_modules("a.js", &renamed, &Default::default()).unwrap();
+    assert!(bundle.code.contains("def «y»"));
+    assert_eq!(bundle.code.matches("(.bigint 7)").count(), 2);
+
+    // An explicit re-export cycle blocks the identically named star binding.
+    let cyclic = [
+        (
+            "a.js",
+            "export {x} from './b.js'; export * from './leaf.js';",
+        ),
+        ("b.js", "export {x} from './a.js';"),
+        ("leaf.js", "export const x = 7n;"),
+    ];
+    let errors = compile_javascript_modules("a.js", &cyclic, &Default::default()).unwrap_err();
+    assert_eq!(errors[0].code, "JS_LINK");
+
+    let empty = [
+        ("a.js", "function local() {} export * from './b.js';"),
+        ("b.js", "export default 1n; export * from './a.js';"),
+    ];
+    let bundle = compile_javascript_modules("a.js", &empty, &Default::default()).unwrap();
+    assert!(!bundle.code.contains("def «"));
+    assert!(!bundle.code.contains("Internal verification"));
+}
+
+#[test]
+fn hidden_star_dependencies_are_still_checked() {
+    for (dependency, code) in [
+        ("export {none} from './main.js';", "JS_LINK"),
+        ("export const hidden = () => freeName;", "JS_FREE"),
+        ("export default function (", "JS_SYNTAX"),
+        ("throw 1;", "JS_UNSUPPORTED"),
+        ("export * from './absent.js';", "JS_LINK"),
+    ] {
+        let files = [
+            (
+                "main.js",
+                "export * from './dep.js'; export const hidden = 1n;",
+            ),
+            ("dep.js", dependency),
+        ];
+        let errors =
+            compile_javascript_modules("main.js", &files, &Default::default()).unwrap_err();
+        assert_eq!(errors[0].code, code);
+        assert_eq!(errors[0].file_name, "dep.js");
+        assert!(errors[0].message.contains("main.js -> dep.js"));
+    }
+    let err =
+        leaner::compile_javascript("export * from './dep.js';", &Default::default()).unwrap_err();
+    assert_eq!(err[0].code, "JS_UNSUPPORTED");
 }
