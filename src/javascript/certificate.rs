@@ -22,16 +22,18 @@ fn operator(token: &str) -> Option<&'static str> {
 }
 
 // Produce both canonical spelling and a proposed independent source tree.
-fn formula(e: Node) -> Option<(String, String)> {
+fn formula(e: Node, a: &str, b: &str) -> Option<(String, String)> {
     match e.kind() {
-        "Identifier" if e.text() == "a" => Some(("a".into(), ".first".into())),
-        "Identifier" if e.text() == "b" => Some(("b".into(), ".second".into())),
-        "bigint" => Some((format!("{}n", e.text()), format!("(.lit {})", e.text()))),
+        "Identifier" if e.text() == a => Some((a.into(), ".first".into())),
+        "Identifier" if e.text() == b => Some((b.into(), ".second".into())),
+        "bigint" if !e.non_decimal() => {
+            Some((format!("{}n", e.text()), format!("(.lit {})", e.text())))
+        }
         "BinaryExpression" => {
             let token = e.operator();
             let op = operator(token)?;
-            let (l, x) = formula(e.get("left"))?;
-            let (r, y) = formula(e.get("right"))?;
+            let (l, x) = formula(e.get("left"), a, b)?;
+            let (r, y) = formula(e.get("right"), a, b)?;
             Some((
                 format!("({l} {token} {r})"),
                 format!("(.binary .{op} {x} {y})"),
@@ -41,7 +43,7 @@ fn formula(e: Node) -> Option<(String, String)> {
     }
 }
 
-fn predicate(e: Node) -> Option<String> {
+fn predicate(e: Node, a: &str, b: &str) -> Option<String> {
     let cond = e.kind() == "ConditionalExpression";
     let test = if cond { e.get("test") } else { e };
     if test.kind() != "BinaryExpression" {
@@ -58,11 +60,11 @@ fn predicate(e: Node) -> Option<String> {
         "!=" => "ne",
         _ => return None,
     };
-    let (_, x) = formula(test.get("left"))?;
-    let (_, y) = formula(test.get("right"))?;
+    let (_, x) = formula(test.get("left"), a, b)?;
+    let (_, y) = formula(test.get("right"), a, b)?;
     if cond {
-        let (_, yes) = formula(e.get("consequent"))?;
-        let (_, no) = formula(e.get("alternate"))?;
+        let (_, yes) = formula(e.get("consequent"), a, b)?;
+        let (_, no) = formula(e.get("alternate"), a, b)?;
         Some(format!("(.choose .{op} {x} {y} {yes} {no})"))
     } else {
         Some(format!("(.compare .{op} {x} {y})"))
@@ -87,12 +89,18 @@ fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
         .chars()
         .filter(|c| !matches!(c, ' ' | '\r' | '\n' | '\t'))
         .collect();
+    let params = f.list("params");
+    let [x, y] = params.as_slice() else {
+        return None;
+    };
+    let a = x.identifier().ok()?;
+    let b = y.identifier().ok()?;
     let expr = compact
-        .strip_prefix(&format!("exportfunction{name}(a,b){{return"))?
+        .strip_prefix(&format!("exportfunction{name}({a},{b}){{return"))?
         .strip_suffix(";}")?;
     if !expr
         .bytes()
-        .all(|b| b"abn0123456789()+-*/%<>=!?:".contains(&b))
+        .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!?:".contains(&c))
     {
         return None;
     }
@@ -104,24 +112,38 @@ fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
         return None;
     }
     let expression = stmt.child("argument")?;
-    if let Some(body) = predicate(expression) {
-        return Some(witness(
-            "Predicate",
-            source,
-            name,
-            "Predicate.Correct",
-            &format!(" {body}"),
-            "Predicate.certify (by decide) rfl",
-        ));
-    }
-    let (_, term) = formula(expression)?;
+    let named = a != "a" || b != "b";
+    let (term, module, claim, proof) = if let Some(body) = predicate(expression, a, b) {
+        if named {
+            (
+                body,
+                "Named",
+                "Named.PredicateCorrect",
+                "Named.certifyPredicate",
+            )
+        } else {
+            (body, "Predicate", "Predicate.Correct", "Predicate.certify")
+        }
+    } else {
+        let (_, term) = formula(expression, a, b)?;
+        if named {
+            (term, "Named", "Named.Correct", "Named.certify")
+        } else {
+            (term, "Infix", "Infix.Correct", "Infix.certify")
+        }
+    };
+    let args = if named {
+        format!(" \"{a}\" \"{b}\" {term}")
+    } else {
+        format!(" {term}")
+    };
     Some(witness(
-        "Infix",
+        module,
         source,
         name,
-        "Infix.Correct",
-        &format!(" {term}"),
-        "Infix.certify (by decide) rfl",
+        claim,
+        &args,
+        &format!("{proof} (by decide) rfl"),
     ))
 }
 
@@ -158,7 +180,7 @@ fn canonical(source: &str, name: &str, f: Node) -> Option<Witness> {
                 return None;
             }
             let e = stmt.child("argument")?;
-            let (text, term) = formula(e)?;
+            let (text, term) = formula(e, "a", "b")?;
             if source == format!("export function {name}(a, b) {{\n    return {text};\n}}\n") {
                 return Some(witness(
                     "Formula",

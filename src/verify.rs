@@ -48,6 +48,7 @@ const FORMULAS: &[(&str, &str)] = modules![
     "Source/Local/Formula",
     "Source/Local/Infix",
     "Source/Local/Predicate",
+    "Source/Local/Named",
 ];
 
 pub enum Error {
@@ -86,7 +87,8 @@ pub fn check(code: &str) -> Result<(), Error> {
             Some("import Leaner.Source.Local.Certified") => EXACT,
             Some("import Leaner.Source.Local.Formula") => &FORMULAS[..1],
             Some("import Leaner.Source.Local.Infix") => &FORMULAS[..2],
-            Some("import Leaner.Source.Local.Predicate") => FORMULAS,
+            Some("import Leaner.Source.Local.Predicate") => &FORMULAS[..3],
+            Some("import Leaner.Source.Local.Named") => FORMULAS,
             _ => &[],
         };
         for (module, text) in RUNTIME.iter().chain(extra).chain(proofs).chain(checker) {

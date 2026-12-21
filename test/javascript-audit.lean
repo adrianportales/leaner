@@ -4,7 +4,7 @@ import JavaScriptProofs
 
 /-! The Rust tests regenerate each example from its exact source bytes.
 Here we check the transitive axioms of the resulting declarations and
-require each statement to refer to the corresponding exported function. -/
+require each statement to refer to the corresponding export or source trace relation. -/
 
 open Lean
 
@@ -15,6 +15,9 @@ run_cmd do
     (`Grant.grant_correct, `Grant.grant),
     (`FormulaExample.compute42_correct, `FormulaExample.compute42),
     (`Pricing.total_correct, `Pricing.total),
+    (`Budget.affordable_correct, `Budget.affordable),
+    (`JavaScriptProofs.affordable, `Budget.affordable),
+    (`JavaScriptProofs.affordable_source, `Leaner.Source.Local.Named.PredicateTrace),
     (`Safe.quotient_correct, `Safe.quotient),
     (`JavaScriptProofs.negate, `Negate.negate),
     (`JavaScriptProofs.grant, `Grant.grant),

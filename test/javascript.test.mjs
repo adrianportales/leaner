@@ -259,7 +259,8 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const negate = readFileSync(new URL('../examples/javascript/Negate.lean', import.meta.url), 'utf8');
   const price = readFileSync(new URL('../examples/javascript/Pricing.lean', import.meta.url), 'utf8');
   const safe = readFileSync(new URL('../examples/javascript/Safe.lean', import.meta.url), 'utf8');
-  for (const original of [formula, grant, negate, price, safe]) {
+  const budget = readFileSync(new URL('../examples/javascript/Budget.lean', import.meta.url), 'utf8');
+  for (const original of [formula, grant, negate, price, safe, budget]) {
     if (verify(t, original) === null) return;
   }
   for (const [original, from, to] of [
@@ -269,6 +270,9 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     [formula, '"compute42"', '"compute43"'],
     [grant, 'args[1]?', 'args[0]?'],
     [grant, '.bin .le', '.bin .lt'],
+    [budget, 'args[1]?', 'args[0]?'],
+    [budget, '"balance" "cost"', '"cost" "balance"'],
+    [budget, '.compare .ge', '.compare .gt'],
     [safe, '.bin .strictEq', '.bin .lt'],
     [safe, '.choose .strictEq', '.choose .ne'],
     [safe, '98, 32, 61, 61', '98, 32, 33, 61'],

@@ -58,6 +58,7 @@ function flatten(root) {
         out.text = bytes.toString('hex');
       } else if (typeof value === 'bigint' || typeof value === 'boolean') {
         out.text = String(value);
+        if (typeof value === 'bigint' && node.raw !== out.text + 'n') out.non_decimal = true;
       }
     }
   }

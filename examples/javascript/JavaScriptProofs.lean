@@ -6,9 +6,10 @@ import Negate
 import FormulaExample
 import Pricing
 import Safe
+import Budget
 
 /-! Properties of the actual compiled functions. The certificates in the
-imports also classify source traces for negate, grant, compute42, total and quotient. -/
+imports also classify source traces for negate, grant, compute42, total, quotient and affordable. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
@@ -28,6 +29,20 @@ theorem total (a b : Int) (ys : List Local.Event) :
     Local.Observes (Pricing.total [.bigint a, .bigint b]) ys ↔
       ys = [.returned (.bigint (a + b * 2))] :=
   (Pricing.total_correct.2 ⟨a, b⟩).2 ys
+
+set_option maxRecDepth 4096 in
+/-- A theorem about a specific byte sequence, including the trailing newline. -/
+theorem affordable_source (balance cost : Int) (xs : List Local.Predicate.Event) :
+    Local.Named.PredicateTrace
+      "export function affordable(balance, cost) {\n    return balance >= cost * 2n;\n}\n".toUTF8.data.toList
+      "affordable" ⟨balance, cost⟩ xs ↔
+      xs = [.initialized, .resolved "affordable", .completed (.bool (decide (cost * 2 ≤ balance)))] :=
+  (Budget.affordable_correct.2 ⟨balance, cost⟩).1 xs
+
+theorem affordable (balance cost : Int) (ys : List Local.Event) :
+    Local.Observes (Budget.affordable [.bigint balance, .bigint cost]) ys ↔
+      ys = [.returned (.bool (decide (cost * 2 ≤ balance)))] :=
+  (Budget.affordable_correct.2 ⟨balance, cost⟩).2 ys
 
 /-- The zero guard protects the division even when both arguments are zero. -/
 theorem quotient (a b : Int) (ys : List Local.Event) :

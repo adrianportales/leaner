@@ -16,7 +16,7 @@ const lake = join(dirname(lean), 'lake');
 const build = spawnSync(lake, [
   'build', 'Leaner.Runtime.Number', 'Leaner.Source', 'Leaner.Source.BigInt.Controls',
   'Leaner.Source.Local.Certified', 'Leaner.Source.Local.Formula', 'Leaner.Source.Local.Infix',
-  'Leaner.Source.Local.Predicate', 'Leaner.Source.Local.Control',
+  'Leaner.Source.Local.Predicate', 'Leaner.Source.Local.Named', 'Leaner.Source.Local.Control',
   'Leaner.Source.Local.Calls', 'Leaner.Source.Local.Switch', 'Leaner.Source.Local.Labels',
 ], { ...options, stdio: 'inherit' });
 assert.ifError(build.error);

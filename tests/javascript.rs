@@ -110,6 +110,7 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("negate", "Negate"),
         ("price", "Pricing"),
         ("safe", "Safe"),
+        ("affordable", "Budget"),
     ] {
         let options = CompileOptions {
             namespace: name.into(),
@@ -252,4 +253,28 @@ fn a_noop_lean_command_cannot_publish_a_certificate() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("CLI_LEAN"));
     assert_eq!(fs::read_to_string(output).unwrap(), "previous");
+}
+
+#[test]
+fn certificate_binders_keep_names_separate_from_literal_suffixes() {
+    let opts = CompileOptions::default();
+    for (params, body, expected) in [
+        ("n, n1", "n1 + n * 2n", "Named.Correct"),
+        ("b, a", "a - b", "Named.Correct"),
+        ("left, right", "left < right", "Named.PredicateCorrect"),
+        (
+            "x, $fee",
+            "x >= $fee ? x - $fee : 0n",
+            "Named.PredicateCorrect",
+        ),
+    ] {
+        let src = format!("export function bill({params}) {{ return {body}; }}");
+        let result = leaner::javascript_certificate(&src, &opts).unwrap();
+        assert!(result.contains(expected));
+    }
+    for body in ["x + a", "x + 0x10n", "y - 1_000n", "x - 2", "z + y"] {
+        let src = format!("export function bill(x,y) {{ return {body}; }}");
+        let error = leaner::javascript_certificate(&src, &opts).unwrap_err();
+        assert_eq!(error[0].code, "JS_CERTIFICATE");
+    }
 }
