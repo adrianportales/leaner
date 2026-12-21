@@ -96,6 +96,23 @@ inductive GeneratorState where
   | paused (frame : Frame) (atStart : Bool)
   | completed
 
+/-- A suspended synchronous helper needs exactly the state of its next
+iteration. A missing limit means +∞. FlatMap may be partway through a
+second iterator whose next method has also been captured. -/
+inductive IteratorMode where
+  | map (mapper : Val) (index : Nat)
+  | filter (predicate : Val) (index : Nat)
+  | flatMap (mapper : Val) (index : Nat) (inner : Option Iterator)
+  | take (remaining : Option Nat)
+  | drop (remaining : Option Nat)
+  deriving Repr, DecidableEq
+
+inductive IteratorState where
+  | suspended (source : Iterator) (mode : IteratorMode) (started : Bool)
+  | executing
+  | completed
+  deriving Repr, DecidableEq
+
 inductive Slot where
   | generator (state : GeneratorState)
   | function (fn : Callable)
@@ -110,6 +127,8 @@ inductive Slot where
   | typed (buffer : Nat) (view : Bytes.TypedView)
   | view (buffer : Nat) (view : Bytes.DataView)
   | arrayIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
+  | wrappedIterator (source : Iterator)
+  | iteratorHelper (state : IteratorState)
   | stringIterator (rest : Units)
   | regexp (pattern : Regex.Pattern)
   | regexpIterator (matcher : Val) (text : Units) (global unicode done running : Bool)
