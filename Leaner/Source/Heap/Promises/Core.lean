@@ -177,6 +177,7 @@ private def runReaction (resumeAsync : Nat → Bool → Val → Eval Unit)
     match result with
     | .ok value => resumeAsync contextId false value
     | .error reason => resumeAsync contextId true reason
+  | .fromArray k => discard <| request (.fromArray k result)
   | .fromSync cap done closeOnReject =>
     match result with
     | .ok value => discard <| deliver cap (← capture (iteratorResult value done))

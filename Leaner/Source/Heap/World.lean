@@ -129,12 +129,35 @@ structure Capability where
   reject : Val
   deriving Repr, DecidableEq
 
+inductive ArraySource where
+  | iterable (it : Iterator)
+  | arrayLike (source length : Nat)
+  deriving Repr
+
+/-- Array.fromAsync captures the iterator record or array-like length.
+The referenced properties themselves remain live across awaits. -/
+structure ArrayState where
+  capability : Capability
+  output : Nat
+  source : ArraySource
+  mapper : Val
+  thisArg : Val
+  index : Nat := 0
+  deriving Repr
+
+inductive ArrayAwait where
+  | input (state : ArrayState)
+  | mapped (state : ArrayState)
+  | closing (capability : Capability) (reason : Val)
+  deriving Repr
+
 /-- Both handlers are registered together. Settlement selects one of them.
 An await reaction resumes an existing context without a derived promise. -/
 inductive Reaction where
   | handlers (capability : Capability) (onFulfilled onRejected : Option Val)
   | resume (contextId : Nat)
   | fromSync (capability : Capability) (done : Bool) (closeOnReject : Option Iterator)
+  | fromArray (continuation : ArrayAwait)
   deriving Repr
 
 /-- Pending reactions are kept in reverse registration order. An empty
