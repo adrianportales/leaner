@@ -106,19 +106,24 @@ def call (s : Stmt) : Option Event := do
 ` + leanBatches(selection, (_, i) => 'call (Generated.v' + i + ' [])', offset);
 }
 
-export function verifyJavaScript(t, emit) {
+export function verifyInGroups(t, emit) {
   // Bound each Lean process to 13 complete kernel batches. Keep global row
   // and batch indices so repeated assertions retain their original positions.
   const size = 13 * kernelBatchSize;
   const logs = [];
   for (let offset = 0; offset < rows.length; offset += size) {
     const batch = rows.slice(offset, offset + size);
-    const names = batch.map((_, i) => 'v' + (offset + i));
-    const source = emit(batch, names);
-    const log = verify(t, javascriptChecks(batch, source, offset));
+    const log = verify(t, emit(batch, offset));
     if (log === null) return;
     logs.push(log.trimEnd());
   }
   checkLean(rows, logs.join('\n'));
   t.diagnostic('1286 arithmetic and 152 comparisons plus 12 RangeErrors, evaluator and kernel');
+}
+
+export function verifyJavaScript(t, emit) {
+  return verifyInGroups(t, (batch, offset) => {
+    const names = batch.map((_, i) => 'v' + (offset + i));
+    return javascriptChecks(batch, emit(batch, names), offset);
+  });
 }

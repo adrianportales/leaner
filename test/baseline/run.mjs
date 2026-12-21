@@ -178,7 +178,16 @@ function reproduce() {
     }, output => {
       report.fixtures = readTraces(traces);
       report.nodeTests = [...output.matchAll(/^\s*ok \d+ - (.+)$/gm)].map(m => m[1]).sort();
-      report.nodeFailures = output.split(/\r?\n/).filter(line => /^\s*not ok |# SKIP/.test(line));
+      const lines = output.split(/\r?\n/);
+      report.nodeFailures = lines.filter(line => /^\s*not ok |# SKIP/.test(line));
+      if (report.nodeFailures.length) {
+        // A long TAP run can place its first failure far beyond the tail
+        // retained in the command error. Preserve the cause with the name.
+        report.nodeFailureDetails = lines.flatMap((line, i) =>
+          /^\s*not ok /.test(line)
+            ? [lines.slice(i, i + 12).join('\n').replaceAll(scratch, '<worker>').slice(0, 1500)]
+            : []);
+      }
       report.peakKiB = Object.fromEntries(readdirSync(memory).map(s => [s, Number(readFileSync(join(memory, s)))]));
     });
     report.node = checkNode(tap);

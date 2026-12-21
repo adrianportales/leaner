@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compile, translate, translateJavaScript, verify } from './support.mjs';
 import {
-  abrupt, check, checkLean, integer, leanBatches, normal, returned, rows, verifyJavaScript,
+  abrupt, check, checkLean, integer, leanBatches, normal, returned, rows, verifyInGroups, verifyJavaScript,
 } from './test262/bigint.mjs';
 
 function nodeResults() {
@@ -42,26 +42,19 @@ function machineExpr({ left, op, right }) {
   return `(.bin .${name} ${literal(a)} ${literal(b)})`;
 }
 
-function leanChecks(selection, generated) {
-  let source = 'import Leaner.Source.Local\n';
-  if (generated) {
-    source += translate(selection.map(({ expr }, i) => `export const v${i} = ${expr};`).join('\n'));
-  }
-  return source + leanBatches(selection, (row, i) =>
-    generated ? returned(typeof row.expected, 'Generated.v' + i) : 'execute ' + machineExpr(row));
-}
+test('Test262 BigInt arithmetic and Number comparisons on Lean machine', t => {
+  verifyInGroups(t, (batch, offset) => 'import Leaner.Source.Local\n' +
+    leanBatches(batch, row => 'execute ' + machineExpr(row), offset));
+});
 
-for (const path of ['machine', 'generated']) {
-  test('Test262 BigInt arithmetic and Number comparisons on Lean ' + path, t => {
-    const generated = path === 'generated';
-    const selection = generated ? normal : rows;
-    const log = verify(t, leanChecks(selection, generated));
-    if (log === null) return;
-    checkLean(selection, log);
-    t.diagnostic('1286 arithmetic and 152 comparisons' + (generated ? '' : ' plus 12 RangeErrors') +
-      ', evaluator and kernel');
-  });
-}
+test('Test262 BigInt arithmetic and Number comparisons on Lean generated', t => {
+  const source = translate(normal.map(({ expr }, i) => `export const v${i} = ${expr};`).join('\n'));
+  const log = verify(t, 'import Leaner.Source.Local\n' + source +
+    leanBatches(normal, (row, i) => returned(typeof row.expected, 'Generated.v' + i)));
+  if (log === null) return;
+  checkLean(normal, log);
+  t.diagnostic('1286 arithmetic and 152 comparisons, evaluator and kernel');
+});
 
 test('Test262 BigInt arithmetic and Number comparisons on Lean javascript', t => {
   verifyJavaScript(t, (batch, names) => translateJavaScript(batch.map(({ expr }, i) =>

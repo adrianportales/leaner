@@ -29,6 +29,9 @@ Numbers by binary64 bits and reverses literal operands for `>` and `>=`.
 The TypeScript front end translates the value expressions as constants.
 The [JavaScript front end](../../docs/javascript.md) translates all 1,450
 cases as strict functions, including all 12 expected RangeErrors.
+The project replay checks the same rows after TypeScript project emit.
+The machine and both JavaScript replays use five independent Lean
+processes. Each checks up to 312 rows, preserving the global indices.
 The evaluator runs the selected batches and the Lean kernel checks them
 against the pinned expectations.
 The Lean paths share the same integer operations and binary64 representation.
