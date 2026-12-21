@@ -16,14 +16,18 @@ export function compile(source, { fileName = 'input.ts', namespace, numbers } = 
   const result = spawnSync(cli, [...args, '-'], {
     input: source, encoding: 'utf8', timeout: 60_000, windowsHide: true,
   });
-  assert.ifError(result.error);
+  const badMode = numbers !== undefined && !['js', 'int', 'reject'].includes(numbers);
+  // Argument parsing can reject a mode before Node finishes writing stdin.
+  // Still require exit 2, empty stdout and the complete CLI_USAGE response.
+  if (!(badMode && result.status === 2 && result.error?.code === 'EPIPE')) {
+    assert.ifError(result.error);
+  }
   observe([...args, '-'], source, result);
   if (result.status === 0) {
     assert.equal(result.stderr, '');
     return { ok: true, code: result.stdout };
   }
   assert.equal(result.stdout, '', 'a failure must never print a partial module');
-  const badMode = numbers !== undefined && !['js', 'int', 'reject'].includes(numbers);
   assert.equal(result.status, badMode ? 2 : 1, result.stderr);
   const diagnostics = JSON.parse(result.stderr);
   if (badMode) {
