@@ -76,7 +76,9 @@ const conversions = column('values').map((token, index) => {
   return [index, token, signed[index], unsigned[index]];
 });
 assert.equal((conversions.length - 1) * 2, 110);
-const notice = '// Copyright 2009 the Sputnik authors.  All rights reserved.\n' + lines[0] + '\n\n' +
+const notice = '// Copyright 2009 the Sputnik authors.  All rights reserved.\n' + lines[0] + '\n' +
+  '// Copyright (C) 2017 Robin Templeton. All rights reserved.\n' +
+  '// Copyright (C) 2017 Josh Wolfe. All rights reserved.\n\n' +
   get(division[0].license).replace(/[ \t]+$/gm, '').trimEnd() + '\n';
 const json = values => '[\n' + values.map(r => '  ' + JSON.stringify(r)).join(',\n') + '\n]\n';
 for (const [name, text] of [

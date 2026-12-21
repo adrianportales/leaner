@@ -8,7 +8,7 @@ import sources from './sources.json' with { type: 'json' };
 
 // The caller supplies a stable, read-only tree. Reject links at the cache
 // root and below it. These checks cannot prevent concurrent path substitution.
-function inspect(root, repository, revision, path, expected, verifiedBytes) {
+export function inspect(root, repository, revision, path, expected, verifiedBytes) {
   const parts = [...repository.split('/'), revision, ...path.split('/')];
   for (const part of parts) assert.match(part, /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/);
   assert.match(revision, /^[a-f0-9]{40}$/);

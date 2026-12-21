@@ -1,7 +1,43 @@
-# Test262 numeric conversions and division
+# Test262 BigInt, numeric conversions and division
 
 Run `npm run test:test262` with the project dependencies installed and
 Lean and Lake on PATH. This offline comparison also runs during `npm test`.
+
+## BigInt arithmetic and mixed ordering
+
+The [BigInt tests](../test262-bigint.test.mjs) replay every assertion in
+[22 pinned scripts](bigint-sources.json) under the Test262
+[expressions directory](https://github.com/tc39/test262/tree/61dc4de40b466df629a796773055b825e7a9e8fe/test/language/expressions).
+The [snapshot](bigint.json) preserves source spelling, operand order,
+duplicate checks and the expected result. An assertion's ID is its path
+and one-based position in that file.
+
+| Operation | Value results on all three paths | Expected RangeErrors on Node and the machine |
+| --- | ---: | ---: |
+| Addition | 306 | 0 |
+| Subtraction | 289 | 0 |
+| Multiplication | 153 | 0 |
+| Division | 256 | 4 |
+| Remainder | 256 | 4 |
+| Exponentiation, including zero to the zero power | 26 | 4 |
+| BigInt and Number ordering, 38 per operator | 152 | 0 |
+| Total | 1,438 | 12 |
+
+Node evaluates the pinned expressions. The [local machine](../../Leaner/Source/Local.lean)
+must finish with one return or the specified exception. The adapter encodes
+Numbers by binary64 bits and reverses literal operands for `>` and `>=`.
+Leaner translates the value expressions as TypeScript constants. Both Lean
+paths run in the evaluator and check each batch against Test262 in the kernel.
+They share Lean integer operations and binary64 representation.
+
+Leaner rejects each of the 12 throwing expressions before generating code.
+The [pure subset](../../docs/semantics.md#operators-and-control-flow) admits
+only nonzero literal divisors and unsigned literal exponents. The comparison
+selection covers both operand orders, signed zeros, fractions, subnormals,
+infinities, NaN and BigInts one unit either side of `Number.MAX_VALUE`.
+Lean also proves that eight generated ordering functions agree with the
+[machine operators](../../Leaner/Source/Operators.lean) for arbitrary
+modeled inputs. These checks do not prove the extractor or the compiler.
 
 ## Integer conversions
 
@@ -77,23 +113,28 @@ The comparison does not prove the adapter, compiler or full ECMAScript model.
 
 ## Original scripts on Node.js
 
-Run `npm run test:test262:reference` separately. It requires Docker with the
+Run `npm run test:test262:bigint:reference` for BigInt or
+`npm run test:test262:reference` for Number division. Both require Docker with the
 Node image pinned in the [baseline Dockerfile](../baseline/linux/Dockerfile)
 already available locally. Under the [offline cache](../corpus/README.md#check-a-separately-supplied-cache)
 at `target/corpus-cache/tc39/test262/61dc4de40b466df629a796773055b825e7a9e8fe/`,
-preserve the four division scripts linked above, `harness/assert.js`,
-`harness/sta.js`, `harness/byteConversionValues.js` and `LICENSE` exactly
-as recorded in [sources.json](../corpus/sources.json).
+preserve `harness/assert.js`, `harness/sta.js` and `LICENSE` exactly as
+recorded in [sources.json](../corpus/sources.json). For BigInt add the
+22 paths in [bigint-sources.json](bigint-sources.json). For division add
+the four scripts linked above and `harness/byteConversionValues.js`.
 
 The [extractor](extract.mjs) checks the cached source hashes and reconstructs
 the division expressions, conversion rows and [notices](NOTICE.txt) for comparison
 with the checked-in files. To verify these alone, run
 `node test/test262/extract.mjs target/corpus-cache`.
-The [reference runner](reference.mjs) runs each original division script twice,
+For the [BigInt snapshot](extract-bigint.mjs) alone use
+`node test/test262/extract-bigint.mjs target/corpus-cache`.
+The [reference runner](reference.mjs) runs each selected script twice,
 once as supplied and once with a strict-mode directive. Each run gets a
 fresh, network-disabled, read-only container with the two original harnesses.
-This runner accepts only this synchronous selection. For its JSON report
-alone run `node test/test262/reference.mjs target/corpus-cache`.
+The runner accepts only these synchronous selections. For its JSON report
+alone run `node test/test262/reference.mjs --bigint target/corpus-cache`
+or omit `--bigint` for division.
 
 Only this Node reference runs whole upstream scripts. Both Lean paths
 use derived tests. The reference report is development evidence and leaves

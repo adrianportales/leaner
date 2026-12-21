@@ -20,7 +20,7 @@ try {
   run(scripts[1], 'sta.js');
   run('assert.sameValue(0, +0); assert.notSameValue(-0, +0); new Test262Error();', 'harness-check');
   status = 'reference-failure';
-  run(scripts[2], 'division.js', mode === 'strict' ? -1 : 0);
+  run(scripts[2], 'test.js', mode === 'strict' ? -1 : 0);
   status = 'pass';
 } catch {
   // Keep the failing phase. Never send arbitrary exception text to the host.

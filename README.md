@@ -114,7 +114,7 @@ Exit status 0 means success, 1 means translation, verification or freshness fail
 | TypeScript | Lean |
 | --- | --- |
 | `number` | `JS.Number` including signed zeros, infinities, subnormals and NaN |
-| `bigint` and integer literals ending in `n` | `Int` with exact signed addition, subtraction, multiplication and comparison |
+| `bigint` and integer literals ending in `n` | `Int` with exact signed addition, subtraction, multiplication and comparison. Division and remainder require a nonzero literal divisor. Powers require an unsigned literal exponent. |
 | `boolean` | `Bool`, including `!`, `&&`, `\|\|` and boolean-only conditions |
 | Well-formed `string` | `String`, with concatenation and strict equality |
 | Named data-only interfaces and record type aliases | `structure`, typed construction, shorthand fields and projections |
@@ -128,7 +128,9 @@ Exit status 0 means success, 1 means translation, verification or freshness fail
 
 Annotate every parameter. Return and local types can be inferred when unambiguous. Give object literals a named record context and empty arrays an element type. Every function path must return a value. Both sides of a scalar operation need compatible types. Strict equality and inequality are supported on scalars.
 
-The compiler rejects imports, arbitrary side effects, object mutation or identity checks, optional fields, array indexing, exceptions, promises, recursion, general loops, casts, coercions, exponentiation, and bigint division and remainder. It also rejects directives that suppress diagnostics. Extract a pure core into a standalone module and validate incoming values at its boundary.
+In the default binary64 mode, `<`, `<=`, `>` and `>=` can compare a `bigint` and a `number` in either order without rounding the integer.
+
+The compiler rejects imports, arbitrary side effects, object mutation or identity checks, optional fields, array indexing, exceptions, promises, recursion, general loops, casts, coercions, Number exponentiation and mixed arithmetic. It also rejects directives that suppress diagnostics. Extract a pure core into a standalone module and validate incoming values at its boundary.
 
 **Prefer `bigint` for integer proofs.** A `number` parameter with a safe input can still produce an unsafe intermediate. For example, at `x = 9007199254740991`, JavaScript computes `(x + 2) - x` as `1`. The integer model gives `2`. The CLI records the selected model in the generated module. See the [semantic contract](docs/semantics.md) before transferring a result back to the program.
 
@@ -162,6 +164,6 @@ The synchronous library returns `Result<String, Vec<Diagnostic>>`. The `numbers`
 - `cargo test --locked` runs Rust unit, integration and documentation tests, including exact regeneration of all three examples. Run `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings` for style and lint checks.
 - `npm test` runs the Rust tests, builds the CLI and runs the Node compatibility and differential tests against it. Lean-dependent checks skip if Lean is absent. Set `LEANER_REQUIRE_LEAN=1` to make a missing Lean executable fail the suite.
 - `npm run test:node-buffer` checks [72 numeric assertions from Node.js](test/node-buffer/README.md) against native Buffer reads and Leaner-generated arithmetic. The fixtures run offline.
-- `npm run test:test262` runs [110 Test262 numeric conversions and 23 division checks](test/test262/README.md) on Node.js, the Lean source machine and Leaner-generated Lean. The separate `npm run test:test262:reference` verifies both snapshots and runs the four original division scripts in both modes with Docker and a pinned cache.
+- `npm run test:test262` runs [Test262 numeric checks](test/test262/README.md) on Node.js, the Lean source machine and Leaner-generated Lean. These cover 1,286 BigInt arithmetic results, 152 BigInt–Number comparisons, 110 conversions and 23 Number division checks. Another 12 BigInt cases check exceptions on Node and the machine and rejection by Leaner. With Docker and a pinned cache, use `npm run test:test262:bigint:reference` or `npm run test:test262:reference` for the original BigInt or division scripts.
 - `npm run verify` also requires Lean and Lake. CI runs this command with Lean required.
 - [Compiler design](docs/design.md) explains the translation, the trust boundary, and the next steps toward a checked runtime and compiler.
