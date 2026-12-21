@@ -2,6 +2,7 @@ import Leaner.Source.Heap.Code
 import Leaner.Source.Heap.Cells
 import Leaner.Source.Heap.Object
 import Leaner.Source.Heap.Bytes
+import Leaner.Source.Heap.Collection
 
 /-!
 A realm records internal slots separately from ordinary properties. Replacing
@@ -29,6 +30,8 @@ inductive Slot where
   | view (buffer : Nat) (view : Bytes.DataView)
   | arrayIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   | stringIterator (rest : Units)
+  | collection (brand : String) (table : Table)
+  | collectionIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   | arguments
 
 structure SymbolInfo where
@@ -36,7 +39,15 @@ structure SymbolInfo where
   registered : Bool := false
   deriving Repr, DecidableEq
 
+/-- Explicit host inputs keep executions reproducible. A caller can
+quantify over clocks and random samples when stating a theorem. -/
+structure Host where
+  clock : List Int := []
+  random : List JS.Number := []
+  deriving Repr, DecidableEq
+
 structure World where
+  host : Host := {}
   store : Store := {}
   cells : Cells := {}
   slots : Array (Option Slot) := #[]

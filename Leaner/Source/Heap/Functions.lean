@@ -151,7 +151,7 @@ def ordinaryHasInstance (ctor v : Val) : Eval Bool := do
   let .obj id := v | return false
   let proto ← requireObject (← readKey ctor (.name "prototype"))
   let mut cur := id
-  for _ in [0:9007199254740991] do
+  for _ in steps 9007199254740991 do
     let some next ← prototype cur | return false
     if next == proto then return true
     cur := next

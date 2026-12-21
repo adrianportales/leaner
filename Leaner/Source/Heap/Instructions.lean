@@ -49,7 +49,7 @@ private def leave : Eval Unit := do
 
 private def enumerateNext (record : Enumeration) : Eval (Option (Val × Enumeration)) := do
   let mut r := record
-  for _ in [0:9007199254740991] do
+  for _ in steps 9007199254740991 do
     let some id := r.target | return none
     match r.remaining with
     | none => r := { r with remaining := some (← keys id) }

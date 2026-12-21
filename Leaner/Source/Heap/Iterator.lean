@@ -1,4 +1,5 @@
 import Leaner.Source.Heap.Convert
+import Leaner.Source.Heap.Steps
 
 /-!
 Iterator records retain the original next method. An abrupt exit by a
@@ -53,7 +54,7 @@ guard is a model limit, never an implicit normal end to the sequence. -/
 def Iterator.fold {α : Type} (it : Iterator) (init : α) (f : α → Val → Nat → Eval α) :
     Eval α := do
   let mut acc := init
-  for i in [0:9007199254740991] do
+  for i in steps 9007199254740991 do
     let some v ← it.step | return acc
     try acc ← f acc v i catch e => it.closeAbrupt e
   block "iterator exceeds maximum safe index"
