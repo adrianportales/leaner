@@ -87,10 +87,15 @@ inductive Stmt where
   | skip
   | evaluate (e : Expr)
   | declare (name : String) (writable : Bool) (init : Expr)
+  /-- A switch instantiates every case binding before testing cases. -/
+  | reserve (name : String) (writable : Bool)
+  /-- Reaching a lexical declaration in a selected case initializes its cell. -/
+  | initialize (name : String) (value : Expr)
   | assign (name : String) (value : Expr)
   | seq (first rest : Stmt)
   | block (body : Stmt)
   | branch (guard : Expr) (yes no : Stmt)
+  | switchDo (body : Stmt)
   | whileDo (guard : Expr) (body : Stmt)
   | doWhile (body : Stmt) (guard : Expr)
   | forLet (name : String) (init guard update : Expr) (body : Stmt)
@@ -112,25 +117,31 @@ inductive Stmt where
 /-- Instantiate the whole lexical scope before its first statement.
 Declarations nested inside another block belong to its own frame. -/
 def Stmt.bindings : Stmt → List (String × Bool)
-  | .declare n w _ => [(n, w)]
+  | .declare n w _ | .reserve n w => [(n, w)]
   | .seq l r => l.bindings ++ r.bindings
   | _ => []
 
-/-- Check early errors even in unreachable statements. Names in the tree
-are assumed to be syntactically valid strict identifiers. -/
-def Stmt.valid (inLoop : Bool) : Stmt → Bool
+private def Stmt.validIn (canBreak inLoop : Bool) : Stmt → Bool
   | .seq l r =>
     decide (((l.bindings ++ r.bindings).map Prod.fst).Nodup) &&
-      l.valid inLoop && r.valid inLoop
-  | .block b => b.valid inLoop
-  | .branch _ y n | .tryCatch y n | .tryFinally y n => y.valid inLoop && n.valid inLoop
-  | .whileDo _ b | .doWhile b _ | .forLet _ _ _ _ b => b.valid true
-  | .forLoop _ b u => b.valid true && u.valid false
+      l.validIn canBreak inLoop && r.validIn canBreak inLoop
+  | .block b => b.validIn canBreak inLoop
+  | .branch _ y n | .tryCatch y n | .tryFinally y n =>
+    y.validIn canBreak inLoop && n.validIn canBreak inLoop
+  | .switchDo b => b.validIn true inLoop
+  | .whileDo _ b | .doWhile b _ | .forLet _ _ _ _ b => b.validIn true true
+  | .forLoop _ b u => b.validIn true true && u.validIn false false
   | .withFunction _ params body rest =>
     decide (params ++ body.bindings.map Prod.fst).Nodup &&
-      body.valid false && rest.valid inLoop
-  | .breakLoop | .continueLoop => inLoop
+      body.validIn false false && rest.validIn canBreak inLoop
+  | .breakLoop => canBreak
+  | .continueLoop => inLoop
   | _ => true
+
+/-- Check early errors even in unreachable statements. Names in the tree
+are assumed to be syntactically valid strict identifiers. A switch provides
+a break target, while continue still needs an enclosing loop. -/
+def Stmt.valid (inLoop : Bool) (s : Stmt) : Bool := s.validIn inLoop inLoop
 
 inductive Completion where
   | normal
@@ -153,6 +164,7 @@ inductive Kont where
   | halt
   | next (rest : Stmt) (k : Kont)
   | scope (k : Kont)
+  | switchExit (k : Kont)
   | iteration (guard : Expr) (body : Stmt) (update : Update) (k : Kont)
   | forIteration (guard : Expr) (body update : Stmt) (k : Kont)
   | handle (handler : Stmt) (k : Kont)
@@ -168,7 +180,7 @@ def Kont.lookup (name : String) : Kont → Option (List String × Stmt)
   | .halt => none
   | .definition key params body k =>
     if name = key then some (params, body) else k.lookup name
-  | .scope k | .next _ k | .iteration _ _ _ k | .forIteration _ _ _ k
+  | .scope k | .switchExit k | .next _ k | .iteration _ _ _ k | .forIteration _ _ _ k
   | .handle _ k | .cleanup _ k | .resume _ k | .callReturn _ _ k => k.lookup name
 
 /-- Simple parameters in strict mode are writable, and missing arguments
@@ -196,16 +208,29 @@ private def change (env : Env) (k : Kont) (action : Except Fault Env) : State :=
   | .ok updated => .unwind updated .normal k
   | .error f => .unwind env (.thrown f) k
 
+/-- A lowered case branch adds a synthetic scope above the shared switch
+bindings. Locate the nearest binding across these scopes and initialize
+it exactly once. An initialized shadow prevents access to outer cells. -/
+def initReserved (env : Env) (name : String) (v : Value) : Except Fault Env :=
+  match env with
+  | .empty => .error .referenceError
+  | .scope outer => Except.map .scope (initReserved outer name v)
+  | .bind key writable cell rest =>
+    if key = name then env.init name v
+    else Except.map (.bind key writable cell) (initReserved rest name v)
+
 private def execute (env : Env) (k : Kont) : Stmt → State
-  | .skip => .unwind env .normal k
+  | .skip | .reserve _ _ => .unwind env .normal k
   | .evaluate e =>
     match e.eval env with
     | .ok _ => .unwind env .normal k
     | .error f => .unwind env (.thrown f) k
   | .declare name _ e => change env k (do env.init name (← e.eval env))
+  | .initialize name e => change env k (do initReserved env name (← e.eval env))
   | .assign name e => change env k (do env.write name (← e.eval env))
   | .seq s rest => .exec env s (.next rest k)
   | .block body => enter env body k
+  | .switchDo body => enter env body (.switchExit k)
   | .branch g y n =>
     match g.eval env with
     | .ok v => enter env (if v.truthy then y else n) k
@@ -265,6 +290,8 @@ def step : State → Option (List Event × State)
       if v.truthy then silent (enter env body (.iteration g body update k))
       else silent (.unwind env .normal k)
   | .unwind env c (.scope k) => silent (.unwind env.leave c k)
+  | .unwind env .breaking (.switchExit k) => silent (.unwind env .normal k)
+  | .unwind env c (.switchExit k) => silent (.unwind env c k)
   | .unwind env .normal (.next rest k) => silent (.exec env rest k)
   | .unwind env c (.next _ k) => silent (.unwind env c k)
   | .unwind env c (.iteration g body update k) =>
