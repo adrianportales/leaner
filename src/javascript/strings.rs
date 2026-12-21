@@ -44,6 +44,8 @@ impl Scope<'_> {
                 | "trimEnd"
                 | "isWellFormed"
                 | "toWellFormed"
+                | "toUpperCase"
+                | "toLowerCase"
                 | "replace"
                 | "replaceAll"
                 | "padStart"

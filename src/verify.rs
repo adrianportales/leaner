@@ -34,6 +34,7 @@ const LOCAL: &[(&str, &str)] = modules![
     "Source/ArrayOps",
     "Source/Json",
     "Source/TypedArray",
+    "Source/Casing",
     "Source/StringOps",
     "Source/ParsePrefix",
     "Source/Local",

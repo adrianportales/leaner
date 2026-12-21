@@ -852,3 +852,21 @@ test('typed arrays separate the expression result from converted storage', async
     ' := by decide +kernel\nexample : result (Generated.f [' + value(-0) + ']) 50 = some ' +
     returned(-0) + ' := by decide +kernel\n');
 });
+
+test('default Unicode casing preserves UTF-16 and observes the context of Greek sigma', async t => {
+  await checkBodies(t, [
+    ['return x.toLowerCase();', 'ΟΔΟΣ'],
+    ['return x.toLowerCase();', 'AΣ\u0301B'],
+    ['return x.toLowerCase();', 'A\u0301Σ\u0301'],
+    ['return x.toUpperCase();', 'Straße ﬃ'],
+    ['return x.toLowerCase();', 'İIıi'],
+    ['return x.toUpperCase();', '\ud800𐐨\udc00'],
+    ['return x?.toUpperCase()?.toLowerCase();', 'Mix✶ß'],
+    ['return x?.toLowerCase(1n/0n);', null],
+    ['return x.toLowerCase?.(1n/0n);', 3],
+    ['return x.toUpperCase(1n/0n);', 'z'],
+    ['return x.toUpperCase(1n/0n);', null],
+    ['return x.toUpperCase(x = "b") + x;', 'a'],
+    ['return x.toLowerCase();', false],
+  ]);
+});
