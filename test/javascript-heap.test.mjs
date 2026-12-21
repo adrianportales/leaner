@@ -1456,3 +1456,33 @@ test('heap script assignments retain the binding base and observable HasProperty
   const log = verify(t, 'import Leaner.Source.Heap\n' + programs + harness + checks);
   if (log != null) assert.equal(log.trim(), '');
 });
+
+// For changes across standard editions, use explicit expected observations.
+// Each case runs with a fresh world, so intrinsic edits never leak.
+function checkHeap(label, cases, async = false) {
+  test(label, t => {
+    const source = cases.map(([body], i) =>
+      'export ' + (async ? 'async ' : '') + 'function run' + i + '(){' + body + '}\n').join('');
+    const checks = cases.map(([, expected], i) => {
+      const state = async
+        ? '(awaitEntry Generated.ts_program "run' + i + '" [])' : '(Generated.run' + i + ' [])';
+      const want = expected?.throws ? '(.error "' + expected.throws + '")' : '(.ok ' + scalar(expected) + ')';
+      return '#eval checkCase ' + i + ' ' + state + ' ' + want + '\n';
+    }).join('');
+    const log = verify(t, translate(source) + harness + checks);
+    if (log != null) assert.equal(log.trim(), '', log + '\n' + source);
+  });
+}
+
+checkHeap('heap ES2026 String pattern methods dispatch custom hooks only on objects', [
+  ["Object.defineProperty(Number.prototype,Symbol.match,{get(){throw 3}});return 'a1b1c'.match(1)[0]", "1"],
+  ["String.prototype[Symbol.matchAll]=()=>3;return [...'aba'.matchAll('a')].length", 2],
+  ["String.prototype[Symbol.replace]=()=>3;return 'aba'.replace('a','x')", "xba"],
+  ["String.prototype[Symbol.replace]=()=>3;return 'aba'.replaceAll('a','x')", "xbx"],
+  ["Boolean.prototype[Symbol.search]=()=>8;return 'false1'.search(false)", 0],
+  ["BigInt.prototype[Symbol.split]=()=>3;return 'a1b'.split(1n).join()", "a,b"],
+  ["Object.defineProperty(Symbol.prototype,Symbol.match,{get(){throw 3}});return 'abc'.match(Symbol())", {"throws":"TypeError"}],
+  ["Number.prototype[Symbol.match]=function(s){return s+this.valueOf()};return 'xyz'.match(new Number(2))", "xyz2"],
+  ["String.prototype[Symbol.split]=()=>3;return 'aba'.split(new String('a'))", 3],
+  ["Object.defineProperty(Object.prototype,Symbol.search,{get(){throw 3}});return 'xyz'.search('y')", 1],
+]);

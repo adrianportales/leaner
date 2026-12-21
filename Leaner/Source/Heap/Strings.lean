@@ -1,7 +1,7 @@
 import Leaner.Source.Heap.RegexObjects
 
 /-!
-Effectful String methods, ECMA-262 2025 §§22.1.2.4, 22.1.3 and B.2.2.
+Effectful String methods, ECMA-262 2026 §§22.1.2.4, 22.1.3 and B.2.2.
 String pattern hooks observe the original receiver and arguments. Only
 the fallback operation coerces them here. The fixed locale profile uses
 Unicode default casing and NFC-normalized UTF-16 ordering without ECMA-402.
@@ -141,7 +141,10 @@ private def requireGlobal (pattern : Val) : Eval Unit := do
 private def dispatch (name : String) (receiver search second : Val) : Eval Val := do
   let op := if name == "replaceAll" then "replace" else name
   let symbol ← wellKnown op
-  if !search.nullish then
+  -- The 2026 edition only dispatches custom symbol methods on objects.
+  -- A primitive goes directly to the fallback, even if its prototype
+  -- contains a user-installed Symbol.match, Symbol.split, etc.
+  if search.isObject then
     if name == "matchAll" || name == "replaceAll" then requireGlobal search
     if let some method ← getMethod search symbol then
       let args := if op == "replace" || op == "split" then [receiver, second] else [receiver]
