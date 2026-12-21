@@ -405,8 +405,10 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const invoice = readFileSync(new URL('../examples/javascript/Invoice.lean', import.meta.url), 'utf8');
   const add = readFileSync(new URL('../examples/javascript/Addition.lean', import.meta.url), 'utf8');
   const difference = readFileSync(new URL('../examples/javascript/Difference.lean', import.meta.url), 'utf8');
+  const iterative = readFileSync(new URL('../examples/javascript/Iterative.lean', import.meta.url), 'utf8');
+  const triangle = readFileSync(new URL('../examples/javascript/Triangle.lean', import.meta.url), 'utf8');
   for (const original of [
-    add, difference,
+    add, difference, iterative, triangle,
     formula, grant, negate, price, safe, budget, access, revenue, same, strict, integer, early, product, invoice,
   ]) {
     if (verify(t, original) === null) return;
@@ -454,6 +456,11 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     [difference, '50, 41, 32, 45', '51, 41, 32, 45'],
     [difference, '.ofBits 0x4000000000000000', '.ofBits 0x4000000000000001'],
     [difference, '(.number 0x4000000000000000)', '(.bigint 2)'],
+    [iterative, '.bin .gt', '.bin .ge'],
+    [iterative, '.unary .dec', '.unary .inc'],
+    [iterative, '.mul .postfix', '.mul .predec'],
+    [triangle, '.bin .add', '.bin .mul'],
+    [triangle, '"total" 0 .add', '"total" 1 .add'],
     [revenue, '.bin .mul', '.bin .add'],
     [revenue, '"count" "total"', '"total" "count"'],
   ]) {

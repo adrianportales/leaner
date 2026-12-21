@@ -1,5 +1,12 @@
 {
   "roots": [
+    "Iterative.factorial_correct",
+    "Triangle.triangle_correct",
+    "JavaScriptProofs.factorial_source",
+    "JavaScriptProofs.iterative_recursive",
+    "JavaScriptProofs.iterative_terminates",
+    "JavaScriptProofs.triangle",
+    "JavaScriptProofs.triangle_nonpositive",
     "Addition.add_correct",
     "Addition.add_arithmetic_correct",
     "Difference.difference_correct",

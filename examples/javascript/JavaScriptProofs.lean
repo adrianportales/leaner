@@ -18,12 +18,41 @@ import Invoice
 import Addition
 import Difference
 import NumberProofs
+import Iterative
+import Triangle
 
 /-! Properties of the actual compiled functions. The certificates in the
 imports also classify source traces for the exact-byte examples. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+set_option maxRecDepth 4096 in
+theorem factorial_source (n : Nat) :
+    Local.While.ByteTrace
+      "export function factorial(n) {\n    let result = 1n;\n    while (n > 0n) {\n        result *= n;\n        n--;\n    }\n    return result;\n}\n".toUTF8.data.toList
+      "factorial" n [.initialized, .resolved "factorial", .normal (Local.Calls.factorial n)] :=
+  (Iterative.factorial_correct.call _ _).mpr ((Iterative.factorial_correct.factorial n _).mpr rfl)
+
+theorem iterative_recursive (n : Nat) (ys : List Local.Event) :
+    Local.Observes (Iterative.factorial [.bigint n]) ys ↔
+      Local.Observes (Factorial.fact [.bigint n]) ys :=
+  Iterative.factorial_correct.recursive n ys
+
+theorem iterative_terminates (n : Nat) :
+    (Local.start (Iterative.factorial [.bigint n])).map (Local.machine.run (13 + 16*n)) =
+      some ([.returned (.bigint (Local.Calls.factorial n))], .done) := by
+  simpa [Local.While.Decrement.steps, Local.While.reduce_mul] using
+    Iterative.factorial_correct.replay n
+
+theorem triangle (n : Nat) (ys : List Local.Event) :
+    Local.Observes (Triangle.triangle [.bigint n]) ys ↔
+      ys = [.returned (.bigint (↑(n*(n+1)/2 : Nat) : Int))] :=
+  Triangle.triangle_correct.sum n ys
+
+theorem triangle_nonpositive (n : Int) (h : n ≤ 0) (ys : List Local.Event) :
+    Local.Observes (Triangle.triangle [.bigint n]) ys ↔ ys = [.returned (.bigint 0)] :=
+  Triangle.triangle_correct.nonpositive n h ys
 
 set_option maxRecDepth 4096 in
 /-- The caller can pass any list of primitive values, including absent or

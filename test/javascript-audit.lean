@@ -11,6 +11,13 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Iterative.factorial_correct, `Iterative.factorial),
+    (`Triangle.triangle_correct, `Triangle.triangle),
+    (`JavaScriptProofs.factorial_source, `Leaner.Source.Local.While.ByteTrace),
+    (`JavaScriptProofs.iterative_recursive, `Iterative.factorial),
+    (`JavaScriptProofs.iterative_terminates, `Iterative.factorial),
+    (`JavaScriptProofs.triangle, `Triangle.triangle),
+    (`JavaScriptProofs.triangle_nonpositive, `Triangle.triangle),
     (`Addition.add_correct, `Addition.add),
     (`Addition.add_arithmetic_correct, `Addition.add),
     (`Difference.difference_correct, `Difference.difference),
@@ -70,6 +77,32 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+set_option maxRecDepth 4096 in
+example (n : Nat) :
+    Local.While.ByteTrace
+      "export function factorial(n) {\n    let result = 1n;\n    while (n > 0n) {\n        result *= n;\n        n--;\n    }\n    return result;\n}\n".toUTF8.data.toList
+      "factorial" n [.initialized, .resolved "factorial", .normal (Local.Calls.factorial n)] :=
+  JavaScriptProofs.factorial_source n
+
+example (n : Nat) (ys : List Local.Event) :
+    Local.Observes (Iterative.factorial [.bigint n]) ys ↔
+      Local.Observes (Factorial.fact [.bigint n]) ys :=
+  JavaScriptProofs.iterative_recursive n ys
+
+example (n : Nat) :
+    (Local.start (Iterative.factorial [.bigint n])).map (Local.machine.run (13 + 16*n)) =
+      some ([.returned (.bigint (Local.Calls.factorial n))], .done) :=
+  JavaScriptProofs.iterative_terminates n
+
+example (n : Nat) (ys : List Local.Event) :
+    Local.Observes (Triangle.triangle [.bigint n]) ys ↔
+      ys = [.returned (.bigint (↑(n*(n+1)/2 : Nat) : Int))] :=
+  JavaScriptProofs.triangle n ys
+
+example (n : Int) (h : n ≤ 0) (ys : List Local.Event) :
+    Local.Observes (Triangle.triangle [.bigint n]) ys ↔ ys = [.returned (.bigint 0)] :=
+  JavaScriptProofs.triangle_nonpositive n h ys
 
 set_option maxRecDepth 4096 in
 example (args : List Value) (r : Except Fault Value) :

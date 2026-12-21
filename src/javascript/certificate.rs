@@ -304,6 +304,95 @@ fn primitive_arithmetic(e: Node, x: &str, y: Option<&str>) -> Option<String> {
     }
 }
 
+fn compound<'a>(expr: Node<'a>, name: &str) -> Option<(&'a str, Node<'a>)> {
+    if expr.kind() != "AssignmentExpression" || expr.get("left").identifier().ok()? != name {
+        return None;
+    }
+    let rhs = expr.get("right");
+    if expr.operator() != "=" {
+        return Some((expr.operator().strip_suffix('=')?, rhs));
+    }
+    if rhs.kind() != "BinaryExpression" || rhs.get("left").identifier().ok()? != name {
+        return None;
+    }
+    Some((rhs.operator(), rhs.get("right")))
+}
+
+fn counter_loop(source: &str, name: &str, x: &str, text: &str, body: &[Node]) -> Option<Witness> {
+    let [decl, loop_stmt, ret] = body else {
+        return None;
+    };
+    if decl.kind() != "VariableDeclaration"
+        || decl.declaration_kind() != "let"
+        || loop_stmt.kind() != "WhileStatement"
+        || ret.kind() != "ReturnStatement"
+        || text.matches(';').count() != 4
+        || !text
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%>={};".contains(&c))
+    {
+        return None;
+    }
+    let bindings = decl.list("declarations");
+    let [d] = bindings.as_slice() else {
+        return None;
+    };
+    let acc = d.get("id").identifier().ok()?;
+    let seed = d.child("init")?;
+    let test = loop_stmt.get("test");
+    let block = loop_stmt.get("body");
+    if seed.kind() != "bigint"
+        || seed.non_decimal()
+        || test.kind() != "BinaryExpression"
+        || test.operator() != ">"
+        || test.get("left").identifier().ok()? != x
+        || !decimal_bigint(test.get("right"), "0")
+        || block.kind() != "BlockStatement"
+        || ret.child("argument")?.identifier().ok()? != acc
+    {
+        return None;
+    }
+    let stmts = block.list("body");
+    let [update, dec] = stmts.as_slice() else {
+        return None;
+    };
+    if update.kind() != "ExpressionStatement" || dec.kind() != "ExpressionStatement" {
+        return None;
+    }
+    let (token, right) = compound(update.get("expression"), acc)?;
+    if right.identifier().ok()? != x {
+        return None;
+    }
+    let op = operator(token)?;
+    let dec = dec.get("expression");
+    let style = if dec.kind() == "UpdateExpression"
+        && dec.operator() == "--"
+        && dec.get("argument").identifier().ok()? == x
+    {
+        if dec.prefix() { "predec" } else { "postfix" }
+    } else {
+        let ("-", one) = compound(dec, x)? else {
+            return None;
+        };
+        if !decimal_bigint(one, "1") {
+            return None;
+        }
+        "subtract"
+    };
+    Some(witness(
+        "While",
+        source,
+        name,
+        "While.Correct",
+        &format!(" \"{x}\" \"{acc}\" {} .{op} .{style}", seed.text()),
+        "While.certify (by decide +kernel) rfl",
+    ))
+}
+
+fn decimal_bigint(e: Node, digits: &str) -> bool {
+    e.kind() == "bigint" && !e.non_decimal() && e.text() == digits
+}
+
 fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration" {
         return None;
@@ -320,6 +409,9 @@ fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
         .strip_prefix(&format!("exportfunction{name}({args}){{"))?
         .strip_suffix('}')?;
     let body = f.get("body").list("body");
+    if b.is_none() && body.len() == 3 {
+        return counter_loop(source, name, a, text, &body);
+    }
     if body.first()?.kind() == "IfStatement" {
         if text.matches(';').count() != 2
             || !text

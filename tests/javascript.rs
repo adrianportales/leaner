@@ -114,6 +114,8 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("invoice", "Invoice"),
         ("add", "Addition"),
         ("difference", "Difference"),
+        ("triangle", "Triangle"),
+        ("iterative", "Iterative"),
         ("strict", "Strict"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
@@ -483,6 +485,48 @@ fn certificate_binders_keep_names_separate_from_literal_suffixes() {
         let src = format!("export function bill(x,y) {{ return {body}; }}");
         let error = leaner::javascript_certificate(&src, &opts).unwrap_err();
         assert_eq!(error[0].code, "JS_CERTIFICATE");
+    }
+}
+
+#[test]
+fn while_certificate_requires_a_counter_decreasing_by_one_after_the_update() {
+    let opts = CompileOptions::default();
+    let template = "export function f(n){let total=0n;while(n>0n){total+=n;n--;}return total;}";
+    for (dec, variant) in [
+        ("n--", "postfix"),
+        ("--n", "predec"),
+        ("n-=1n", "subtract"),
+        ("n=n-1n", "subtract"),
+    ] {
+        for op in ["+", "-", "*", "/", "%"] {
+            for expr in [format!("total{op}=n"), format!("total=(total{op}n)")] {
+                let src = template.replace("n--", dec).replace("total+=n", &expr);
+                let code = leaner::javascript_certificate(&src, &opts).unwrap();
+                assert!(code.contains("While.Correct") && code.contains(variant));
+            }
+        }
+    }
+    for (old, new) in [
+        ("0n;", "0;"),
+        ("let", "var"),
+        ("n>0n", "n>=0n"),
+        ("n>0n", "n>1n"),
+        ("total+=n", "total+=1n"),
+        ("total+=n", "total=n+total"),
+        ("n--", "n++"),
+        ("n--", "n-=2n"),
+        ("n--", "total--"),
+        ("n--", "n=n/n"),
+        ("total+=n;n--", "n--;total+=n"),
+        ("n--;", "n--"),
+        ("return total", "return n"),
+    ] {
+        let src = template.replace(old, new);
+        assert_eq!(
+            leaner::javascript_certificate(&src, &opts).unwrap_err()[0].code,
+            "JS_CERTIFICATE",
+            "{src}"
+        );
     }
 }
 
