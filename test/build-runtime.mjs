@@ -27,7 +27,7 @@ assert.ifError(build.error);
 assert.equal(build.status, 0, 'Lake failed to build the Leaner runtime');
 
 // Heap verification has a separate import graph and cold build budget.
-const heap = spawnSync(lake, ['build', 'Leaner.Source.Heap'], {
+const heap = spawnSync(lake, ['build', 'Leaner.Source.Heap', 'Leaner.Source.Heap.Certified'], {
   ...options, timeout: 600_000, stdio: 'inherit',
 });
 assert.ifError(heap.error);

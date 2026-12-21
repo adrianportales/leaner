@@ -4,6 +4,7 @@ use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
 use leaner::{
     CompileOptions, Diagnostic, NumberMode, compile, compile_javascript, compile_javascript_heap,
     compile_javascript_heap_modules, compile_javascript_modules, javascript_certificate,
+    javascript_heap_certificate,
 };
 use same_file::Handle;
 use std::env;
@@ -30,7 +31,7 @@ struct Args {
     javascript: bool,
 
     /// Translate JavaScript with reference identity, lexical closures and a shared heap
-    #[arg(long, conflicts_with = "certify")]
+    #[arg(long)]
     heap: bool,
 
     /// Supply a dependency by logical ID relative to the entry directory (repeatable)
@@ -231,6 +232,8 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
     };
     let code = if !args.module.is_empty() {
         link(&args.module, &source, &options, output, args.heap)
+    } else if args.heap && args.certify {
+        javascript_heap_certificate(&source, &options)
     } else if args.heap {
         compile_javascript_heap(&source, &options)
     } else if args.certify {

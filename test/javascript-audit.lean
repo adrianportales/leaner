@@ -3,6 +3,10 @@ import Lean.Util.CollectAxioms
 import JavaScriptProofs
 import ReferenceProofs
 import TransferProofs
+import CertifiedUpdate
+import CertifiedClosure
+import CertifiedDivision
+import CertifiedNegate
 
 /-! The Rust tests regenerate each example from its exact source bytes.
 Here we check the transitive axioms of the resulting declarations and
@@ -22,6 +26,15 @@ run_cmd do
     (`TransferProofs.partial_write, `Transfer.failedTransfer),
     (`TransferProofs.no_rollback, `Transfer.failedTransfer),
     (`TransferProofs.brand_guard, `Transfer.checkedTransfer),
+    (`CertifiedUpdate.update_correct, `CertifiedUpdate.update),
+    (`CertifiedUpdate.update_result, `CertifiedUpdate.update),
+    (`CertifiedClosure.twice_correct, `CertifiedClosure.twice),
+    (`CertifiedClosure.twice_result, `CertifiedClosure.twice),
+    (`CertifiedDivision.compute_correct, `CertifiedDivision.compute),
+    (`CertifiedDivision.compute_result, `CertifiedDivision.compute),
+    (`CertifiedDivision.compute_zero, `CertifiedDivision.compute),
+    (`CertifiedNegate.negate_correct, `CertifiedNegate.negate),
+    (`CertifiedNegate.negate_result, `CertifiedNegate.negate),
     (`Summation.sum_correct, `Summation.sum),
     (`ChainedDivision.divideBy_correct, `ChainedDivision.divideBy),
     (`JavaScriptProofs.sum_source, `Leaner.Source.Local.Fold.ByteTrace),
@@ -107,6 +120,26 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+example (a b : Int) :
+    Heap.Returns (CertifiedUpdate.update [.bigint a, .bigint b]) (.prim (.bigint (a + b))) :=
+  CertifiedUpdate.update_result a b
+
+example (n : Int) :
+    Heap.Returns (CertifiedClosure.twice [.bigint n]) (.prim (.bigint (n + 2))) :=
+  CertifiedClosure.twice_result n
+
+example (a b : Int) (h : b ≠ 0) :
+    Heap.Returns (CertifiedDivision.compute [.bigint a, .bigint b]) (.prim (.bigint (a.tdiv b))) :=
+  CertifiedDivision.compute_result a b h
+
+example (a : Int) :
+    Heap.Certified.ThrowsRangeError (CertifiedDivision.compute [.bigint a, .bigint 0]) :=
+  CertifiedDivision.compute_zero a
+
+example (b : Bool) :
+    Heap.Returns (CertifiedNegate.negate [.bool b]) (.bool (!b)) :=
+  CertifiedNegate.negate_result b
 
 example (n : Int) : Heap.Returns (References.twice [.bigint n]) (.prim (.bigint (n + 2))) :=
   ReferenceProofs.twice n

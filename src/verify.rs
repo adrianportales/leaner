@@ -51,6 +51,8 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Binary/Typed",
     "Source/Heap/Bytes",
     "Source/Heap/Cells",
+    "Source/Heap/Certified",
+    "Source/Heap/Certified/Source",
     "Source/Heap/Classes",
     "Source/Heap/Code",
     "Source/Heap/Collection",
@@ -325,6 +327,22 @@ mod tests {
         assert_eq!(heap.last().unwrap().0, "Source/Heap");
         assert!(heap.iter().any(|(id, _)| *id == "Source/Heap/Machine"));
         assert!(!heap.iter().any(|(id, _)| *id == "Source/Local"));
+        let certified =
+            dependencies("import Leaner.Source.Heap\nimport Leaner.Source.Heap.Certified\n")
+                .unwrap();
+        assert_eq!(certified.last().unwrap().0, "Source/Heap/Certified");
+        assert!(
+            certified
+                .iter()
+                .any(|(id, _)| *id == "Source/Heap/Certified/Source")
+        );
+        assert_eq!(
+            certified
+                .iter()
+                .filter(|(id, _)| *id == "Source/Heap")
+                .count(),
+            1
+        );
         assert!(dependencies("import Leaner.OutOfTree").is_err());
     }
 }

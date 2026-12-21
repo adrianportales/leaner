@@ -106,6 +106,16 @@ pub fn compile_javascript_heap(
     compile_module(source, options, Mode::Heap)
 }
 
+/// Emit a candidate exact-source proof for selected heap programs. The
+/// returned text includes the actual heap translation. Check the module
+/// in Lean to establish the generated theorem and its input conditions.
+pub fn javascript_heap_certificate(
+    source: &str,
+    options: &CompileOptions,
+) -> std::result::Result<String, Vec<Diagnostic>> {
+    compile_module(source, options, Mode::HeapCertificate)
+}
+
 /// Emit a candidate exact-byte proof with the JavaScript translation.
 /// Check the resulting file in Lean before relying on its theorem. The CLI
 /// does this automatically with `--certify`.
@@ -121,6 +131,7 @@ enum Mode {
     TypeScript,
     JavaScript,
     Heap,
+    HeapCertificate,
     Certificate,
 }
 
@@ -198,8 +209,13 @@ fn translate(
         check::check(source)?
     };
     compiler_stack(|| {
-        if mode == Mode::Heap {
-            return javascript::heap::emit(ast::Node::root(&nodes), source, namespace);
+        if matches!(mode, Mode::Heap | Mode::HeapCertificate) {
+            return javascript::heap::emit(
+                ast::Node::root(&nodes),
+                source,
+                namespace,
+                mode == Mode::HeapCertificate,
+            );
         }
         if mode != Mode::TypeScript {
             return javascript::emit(

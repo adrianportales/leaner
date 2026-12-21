@@ -1,3 +1,4 @@
+use leaner::javascript_heap_certificate;
 use leaner::{CompileOptions, NumberMode, compile_javascript, compile_javascript_heap};
 use std::fs;
 use std::process::Command;
@@ -89,7 +90,86 @@ fn heap_mode_keeps_compatibility_and_certificate_contracts_distinct() {
         .args(["--certify", "--heap", "-"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("JS_CERTIFICATE"));
+}
+
+#[test]
+fn checked_heap_examples_bind_the_complete_source_and_actual_entry() {
+    for (name, namespace) in [
+        ("update", "CertifiedUpdate"),
+        ("twice", "CertifiedClosure"),
+        ("compute", "CertifiedDivision"),
+        ("negate", "CertifiedNegate"),
+    ] {
+        let opts = CompileOptions {
+            namespace: namespace.into(),
+            ..Default::default()
+        };
+        let source = fs::read_to_string(format!("examples/javascript/{name}.js")).unwrap();
+        let proof = javascript_heap_certificate(&source, &opts).unwrap();
+        assert_eq!(
+            proof,
+            fs::read_to_string(format!("examples/javascript/{namespace}.lean")).unwrap()
+        );
+        let plain = compile_javascript_heap(&source, &opts).unwrap();
+        let body = plain
+            .split_once("\n\n")
+            .unwrap()
+            .1
+            .rsplit_once("\nend ")
+            .unwrap()
+            .0;
+        assert!(proof.contains(body));
+        for changed in [
+            source.replace("export ", "export /* changed */ "),
+            source.replace('\n', "\r\n"),
+            format!("{source};"),
+        ] {
+            assert_eq!(
+                javascript_heap_certificate(&changed, &opts).unwrap_err()[0].code,
+                "JS_CERTIFICATE"
+            );
+        }
+    }
+    for (token, expected) in [
+        ("+", "add"),
+        ("-", "sub"),
+        ("*", "mul"),
+        ("/", "div"),
+        ("%", "rem"),
+    ] {
+        let source = format!("export function compute(a, b) {{\n    return a {token} b;\n}}\n");
+        let proof = javascript_heap_certificate(&source, &Default::default()).unwrap();
+        assert!(proof.contains(&format!(".{expected} ts_program «compute»")));
+        assert_eq!(
+            proof.contains("theorem compute_zero"),
+            matches!(token, "/" | "%")
+        );
+    }
+}
+
+#[test]
+fn a_heap_certificate_failure_cannot_publish_unverified_source() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("Previous.lean");
+    fs::write(&file, "previous").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_leaner"))
+        .args([
+            "--heap",
+            "--certify",
+            "--json",
+            "examples/javascript/update.js",
+            "-o",
+        ])
+        .arg(&file)
+        .env("LEAN", root.path().join("missing-lean"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("CLI_LEAN"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "previous");
 }
 
 #[test]

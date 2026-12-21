@@ -751,6 +751,32 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   }
 });
 
+test('heap certificates reject edited bytes, instructions, alias reads, source spans and answers', t => {
+  const read = name => readFileSync(new URL('../examples/javascript/' + name + '.lean', import.meta.url), 'utf8');
+  const update = read('CertifiedUpdate');
+  const division = read('CertifiedDivision');
+  const closure = read('CertifiedClosure');
+  const negate = read('CertifiedNegate');
+  if (verify(t, update) === null) return;
+  // Even returning the other reference to the same object changes the
+  // actual generated program and must invalidate this witness.
+  checkMutations([
+    [update, '101, 120, 112, 111', '100, 120, 112, 111'],
+    [update, '.read "alias"', '.read "box"'],
+    [update, 'some (0, 7, 138)', 'some (0, 6, 138)'],
+  ]);
+  checkMutations([
+    [update, 'box = { value: start }', 'box = { value: delta }'],
+    [update, '.entry ts_program "update" args', '.entry ts_program "update" []'],
+    [update, 'start + delta', 'start - delta'],
+  ]);
+  checkMutations([
+    [closure, '.read "bump"', '.read "n"'],
+    [negate, '.logicalNot', '.typeOf'],
+    [division, '.binary .div', '.binary .rem'],
+  ]);
+});
+
 function checkMutations(mutations) {
   const imports = new Set();
   const cases = [];

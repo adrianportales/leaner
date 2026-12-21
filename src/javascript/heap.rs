@@ -1,6 +1,7 @@
 //! Strict ECMAScript lowering for Leaner.Source.Heap. Control flow uses
 //! absolute instruction indices. Every abrupt transfer also knows how many
 //! lexical scopes, iterator records and exception frames it crosses.
+mod certificate;
 mod classes;
 pub(super) mod declarations;
 mod expressions;
@@ -294,8 +295,18 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 }
 
-pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> {
+pub(crate) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> Result<String> {
     let exports = exports(root)?;
+    let proof = if certify {
+        Some(certificate::certificate(source).ok_or_else(|| {
+            root.reject(
+                "JS_CERTIFICATE",
+                "The exact module bytes are outside the certified heap grammars.",
+            )
+        })?)
+    } else {
+        None
+    };
     let mut jobs = vec![Job {
         node: root,
         source: None,
@@ -326,6 +337,7 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
         } else {
             ""
         },
+        proof.as_deref(),
     ))
 }
 
@@ -423,7 +435,7 @@ pub(super) fn linked(
         records.join(",\n      ")
     );
     Ok(assemble(
-        namespace, &identity, &bodies, exports, &sources, &plan,
+        namespace, &identity, &bodies, exports, &sources, &plan, None,
     ))
 }
 
@@ -434,8 +446,13 @@ fn assemble(
     exports: &[(String, String)],
     sources: &str,
     plan: &str,
+    proof: Option<&str>,
 ) -> String {
-    let mut out = format!("import Leaner.Source.Heap\n\n{identity}\nnamespace {namespace}\n");
+    let mut out = String::from("import Leaner.Source.Heap\n");
+    if proof.is_some() {
+        out.push_str("import Leaner.Source.Heap.Certified\n");
+    }
+    writeln!(out, "\n{identity}\nnamespace {namespace}").unwrap();
     let pairs = exports
         .iter()
         .map(|(e, b)| format!("({}, {})", quote(e), quote(b)))
@@ -469,6 +486,9 @@ fn assemble(
     for (e, _) in exports {
         writeln!(out, "\ndef «{}» (args : List _root_.Leaner.Source.Value) : {heap}.State :=\n  {heap}.entry ts_program {} args",
             safe_name(e), quote(e)).unwrap();
+    }
+    if let Some(theorems) = proof {
+        out.push_str(theorems);
     }
     writeln!(out, "\nend {namespace}").unwrap();
     out

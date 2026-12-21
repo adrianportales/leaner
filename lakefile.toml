@@ -35,6 +35,7 @@ srcDir = "examples/javascript"
 roots = [
   "References", "ReferenceProofs",
   "Transfer", "TransferProofs",
+  "CertifiedUpdate", "CertifiedClosure", "CertifiedDivision", "CertifiedNegate",
   "Summation", "ChainedDivision",
   "Coalesce", "DefaultIfNull", "Guarded",
   "Iterative", "Triangle",
