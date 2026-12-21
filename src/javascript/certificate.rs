@@ -102,6 +102,33 @@ fn boolean(e: Node, a: &str, b: Option<&str>) -> Option<String> {
     }
 }
 
+// Direct equality admits every modeled primitive pair. Nested arithmetic
+// comparisons continue to use the BigInt expression checker.
+fn equality(text: &str, e: Node, entry: &str, a: &str, b: &str) -> Option<&'static str> {
+    let (left, right, op) = match e.kind() {
+        "BinaryExpression" => {
+            let op = match e.operator() {
+                "===" => "strictEq",
+                "!==" => "strictNe",
+                _ => return None,
+            };
+            (e.get("left"), e.get("right"), op)
+        }
+        "CallExpression" if ![entry, a, b].contains(&"Object") => {
+            if !text.trim_start_matches('(').starts_with("Object.is(") || text.contains(",)") {
+                return None;
+            }
+            let args = e.list("arguments");
+            let [x, y] = args.as_slice() else {
+                return None;
+            };
+            (*x, *y, "sameValue")
+        }
+        _ => return None,
+    };
+    (left.identifier().ok()? == a && right.identifier().ok()? == b).then_some(op)
+}
+
 fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration"
         || !source.is_ascii()
@@ -168,9 +195,21 @@ fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     let expr = text.strip_prefix("return")?;
     if !expr
         .bytes()
-        .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!?:&|".contains(&c))
+        .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!?:&|.,".contains(&c))
     {
         return None;
+    }
+    if let Some(b) = b
+        && let Some(op) = equality(expr, expression, name, a, b)
+    {
+        return Some(witness(
+            "Equality",
+            source,
+            name,
+            "Equality.Correct",
+            &format!(" \"{a}\" \"{b}\" .{op}"),
+            "Equality.certify (by decide) rfl",
+        ));
     }
     // Preserve the BigInt certificate for an ambiguous two-input projection.
     if let Some(second) = b

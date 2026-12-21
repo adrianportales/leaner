@@ -11,6 +11,9 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Same.same_correct, `Same.same),
+    (`Strict.strict_correct, `Strict.strict),
+    (`JavaScriptProofs.comparisons_differ, `Same.same),
     (`Revenue.revenue_correct, `Revenue.revenue),
     (`JavaScriptProofs.revenue, `Revenue.revenue),
     (`Access.allowed_correct, `Access.allowed),

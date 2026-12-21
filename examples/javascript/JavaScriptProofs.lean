@@ -9,12 +9,24 @@ import Safe
 import Budget
 import Access
 import Revenue
+import Same
+import Strict
 
 /-! Properties of the actual compiled functions. The certificates in the
-imports also classify source traces for negate, grant, compute42, total, quotient, affordable, allowed and revenue. -/
+imports also classify source traces for the exact-byte examples. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+/-- These two comparisons disagree exactly on a pair of NaNs or
+oppositely signed zeros, for all pairs of modeled primitives. -/
+theorem comparisons_differ (a b : Value) :
+    (∃ r s, Local.Observes (Same.same [a,b]) [.returned (.bool r)] ∧
+      Local.Observes (Strict.strict [a,b]) [.returned (.bool s)] ∧ r ≠ s) ↔
+      (a = .number .nan ∧ b = .number .nan) ∨
+      (a = .number .zero ∧ b = .number .negZero) ∨
+      (a = .number .negZero ∧ b = .number .zero) :=
+  Same.same_correct.differ Strict.strict_correct a b
 
 theorem revenue (price count : Int) (ys : List Local.Event) :
     Local.Observes (Revenue.revenue [.bigint price, .bigint count]) ys ↔

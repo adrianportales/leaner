@@ -32,4 +32,4 @@ srcDir = "examples/vscode"
 [[lean_lib]]
 name = "JavaScriptProofs"
 srcDir = "examples/javascript"
-roots = ["Access", "Revenue", "Grant", "Negate", "FormulaExample", "Pricing", "Safe", "Budget", "Factorial", "Positive", "PositiveProof", "JavaScriptProofs"]
+roots = ["Access", "Same", "Strict", "Revenue", "Grant", "Negate", "FormulaExample", "Pricing", "Safe", "Budget", "Factorial", "Positive", "PositiveProof", "JavaScriptProofs"]

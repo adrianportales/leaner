@@ -107,6 +107,8 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
     for (stem, name) in [
         ("access", "Access"),
         ("revenue", "Revenue"),
+        ("same", "Same"),
+        ("strict", "Strict"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
         ("negate", "Negate"),
@@ -391,5 +393,32 @@ fn binding_patterns_reject_rest_nested_heaps_and_inherited_values() {
         let source = format!("export function f(x) {{ {body} }}");
         let errors = compile_javascript(&source, &CompileOptions::default()).unwrap_err();
         assert_eq!(errors[0].code, "JS_UNSUPPORTED", "{source} {errors:?}");
+    }
+}
+
+#[test]
+fn primitive_equality_checks_both_parameters_and_the_intrinsic_binding() {
+    let options = CompileOptions::default();
+    for (body, op) in [
+        ("((left)) === (right)", "strictEq"),
+        ("left !== right", "strictNe"),
+        ("Object . is((left), right)", "sameValue"),
+    ] {
+        let src = format!("export function compare(left,right) {{ return {body}; }}");
+        let proof = leaner::javascript_certificate(&src, &options).unwrap();
+        assert!(proof.contains("Equality.Correct"));
+        assert!(proof.contains(&format!(" \"right\" .{op}")));
+    }
+    for src in [
+        "export function Object(a,b){return Object.is(a,b);}",
+        "export function f(a,Object){return Object.is(a,Object);}",
+        "export function f(a,b){return Object.is(a,a);}",
+        "export function f(a,b){return Object.is(b,a);}",
+        "export function f(a,b){return Object.is(a,b,);}",
+        "export function f(a,b){return (Object.is)(a,b);}",
+        "export function f(a,b){return Object.is(a,b,1n / 0n);}",
+    ] {
+        let error = leaner::javascript_certificate(src, &options).unwrap_err();
+        assert_eq!(error[0].code, "JS_CERTIFICATE");
     }
 }
