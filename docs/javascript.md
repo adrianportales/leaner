@@ -82,6 +82,13 @@ with the compiled function for every list of primitive arguments.
 The [difference example](../examples/javascript/difference.js) proves
 that `(x + 2) - x` returns 2 for integer Numbers when both `x` and
 `x + 2` are in the safe range. At `x = 9007199254740991` the result is 1.
+The [guarded division](../examples/javascript/guarded.js) proof shows that
+short-circuiting avoids dividing by zero and agrees on BigInts with the
+[conditional](../examples/javascript/safe.js). For all primitive pairs,
+[nullish coalescing](../examples/javascript/coalesce.js) agrees with the
+[loose null test](../examples/javascript/defaultIfNull.js). Both preserve
+zero, false and the empty string.
+
 For checked byte claims compare the bytes against the actual
 deployment input. The file hash alone cannot authenticate that input.
 
@@ -122,7 +129,9 @@ grammar. The following are the main certificate forms.
 | One direct query using `Number.isNaN`, `isFinite`, `isInteger` or `isSafeInteger` on `Number`, or `Boolean(x)`, `typeof x`, `void x`, `!x`, `!!x` | One modeled primitive |
 | `Object.is(x,y)`, `x === y`, `x !== y` in parameter order | Two modeled primitives |
 | Arithmetic with parameters, unsigned decimal integer Number or BigInt literals, parentheses, `+`, `-`, `*`, `/` and `%` | One or two parameters, arbitrary modeled primitive arguments including omitted and surplus values |
-| One comparison of arithmetic expressions, optionally selecting two arithmetic results with `?:` | Two BigInts |
+| Nested comparisons, arithmetic, `!`, `&&`, `\|\|`, `??`, `?:`, Boolean, null, undefined, NaN and Infinity | One or two parameters and arbitrary modeled primitive arguments |
+| One comparison of BigInt arithmetic expressions, optionally selecting two arithmetic results with `?:` | Additional specialization for two BigInts |
+| A `while (n > 0n)` loop with an unsigned BigInt seed, accumulator update and unit decrement | A BigInt counter, with termination and cost bounds for the worked factorial |
 | One local `const` arithmetic initializer and a return using that binding | Two BigInts |
 | An `if` comparison with a return in each arm, or an early return followed by a final return | Two BigInts |
 | A direct call with two arithmetic arguments to one private arithmetic helper in the same module | Two BigInts |
@@ -138,7 +147,13 @@ The canonical [negation](../examples/javascript/negate.js),
 dedicated grammars. More specific checkers take precedence. For general
 arithmetic that also fits the two-BigInt grammar, `f_correct` is the
 BigInt theorem and `f_arithmetic_correct` covers the primitive domain.
-Lean checks the proposed binary64 words against the decimal source digits.
+Where Boolean or BigInt predicate checks also fit the conditional grammar,
+`f_conditional_correct` covers all modeled primitives. Lean checks the
+proposed binary64 words against the decimal source digits. The
+[iterative factorial](../examples/javascript/iterative.js) proof connects
+the checked source to the [recursive implementation](../examples/javascript/factorial.js).
+The [triangular sum](../examples/javascript/triangle.js) proof gives a
+closed form and handles nonpositive inputs separately.
 Read the actual theorem type.
 A proof about BigInts says nothing about a caller passing Numbers to a
 BigInt operation. The [factorial](../examples/javascript/factorial.js)
@@ -154,24 +169,34 @@ generated programs and retain the ordinary compiler trust assumption.
 - Positional and rest parameters, default expressions, missing arguments,
   evaluated extra arguments and read-only access to the strict unmapped
   `arguments` object in ordinary functions. `var` hoisting, lexical `let`
-  and `const` scope, the
-  temporal dead zone, flat binding patterns, defaults and elisions.
+  and `const` scope, the temporal dead zone, flat binding patterns,
+  defaults and elisions.
 - Sequences, conditional expressions, short-circuit operators, numeric,
   comparison, bitwise and assignment operators, updates and template
-  substitutions. Number powers currently require literal exponents
-  −1, 0, 1 or 2. BigInt powers require signed BigInt literal exponents.
+  substitutions. Exponentiation accepts dynamic exponents. Mixing numeric
+  types throws and a negative BigInt exponent throws a RangeError.
 - Blocks, `if`, `switch` with fallthrough, `while`, `do`, `for`, `for...of`
-  on supported arrays and strings, labelled breaks and continues, return,
+  on supported arrays and strings, `for...in` over supported own
+  enumerable keys, labelled breaks and continues, return,
   throwing primitives, binding-free catch and `finally`. The machine
   distinguishes ReferenceError, TypeError, RangeError, SyntaxError and URIError.
-- Local dense arrays and flat plain records with primitive fields. The
-  compiler stores fixed properties in separate hidden cells and rest
-  elements in private arrays. It supports reads,
-  writes to existing fields, numeric array indices when statically safe,
-  `at`, `join`, `toString`, `includes`, `indexOf` and `lastIndexOf`.
-  `Array.isArray`, `Object.hasOwn` and compact one-argument `JSON.stringify`
-  work on supported inputs. Enumeration respects numeric key order,
-  insertion order and duplicate overwrites.
+- Dense arrays and flat plain records with primitive fields. Fixed
+  properties use separate hidden cells. Resizable arrays use private
+  storage. Supported operations include reads, writes to existing fields,
+  numeric array indices when statically safe, `at`, `join`, `toString`,
+  `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `with`, `reverse`,
+  `sort` with the default order, `fill`, `copyWithin`, `push`, `pop`,
+  `shift`, `unshift`, `splice`, `toReversed`, `toSorted` and `toSpliced`.
+  `for...of` checks the live length at each step.
+- Inline synchronous callbacks for `map`, `filter`, `forEach`, `reduce`,
+  `reduceRight`, `every`, `some`, `find`, `findLast`, `findIndex` and
+  `findLastIndex`. Callbacks may change captured variables. They receive
+  the live array, while the method saves its starting length. The dense
+  model rejects `map` on resizable arrays that could leave holes.
+- Array and call spread over supported iterables, `Array.from`,
+  `Array.of`, `Array.isArray`, `Object.hasOwn`, `Object.keys`,
+  `Object.values` and compact one-argument `JSON.stringify`. Enumeration
+  respects numeric key order, insertion order and duplicate overwrites.
 - Fixed typed arrays initialized with a dense literal, no arguments, or
   an integer length literal from 0 to 1,024. All twelve element types use
   explicit conversions, including Float16 and BigInt64. Numeric writes
@@ -181,13 +206,14 @@ generated programs and retain the ordinary compiler trust assumption.
 - Boolean, Number, BigInt and String conversion, `Object.is`, Number tests
   and constants, global `isNaN` and `isFinite`, numeric prefix parsers,
   BigInt narrowing at literal widths up to 65,536, and the four global
-  URI encoders and decoders. Math includes constants, `abs`, `sign`,
-  `trunc`, `floor`, `ceil`, `round`, `clz32`, `imul`, `min`, `max`,
-  `fround`, `f16round`, `sqrt` and restricted `pow`.
+  URI encoders and decoders. Math covers all deterministic functions
+  in this edition including `hypot`, `pow`, `f16round` and `atan2`.
+  The model has no random source.
 - Primitive property access and optional chaining on supported bases.
   Strings support code units and code points, `length`, `at`, character
   access, `slice`, `substring`, prefix, suffix and substring searches,
-  trimming, well-formedness and repair, concatenation, string replacement
+  trimming, well-formedness and repair, concatenation, string `split`,
+  string replacement
   and substitution patterns. Unicode 16.0 default casing and normalization
   cover `toUpperCase`, `toLowerCase` and all four forms of `normalize`.
   The [casing](../test/javascript/generate-casing.mjs) and
@@ -196,11 +222,16 @@ generated programs and retain the ordinary compiler trust assumption.
   counts of magnitude at most 65,536. Formatting includes primitive
   `toString`, `valueOf`, `toFixed`, `toExponential` and `toPrecision`.
 - A fresh regular expression literal used for a single `.test` call,
-  with flags drawn from `dgms`. The automaton supports character classes,
-  groups, alternatives, anchors, word boundaries and quantifiers. Limits
+  with flags drawn from `dgimsuvy`. The automaton supports character
+  classes, groups, alternatives, anchors, word boundaries, repetition,
+  code point matching, case folding and Unicode set operations. Limits
   include 4,096 UTF-16 pattern units, 64 nested groups, 512 instructions
   and an expansion budget of 2,048. Lookaround, backreferences, Unicode
-  mode, case-insensitive matching and reused stateful patterns are excluded.
+  property escapes, string-set members and reused stateful patterns
+  are excluded. The [regex replay](../test/javascript/regexp.mjs) tests
+  three differences with Node 22.16.0 separately. For example, the model
+  matches `"A"` against `/[a&&A]/iv` because both operands undergo
+  [case folding before intersection](https://tc39.es/ecma262/2025/multipage/text-processing.html#sec-compiletocharset).
 
 The model assumes unmodified intrinsics and prototypes, primitive inputs
 and sufficient memory and time. It does not reproduce engine resource
@@ -212,6 +243,17 @@ permits approximations in specified cases. Nondecimal formatting selects
 For example, `(0.1).toString(12)` gives `0.124972497249724b` here and
 `0.124972497249725` on Node 22.16.0. Do not infer identical formatting
 on every engine from a proof against this runtime.
+
+Some [Math operations](https://tc39.es/ecma262/2025/multipage/numbers-and-dates.html#sec-math-object)
+allow implementation approximations. The integer algorithms here can
+differ from a particular engine. For example, `0.5 ** -0.5` gives
+`1.4142135623730951` here and `1.414213562373095` in Node 22.16.0.
+Rounding over all binary64 inputs remains unproved. The
+[power](../test/javascript/power.mjs),
+[elementary](../test/javascript/elementary.mjs) and
+[trigonometric](../test/javascript/trig.mjs) replays record exact
+matches and nearby results separately. Check a proof's sensitivity to
+such differences before using it with a particular engine.
 
 ## Linked modules and TypeScript emit
 
@@ -248,6 +290,7 @@ output digests. TypeScript erasure remains a separate proof obligation.
 npm run test:javascript
 npm run test:test262
 node test/javascript/differential.mjs 20261221
+node test/javascript/regexp.mjs
 ```
 
 The [differential runner](../test/javascript/differential.mjs) executes
