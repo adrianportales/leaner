@@ -1,4 +1,5 @@
 import Leaner.Source.Heap.Iterator
+import Leaner.Source.Heap.Arguments
 
 /-!
 The internal methods preserve the original receiver across prototype
@@ -58,7 +59,7 @@ private def defineOwn (id : Nat) (k : Key) (d : Descriptor) : Eval Bool := do
       let second ← toNumber v
       let n ← checked (checkArrayLength first second)
       return ← editStore (·.define id k { d with value := some (.nat n) })
-  editStore (·.define id k d)
+  Arguments.defineOwn id k d
 
 private def getOwn (id : Nat) (k : Key) : Eval (Option Property) := do
   if let some binding ← exportBinding id k then
@@ -67,7 +68,7 @@ private def getOwn (id : Nat) (k : Key) : Eval (Option Property) := do
     let v ← p.read
     if v == .undefined then return none
     return some (.data v true true true)
-  return (← world).store.getOwn id k
+  Arguments.getOwn id k
 
 private def ownKeys (id : Nat) : Eval (List Key) := do
   let regular := (← world).store.ownKeys id
@@ -82,7 +83,7 @@ private def ownKeys (id : Nat) : Eval (List Key) := do
 private def read (id : Nat) (k : Key) (receiver : Val) : Eval Val := do
   if let some binding ← exportBinding id k then return ← checked ((← world).cells.readAt binding)
   if let some p ← numeric id k then return ← p.read
-  match (← world).store.getOwn id k with
+  match ← Arguments.getOwn id k with
   | some (.data v ..) => return v
   | some (.accessor (some getter) ..) => call (.obj getter) receiver
   | some (.accessor none ..) => return .undefined
@@ -105,6 +106,8 @@ private def assign (id : Nat) (k : Key) (v receiver : Val) : Eval Bool := do
       return true
     if !(← p.valid) then return true
   else
+    Arguments.beforeSet id k v receiver
+    -- OrdinarySet only needs the attributes of a data property here.
     match (← world).store.getOwn id k with
     | some (.accessor _ (some setter) ..) =>
       discard <| call (.obj setter) receiver [v]
@@ -123,7 +126,7 @@ private def assign (id : Nat) (k : Key) (v receiver : Val) : Eval Bool := do
 private def remove (id : Nat) (k : Key) : Eval Bool := do
   if (← exportBinding id k).isSome then return false
   if let some p ← numeric id k then return !(← p.valid)
-  editStore (·.delete id k)
+  Arguments.remove id k
 
 private def setPrototype (id : Nat) (parent : Option Nat) : Eval Bool := do
   if some id == (← world).proto "Object" then return parent.isNone
