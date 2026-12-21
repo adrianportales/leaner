@@ -7,6 +7,7 @@ is represented separately by the environment. Lean equality preserves the
 sign of zero and identifies NaNs, so it is distinct from JS strict equality. -/
 inductive Value where
   | undefined
+  | null
   | bool (b : Bool)
   | bigint (i : Int)
   | number (x : JS.Number)
@@ -19,8 +20,12 @@ inductive Fault where
   | rangeError
   deriving Repr, DecidableEq
 
+def Value.nullish : Value → Bool
+  | .undefined | .null => true
+  | _ => false
+
 def Value.truthy : Value → Bool
-  | .undefined => false
+  | .undefined | .null => false
   | .bool b => b
   | .bigint i => decide (i ≠ 0)
   | .number x => !x.isNaN && !x.isZero

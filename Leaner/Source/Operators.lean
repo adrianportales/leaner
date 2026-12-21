@@ -1,11 +1,16 @@
 import Leaner.Source.Value
 
-/-! Binary operators on the primitive fragment. No operand can invoke user
+/-! Operators on the primitive fragment. No operand can invoke user
 code or select string concatenation. Operand evaluation belongs to the caller. -/
 namespace Leaner.Source
 
+inductive UnaryOp where
+  | plus | minus | bitNot | inc | dec | voidOp
+  deriving Repr, DecidableEq
+
 inductive BinOp where
-  | add | sub | mul | div | rem | strictEq | lt | le | bitOr | ushr
+  | add | sub | mul | div | rem | strictEq | eq | lt | le | gt | ge
+  | bitAnd | bitOr | bitXor | shl | shr | ushr
   deriving Repr, DecidableEq
 
 def Value.strictEq (l r : Value) : Bool :=
@@ -19,9 +24,40 @@ private inductive Numeric where
 
 private def toNumeric : Value → Numeric
   | .undefined => .number .nan
+  | .null => .number .zero
   | .bool b => .number (if b then JS.Number.ofNat 1 else JS.Number.zero)
   | .bigint i => .bigint i
   | .number x => .number x
+
+/-- ECMA-262 §7.2.13 on primitive values without strings or symbols.
+Null and undefined form a distinct equivalence class. Compare mixed
+numeric operands exactly, including fractional Numbers and both zeros. -/
+def Value.looseEq (l r : Value) : Bool :=
+  if l.nullish || r.nullish then l.nullish && r.nullish
+  else
+    match toNumeric l, toNumeric r with
+    | .number x, .number y => x.strictEq y
+    | .bigint x, .bigint y => decide (x = y)
+    | .number (.finite s m), .bigint i | .bigint i, .number (.finite s m) =>
+      decide (JS.Number.signed s (JS.Number.units m.val) = i * (JS.Number.scale : Int))
+    | _, _ => false
+
+/-- The update operators compute the new value only. The surrounding
+assignment writes it back when the old result is discarded. Unary plus
+uses ToNumber, so applying it to a BigInt throws. -/
+def unary (op : UnaryOp) (x : Value) : Except Fault Value :=
+  match op, toNumeric x with
+  | .voidOp, _ => .ok .undefined
+  | .plus, .number n => .ok (.number n)
+  | .plus, .bigint _ => .error .typeError
+  | .minus, .number n => .ok (.number n.neg)
+  | .minus, .bigint i => .ok (.bigint (-i))
+  | .bitNot, .number n => .ok (.number n.bitNot)
+  | .bitNot, .bigint i => .ok (.bigint (~~~i))
+  | .inc, .number n => .ok (.number (n.add (.ofNat 1)))
+  | .inc, .bigint i => .ok (.bigint (i + 1))
+  | .dec, .number n => .ok (.number (n.sub (.ofNat 1)))
+  | .dec, .bigint i => .ok (.bigint (i - 1))
 
 /-- BigInt uses unbounded two's complement. The bits of `-x - 1` are
 the complement of those of `x`. For mixed signs clear the bits of the
@@ -30,6 +66,20 @@ def BigInt.bitOr : Int → Int → Int
   | .ofNat x, .ofNat y => .ofNat (x ||| y)
   | .negSucc x, .negSucc y => .negSucc (x &&& y)
   | .negSucc x, .ofNat y | .ofNat y, .negSucc x => .negSucc (x ^^^ (x &&& y))
+
+def BigInt.bitAnd (x y : Int) : Int := ~~~(bitOr (~~~x) (~~~y))
+
+def BigInt.bitXor : Int → Int → Int
+  | .ofNat x, .ofNat y | .negSucc x, .negSucc y => .ofNat (x ^^^ y)
+  | .negSucc x, .ofNat y | .ofNat x, .negSucc y => .negSucc (x ^^^ y)
+
+/-- Negative counts reverse the direction. Arithmetic right shift uses
+floor division, distinct from truncation in BigInt division. -/
+def BigInt.shl (x y : Int) : Int :=
+  if y < 0 then x >>> (-y).toNat
+  else if x = 0 then 0 else x * 2 ^ y.toNat
+
+def BigInt.shr (x y : Int) : Int := shl x (-y)
 
 def BigInt.bit (i : Nat) : Int → Bool
   | .ofNat x => x.testBit i
@@ -42,6 +92,24 @@ theorem BigInt.bit_bitOr (x y : Int) (i : Nat) :
   all_goals
     rename_i a b
     cases a.testBit i <;> cases b.testBit i <;> rfl
+
+theorem BigInt.bit_not (x : Int) (i : Nat) : bit i (~~~x) = !(bit i x) := by
+  cases x <;> simp [bit, Int.not, Complement.complement]
+
+theorem BigInt.bit_bitAnd (x y : Int) (i : Nat) :
+    bit i (bitAnd x y) = (bit i x && bit i y) := by
+  simp [bitAnd, bit_not, bit_bitOr]
+
+theorem BigInt.bit_bitXor (x y : Int) (i : Nat) :
+    bit i (bitXor x y) = (bit i x ^^ bit i y) := by
+  cases x <;> cases y <;> simp only [bit, bitXor, Nat.testBit_xor]
+  all_goals
+    rename_i a b
+    cases a.testBit i <;> cases b.testBit i <;> rfl
+
+theorem BigInt.shl_exact (x y : Int) :
+    shl x y = if y < 0 then x / (2 ^ (-y).toNat : Int) else x * 2 ^ y.toNat := by
+  by_cases h : x = 0 <;> simp [shl, Int.shiftRight_eq_div_pow, Int.natCast_pow, h]
 
 private def arithmetic (op : BigInt.Op) : Numeric → Numeric → Except Fault Value
   | .bigint x, .bigint y =>
@@ -71,21 +139,30 @@ private def less : Numeric → Numeric → Option Bool
   | .bigint i, .number (.finite s m) =>
     some (decide (i * (JS.Number.scale : Int) < JS.Number.signed s (JS.Number.units m.val)))
 
+private def bitwise (num : JS.Number → JS.Number → JS.Number) (big : Int → Int → Int) :
+    Numeric → Numeric → Except Fault Value
+  | .number x, .number y => .ok (.number (num x y))
+  | .bigint x, .bigint y => .ok (.bigint (big x y))
+  | _, _ => .error .typeError
+
 def binary (op : BinOp) (l r : Value) : Except Fault Value :=
   match op with
   | .strictEq => .ok (.bool (l.strictEq r))
+  | .eq => .ok (.bool (l.looseEq r))
   | .lt => .ok (.bool ((less (toNumeric l) (toNumeric r)) == some true))
   | .le => .ok (.bool ((less (toNumeric r) (toNumeric l)) == some false))
+  | .gt => .ok (.bool ((less (toNumeric r) (toNumeric l)) == some true))
+  | .ge => .ok (.bool ((less (toNumeric l) (toNumeric r)) == some false))
   | .add => arithmetic .add (toNumeric l) (toNumeric r)
   | .sub => arithmetic .sub (toNumeric l) (toNumeric r)
   | .mul => arithmetic .mul (toNumeric l) (toNumeric r)
   | .div => arithmetic .div (toNumeric l) (toNumeric r)
   | .rem => arithmetic .rem (toNumeric l) (toNumeric r)
-  | .bitOr =>
-    match toNumeric l, toNumeric r with
-    | .number x, .number y => .ok (.number (x.bitOr y))
-    | .bigint x, .bigint y => .ok (.bigint (BigInt.bitOr x y))
-    | _, _ => .error .typeError
+  | .bitOr => bitwise JS.Number.bitOr BigInt.bitOr (toNumeric l) (toNumeric r)
+  | .bitAnd => bitwise JS.Number.bitAnd BigInt.bitAnd (toNumeric l) (toNumeric r)
+  | .bitXor => bitwise JS.Number.bitXor BigInt.bitXor (toNumeric l) (toNumeric r)
+  | .shl => bitwise JS.Number.shl BigInt.shl (toNumeric l) (toNumeric r)
+  | .shr => bitwise JS.Number.shr BigInt.shr (toNumeric l) (toNumeric r)
   | .ushr =>
     match toNumeric l, toNumeric r with
     | .number x, .number y => .ok (.number (x.ushr y))
@@ -113,8 +190,23 @@ theorem Value.strictEq_self (x : Value) : x.strictEq x = false ↔ x = .number .
   | number n => cases n <;> simp [strictEq, JS.Number.strictEq, JS.Number.sameValue, JS.Number.isNaN]
   | _ => simp [strictEq]
 
+theorem Value.looseEq_null (x : Value) :
+    x.looseEq .null = x.nullish ∧ x.looseEq .undefined = x.nullish := by
+  cases x <;> exact ⟨rfl, rfl⟩
+
+theorem mixed_eq_finite (s : Bool) (m : Fin 0x7ff0000000000000) (i : Int) :
+    let n := Value.number (.finite s m)
+    let same := JS.Number.signed s (JS.Number.units m.val) = i * (JS.Number.scale : Int)
+    (binary .eq n (.bigint i) = .ok (.bool true) ↔ same) ∧
+    (binary .eq (.bigint i) n = .ok (.bool true) ↔ same) := by
+  simp [binary, Value.looseEq, Value.nullish, toNumeric]
+
+theorem reverse_order (x y : Value) :
+    binary .gt x y = binary .lt y x ∧ binary .ge x y = binary .le y x := ⟨rfl, rfl⟩
+
 theorem mixed_arithmetic_throws (op : BinOp) (i : Int) (x : JS.Number)
-    (hne : op ≠ .strictEq) (hlt : op ≠ .lt) (hle : op ≠ .le) :
+    (hne : op ≠ .strictEq) (hlt : op ≠ .lt) (hle : op ≠ .le)
+    (heq : op ≠ .eq) (hgt : op ≠ .gt) (hge : op ≠ .ge) :
     binary op (.bigint i) (.number x) = .error .typeError ∧
     binary op (.number x) (.bigint i) = .error .typeError := by
   cases op <;> first | contradiction | exact ⟨rfl, rfl⟩
@@ -163,6 +255,27 @@ example : binary .strictEq (.bool false) (.bigint 0) = .ok (.bool false) := by r
 example : binary .div (.bool true) (.bool false) = .ok (.number JS.Number.posInf) := by rfl
 example : binary .div (.bigint 1) (.bigint 0) = .error .rangeError := by rfl
 example : binary .add .undefined (.number JS.Number.zero) = .ok (.number .nan) := by rfl
+
+example : binary .eq .null .undefined = .ok (.bool true) := rfl
+example : binary .strictEq .null .undefined = .ok (.bool false) := rfl
+example : binary .eq .null (.number .zero) = .ok (.bool false) := rfl
+example : binary .ge .null (.number .zero) = .ok (.bool true) := rfl
+example : binary .ge .undefined .null = .ok (.bool false) := rfl
+example : binary .eq (.bool true) (.bigint 1) = .ok (.bool true) := rfl
+example : binary .eq (.bigint 0) (.number .negZero) = .ok (.bool true) := rfl
+example : binary .eq (.bigint 9007199254740993) (.number (.ofInt 9007199254740992)) =
+    .ok (.bool false) := rfl
+example : unary .plus (.bigint 1) = .error .typeError := rfl
+example : unary .minus .null = .ok (.number .negZero) := rfl
+example : unary .inc (.bool true) = .ok (.number (.ofNat 2)) := rfl
+example : unary .dec (.bigint 0) = .ok (.bigint (-1)) := rfl
+example : unary .bitNot (.bigint 0) = .ok (.bigint (-1)) := rfl
+example : binary .shr (.bigint (-3)) (.bigint 1) = .ok (.bigint (-2)) := rfl
+example : binary .shl (.bigint 3) (.bigint (-1)) = .ok (.bigint 1) := rfl
+example : binary .shl (.number (.ofNat 1)) (.number (.ofNat 33)) =
+    .ok (.number (.ofNat 2)) := rfl
+example : binary .bitXor (.bigint (-3)) (.bigint 1) = .ok (.bigint (-4)) := rfl
+example : binary .bitAnd (.bigint (-3)) (.bigint 1) = .ok (.bigint 1) := rfl
 
 -- OR and unsigned shift use numeric coercion on each operand.
 example : binary .bitOr (.bool true) .undefined = .ok (.number (.ofInt 1)) := by rfl
