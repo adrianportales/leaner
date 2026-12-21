@@ -1,8 +1,9 @@
 import Leaner.Source.Heap.Binary.Buffer
+import Leaner.Source.Heap.Binary.Codecs
 import Leaner.Source.Heap.Binary.Methods
 
 /-!
-Synchronous binary data built-ins for one ECMA-262 2025 realm. Install
+Synchronous binary data built-ins including ECMA-262 2026 §23.3. Install
 after the Array intrinsics, including Array.prototype.toString and
 %ArrayIteratorPrototype%. Dispatch native names satisfying handles to run.
 
@@ -16,6 +17,7 @@ namespace Leaner.Source.Heap.Binary
 def setup : Realm.Setup Unit := do
   setupBuffers
   setupTyped typedMethods
+  Codecs.setup
 
 private def bufferName (name : String) : Bool :=
   name == "ArrayBuffer" || "ArrayBuffer.".toList.isPrefixOf name.toList ||
@@ -23,7 +25,7 @@ private def bufferName (name : String) : Bool :=
 
 def handles (name : String) : Bool :=
   bufferName name || name == "TypedArray" || "TypedArray.".toList.isPrefixOf name.toList ||
-  (constructors.lookup name).isSome
+  Codecs.handles name || (constructors.lookup name).isSome
 
 def run : Native := fun name receiver args newTarget => do
   if bufferName name then return ← runBuffers name receiver args newTarget
@@ -31,6 +33,7 @@ def run : Native := fun name receiver args newTarget => do
     let some ctor := newTarget | fault .typeError
     return ← createTyped kind args ctor
   if newTarget.isSome then fault .typeError
+  if Codecs.handles name then return ← Codecs.run name receiver args
   match name with
   | "TypedArray" => fault .typeError
   | "TypedArray.get @@species" => return receiver
