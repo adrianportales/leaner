@@ -4,9 +4,10 @@ import Grant
 import Negate
 import FormulaExample
 import Pricing
+import Safe
 
 /-! Properties of the actual compiled functions. The certificates in the
-imports also classify source traces for negate, grant, compute42 and total. -/
+imports also classify source traces for negate, grant, compute42, total and quotient. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
@@ -27,6 +28,19 @@ theorem total (a b : Int) (ys : List Local.Event) :
       ys = [.returned (.bigint (a + b * 2))] :=
   (Pricing.total_correct.2 ⟨a, b⟩).2 ys
 
+/-- The zero guard protects the division even when both arguments are zero. -/
+theorem quotient (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Safe.quotient [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (if b = 0 then 0 else a.tdiv b))] := by
+  rw [(Safe.quotient_correct.2 ⟨a, b⟩).2]
+  by_cases h : b = 0
+  · subst b
+    rfl
+  · simp [Local.Predicate.Body.eval, Local.Predicate.test, Local.Predicate.Op.apply,
+      Local.Predicate.fromInt, BigInt.Term.eval, BigInt.applyOp, Bind.bind, Except.bind,
+      Pure.pure, Except.pure, h]
+    <;> rfl
+
 /-- A branch-free calculation can still throw on a valid BigInt argument. -/
 theorem zero_divisor (a : Int) (ys : List Local.Event) :
     Local.Observes (FormulaExample.compute42 [.bigint a, .bigint 1]) ys ↔
@@ -42,7 +56,7 @@ theorem formula (a b : Int) (nonzero : b ≠ 1) (ys : List Local.Event) :
     Pure.pure, Except.pure, h, Local.bigIntEvent]
 
 /-- This proof applies to the generated recursive program. Its source
-translation is trusted, unlike the four independently parsed examples. -/
+translation is trusted, unlike the independently parsed examples. -/
 theorem factorial (n : Nat) (xs : List Local.Event) :
     Local.Observes (Factorial.fact [.bigint n]) xs ↔
       xs = [.returned (.bigint (Local.Calls.factorial n))] :=

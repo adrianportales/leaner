@@ -41,6 +41,34 @@ fn formula(e: Node) -> Option<(String, String)> {
     }
 }
 
+fn predicate(e: Node) -> Option<String> {
+    let cond = e.kind() == "ConditionalExpression";
+    let test = if cond { e.get("test") } else { e };
+    if test.kind() != "BinaryExpression" {
+        return None;
+    }
+    let op = match test.operator() {
+        "<" => "lt",
+        "<=" => "le",
+        ">" => "gt",
+        ">=" => "ge",
+        "===" => "strictEq",
+        "!==" => "strictNe",
+        "==" => "eq",
+        "!=" => "ne",
+        _ => return None,
+    };
+    let (_, x) = formula(test.get("left"))?;
+    let (_, y) = formula(test.get("right"))?;
+    if cond {
+        let (_, yes) = formula(e.get("consequent"))?;
+        let (_, no) = formula(e.get("alternate"))?;
+        Some(format!("(.choose .{op} {x} {y} {yes} {no})"))
+    } else {
+        Some(format!("(.compare .{op} {x} {y})"))
+    }
+}
+
 pub(super) fn propose(source: &str, name: &str, f: Node) -> Option<Witness> {
     canonical(source, name, f).or_else(|| infix(source, name, f))
 }
@@ -62,7 +90,10 @@ fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
     let expr = compact
         .strip_prefix(&format!("exportfunction{name}(a,b){{return"))?
         .strip_suffix(";}")?;
-    if !expr.bytes().all(|b| b"abn0123456789()+-*/%".contains(&b)) {
+    if !expr
+        .bytes()
+        .all(|b| b"abn0123456789()+-*/%<>=!?:".contains(&b))
+    {
         return None;
     }
     let body = f.get("body").list("body");
@@ -72,7 +103,18 @@ fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
     if stmt.kind() != "ReturnStatement" {
         return None;
     }
-    let (_, term) = formula(stmt.child("argument")?)?;
+    let expression = stmt.child("argument")?;
+    if let Some(body) = predicate(expression) {
+        return Some(witness(
+            "Predicate",
+            source,
+            name,
+            "Predicate.Correct",
+            &format!(" {body}"),
+            "Predicate.certify (by decide) rfl",
+        ));
+    }
+    let (_, term) = formula(expression)?;
     Some(witness(
         "Infix",
         source,

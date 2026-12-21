@@ -109,6 +109,7 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("formula", "FormulaExample"),
         ("negate", "Negate"),
         ("price", "Pricing"),
+        ("safe", "Safe"),
     ] {
         let options = CompileOptions {
             namespace: name.into(),
@@ -210,4 +211,45 @@ fn unsupported_object_semantics_never_collapse_to_primitive_bindings() {
         let errors = compile_javascript(&source, &CompileOptions::default()).unwrap_err();
         assert_eq!(errors[0].code, "JS_UNSUPPORTED", "{source}: {errors:?}");
     }
+}
+
+#[test]
+fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
+    let options = CompileOptions::default();
+    for op in ["<", ">", "<=", ">=", "===", "!==", "==", "!="] {
+        for (extra, tag) in [("", "compare"), (" ? a : a / b", "choose")] {
+            let source = format!("export function f(a,b) {{ return (a {op} b * 2n){extra}; }}");
+            let result = leaner::javascript_certificate(&source, &options).unwrap();
+            assert!(result.contains("Predicate.Correct"));
+            assert!(result.contains(&format!("(.{tag} ")));
+        }
+    }
+    for expr in [
+        "a == b == 1n",
+        "a && b",
+        "a ? 1n : b",
+        "a < b ? true : false",
+    ] {
+        let source = format!("export function f(a,b) {{ return {expr}; }}");
+        let diagnostics = leaner::javascript_certificate(&source, &options).unwrap_err();
+        assert_eq!(diagnostics[0].code, "JS_CERTIFICATE");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_noop_lean_command_cannot_publish_a_certificate() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = temp.path().join("Previous.lean");
+    fs::write(&output, "previous").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_leaner"))
+        .args(["--certify", "--json", "examples/javascript/price.js", "-o"])
+        .arg(&output)
+        .env("LEAN", "true")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("CLI_LEAN"));
+    assert_eq!(fs::read_to_string(output).unwrap(), "previous");
 }

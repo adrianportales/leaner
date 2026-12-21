@@ -43,8 +43,12 @@ const CERTIFIED: &[(&str, &str)] = modules![
     "Source",
 ];
 const EXACT: &[(&str, &str)] = modules!["Source/Local/Certified"];
-const FORMULA: &[(&str, &str)] = modules!["Source/Local/Formula"];
-const INFIX: &[(&str, &str)] = modules!["Source/Local/Infix"];
+// Each checker in this list uses the ones above it.
+const FORMULAS: &[(&str, &str)] = modules![
+    "Source/Local/Formula",
+    "Source/Local/Infix",
+    "Source/Local/Predicate",
+];
 
 pub enum Error {
     Environment(io::Error),
@@ -66,12 +70,11 @@ pub fn check(code: &str) -> Result<(), Error> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "lean".into());
     let mut lean = Command::new(&executable);
-    let dir;
+    let dir = tempfile::Builder::new()
+        .prefix("leaner-verify-")
+        .tempdir()?;
     if local || code.starts_with("import Leaner.Runtime.Number\n") {
         // Give every invocation a private search path, independent of previously built oleans.
-        dir = tempfile::Builder::new()
-            .prefix("leaner-verify-")
-            .tempdir()?;
         let target = dir.path().join("Leaner");
         let extra = if local { LOCAL } else { &[] };
         let proofs = if code.starts_with("import Leaner.Source.Local.") {
@@ -81,23 +84,12 @@ pub fn check(code: &str) -> Result<(), Error> {
         };
         let checker = match code.lines().next() {
             Some("import Leaner.Source.Local.Certified") => EXACT,
-            Some("import Leaner.Source.Local.Formula" | "import Leaner.Source.Local.Infix") => {
-                FORMULA
-            }
+            Some("import Leaner.Source.Local.Formula") => &FORMULAS[..1],
+            Some("import Leaner.Source.Local.Infix") => &FORMULAS[..2],
+            Some("import Leaner.Source.Local.Predicate") => FORMULAS,
             _ => &[],
         };
-        let infix = if code.starts_with("import Leaner.Source.Local.Infix\n") {
-            INFIX
-        } else {
-            &[]
-        };
-        for (module, text) in RUNTIME
-            .iter()
-            .chain(extra)
-            .chain(proofs)
-            .chain(checker)
-            .chain(infix)
-        {
+        for (module, text) in RUNTIME.iter().chain(extra).chain(proofs).chain(checker) {
             let source = target.join(format!("{module}.lean"));
             fs::create_dir_all(source.parent().unwrap())?;
             fs::write(&source, text)?;
@@ -106,11 +98,9 @@ pub fn check(code: &str) -> Result<(), Error> {
                 .env("LEAN_PATH", dir.path())
                 .arg("-R")
                 .arg(dir.path())
-                .arg("-o")
-                .arg(source.with_extension("olean"))
-                .arg(source)
+                .arg(&source)
                 .stdin(Stdio::null());
-            invoke(build, deadline, timeout)?;
+            check_module(build, &source.with_extension("olean"), deadline, timeout)?;
         }
         lean.env("LEAN_PATH", dir.path());
     }
@@ -120,7 +110,23 @@ pub fn check(code: &str) -> Result<(), Error> {
     input.write_all(code.as_bytes())?;
     input.rewind()?;
     lean.arg("--stdin").stdin(input);
-    invoke(lean, deadline, timeout)
+    check_module(lean, &dir.path().join("Generated.olean"), deadline, timeout)
+}
+
+fn check_module(
+    mut command: Command,
+    output: &std::path::Path,
+    deadline: Instant,
+    timeout: Duration,
+) -> Result<(), Error> {
+    command.arg("-o").arg(output);
+    invoke(command, deadline, timeout)?;
+    // A wrapper that silently exits successfully is not evidence of a
+    // completed Lean run. The destination is fresh for every invocation.
+    if !fs::metadata(output).is_ok_and(|f| f.is_file() && f.len() > 0) {
+        return Err(io::Error::other("Lean produced no compiled module.").into());
+    }
+    Ok(())
 }
 
 fn invoke(mut command: Command, deadline: Instant, timeout: Duration) -> Result<(), Error> {

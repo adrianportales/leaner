@@ -21,7 +21,7 @@
     "example:numbers": "cargo run --locked -- --verify --namespace Numbers examples/Numbers.ts -o examples/Numbers.lean",
     "example:vscode": "cargo run --locked -- --verify --namespace VSCode examples/vscode/uint.ts -o examples/vscode/VSCodeUInt.lean",
     "example": "npm run example:quota && npm run example:numbers && npm run example:vscode && lake build",
-    "verify": "npm test && npm run example:quota -- --check && npm run example:numbers -- --check && npm run example:vscode -- --check && lake build && lake build JavaScriptProofs && node test/audit-proofs.mjs"
+    "verify": "npm test && npm run example:quota -- --check && npm run example:numbers -- --check && npm run example:vscode -- --check && lake build && lake build JavaScriptProofs && lake env lean test/javascript-audit.lean && node test/audit-proofs.mjs"
   },
   "dependencies": {
     "acorn": "8.15.0",
