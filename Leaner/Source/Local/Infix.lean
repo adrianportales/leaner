@@ -12,7 +12,7 @@ private def horizontal (c : Char) := c == ' ' || c == '\t'
 
 private def space (c : Char) := horizontal c || c == '\r' || c == '\n'
 
-private def trim (xs : List Char) := xs.dropWhile space
+def trim (xs : List Char) := xs.dropWhile space
 
 private def startName (c : Char) := c.isAlpha || c == '_' || c == '$'
 
@@ -41,7 +41,7 @@ private def word (name : String) (xs : List Char) : Option (List Char) := do
 /-- Only ASCII tokens and whitespace are consumed. Each byte maps to its
 own character, so a non-ASCII byte can never stand in for an ASCII token.
 Retain line breaks after return so that the expression reader rejects them. -/
-private def header (bytes : List UInt8) (entry : String) : Option (List Char) := do
+def header (bytes : List UInt8) (entry : String) : Option (List Char) := do
   guard (validName entry)
   let chars := bytes.map (fun b => Char.ofNat b.toNat)
   let xs ← word "export" (trim chars)
@@ -56,7 +56,7 @@ private def header (bytes : List UInt8) (entry : String) : Option (List Char) :=
   let xs ← word "return" (trim xs)
   return xs.dropWhile horizontal
 
-private def complete : List Char → Bool
+def complete : List Char → Bool
   | ';' :: xs => match trim xs with
     | '}' :: rest => (trim rest).isEmpty
     | _ => false
@@ -136,7 +136,7 @@ private def chain (n : Nat) (p : Layer) (next : Reader) : Reader := fun xs => do
   extend p next n left rest
 
 /-- Recursive descent is needed only for parentheses. -/
-private def expression : Nat → Reader
+def expression : Nat → Reader
   | 0 => fun _ => none
   | n + 1 => chain (n + 1) .sum (chain (n + 1) .product (primary (expression n)))
 
@@ -199,7 +199,7 @@ private theorem chain_sound {n : Nat} {p : Layer} {next : Reader} (ih : Sound p.
   obtain ⟨⟨left, mid⟩, hl, h⟩ := h
   exact extend_sound ih _ (.promote (ih hl)) h
 
-private theorem expression_sound (fuel : Nat) : Sound (some .sum) (expression fuel) := by
+theorem expression_sound (fuel : Nat) : Sound (some .sum) (expression fuel) := by
   induction fuel with
   | zero =>
     intro xs t rest h
