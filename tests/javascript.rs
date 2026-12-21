@@ -105,6 +105,8 @@ fn module_mode_rejects_without_executing_or_overwriting_previous_output() {
 fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
     use leaner::javascript_certificate;
     for (stem, name) in [
+        ("sum", "Summation"),
+        ("divideBy", "ChainedDivision"),
         ("coalesce", "Coalesce"),
         ("defaultIfNull", "DefaultIfNull"),
         ("guarded", "Guarded"),
@@ -542,6 +544,45 @@ fn certificate_binders_keep_names_separate_from_literal_suffixes() {
         let src = format!("export function bill(x,y) {{ return {body}; }}");
         let error = leaner::javascript_certificate(&src, &opts).unwrap_err();
         assert_eq!(error[0].code, "JS_CERTIFICATE");
+    }
+}
+
+#[test]
+fn rest_fold_checks_the_iterable_item_and_accumulator() {
+    let opts = CompileOptions::default();
+    let body = "export function f(...xs){let a=12n;for(const x of xs){a+=x;}return a;}";
+    for (token, op) in [
+        ("+", "add"),
+        ("-", "sub"),
+        ("*", "mul"),
+        ("/", "div"),
+        ("%", "rem"),
+    ] {
+        for update in [format!("a{token}=x"), format!("a=(a{token}(x))")] {
+            let src = body.replace("a+=x", &update);
+            let code = leaner::javascript_certificate(&src, &opts).unwrap();
+            assert!(code.contains("Fold.Correct"));
+            assert!(code.contains(&format!("\"f\" \"xs\" \"a\" \"x\" 12 .{op}")));
+        }
+    }
+    for (from, to) in [
+        ("...xs", "xs"),
+        ("...xs", "n,...xs"),
+        ("of xs", "of arguments"),
+        ("const x", "let x"),
+        ("a+=x", "a-=a"),
+        ("a+=x", "a=x+a"),
+        ("a+=x", "a=x"),
+        ("x of xs", "xs of xs"),
+        ("12n", "12"),
+        ("12n", "0xcn"),
+        ("{a+=x;}", "a+=x;"),
+        ("return a;", "return a"),
+        ("return a;", "return 3n;"),
+    ] {
+        let src = body.replace(from, to);
+        let err = leaner::javascript_certificate(&src, &opts).unwrap_err();
+        assert_eq!(err[0].code, "JS_CERTIFICATE", "{src}");
     }
 }
 

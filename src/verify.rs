@@ -45,6 +45,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Local/Compose",
     "Source/Local/Conditional",
     "Source/Local/Equality",
+    "Source/Local/Fold",
     "Source/Local/Formula",
     "Source/Local/Infix",
     "Source/Local/Named",

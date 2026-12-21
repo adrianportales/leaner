@@ -23,12 +23,47 @@ import Triangle
 import Coalesce
 import DefaultIfNull
 import Guarded
+import Summation
+import ChainedDivision
 
 /-! Properties of the actual compiled functions. The certificates in the
 imports also classify source traces for the exact-byte examples. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+theorem sum (xs : List Int) (ys : List Local.Event) :
+    Local.Observes (Summation.sum (xs.map Value.bigint)) ys ↔
+      ys = [.returned (.bigint xs.sum)] :=
+  Summation.sum_correct.sum xs ys
+
+set_option maxRecDepth 4096 in
+theorem sum_source (xs : List Int) :
+    Local.Fold.ByteTrace
+      "export function sum(...values) {\n    let total = 0n;\n    for (const value of values) {\n        total += value;\n    }\n    return total;\n}\n".toUTF8.data.toList
+      "sum" (xs.map Value.bigint)
+      [.initialized, .resolved "sum", Local.Fold.outcome (.ok (.bigint xs.sum))] :=
+  (Summation.sum_correct.call _ _).mpr ((sum xs _).mpr rfl)
+
+theorem sum_terminates (args : List Value) :
+    (Local.start (Summation.sum args)).map (Local.machine.run (37 + 15 * args.length)) =
+      some ([Local.Fold.event (Local.Fold.eval .add 0 args)], .done) :=
+  Summation.sum_correct.replay args
+
+theorem sum_number_first (x : JS.Number) (rest : List Value) (ys : List Local.Event) :
+    Local.Observes (Summation.sum (.number x :: rest)) ys ↔ ys = [.threw .typeError] :=
+  Summation.sum_correct.short_circuit (args := [.number x]) rfl rest ys
+
+theorem sum_string (xs : List Int) (s : List UInt16) (rest : List Value)
+    (ys : List Local.Event) :
+    Local.Observes (Summation.sum (xs.map Value.bigint ++ .string s :: rest)) ys ↔
+      ys = [.returned (.string (((Value.bigint xs.sum).text ++ s) ++ rest.flatMap Value.text))] := by
+  simpa using Summation.sum_correct.concat xs s rest ys
+
+theorem divide_by_zero (xs : List Int) :
+    Local.Observes (ChainedDivision.divideBy (xs.map Value.bigint)) [.threw .rangeError] ↔
+      0 ∈ xs := by
+  simp [ChainedDivision.divideBy_correct.rangeError xs]
 
 /-- Both return zero, false and the empty string unchanged. -/
 theorem null_default (value fallback : Value) (ys : List Local.Event) :

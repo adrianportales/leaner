@@ -614,13 +614,23 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const coalesce = readFileSync(new URL('../examples/javascript/Coalesce.lean', import.meta.url), 'utf8');
   const guarded = readFileSync(new URL('../examples/javascript/Guarded.lean', import.meta.url), 'utf8');
   const loose = readFileSync(new URL('../examples/javascript/DefaultIfNull.lean', import.meta.url), 'utf8');
+  const sum = readFileSync(new URL('../examples/javascript/Summation.lean', import.meta.url), 'utf8');
+  const divide = readFileSync(new URL('../examples/javascript/ChainedDivision.lean', import.meta.url), 'utf8');
   for (const original of [
-    add, difference, iterative, triangle, coalesce, guarded, loose,
+    add, difference, iterative, triangle, coalesce, guarded, loose, sum, divide,
     formula, grant, negate, price, safe, budget, access, revenue, same, strict, integer, early, product, invoice,
   ]) {
     if (verify(t, original) === null) return;
   }
   const mutations = [
+    [sum, '46, 46, 46, 118', '46, 46, 118'],
+    [sum, '.arraySize', '.arrayLength'],
+    [sum, '.unary .inc', '.unary .dec'],
+    [sum, '.drop (.stored "#actual") 0', '.drop (.stored "#actual") 1'],
+    [sum, '"total" "value" 0 .add', '"value" "total" 0 .add'],
+    [sum, '.assign "total" (.bin .add', '.assign "total" (.bin .sub'],
+    [divide, '100 .div «divideBy»', '100 .rem «divideBy»'],
+    [divide, '.lit (.bigint 100)', '.lit (.bigint 0)'],
     [coalesce, '63, 63', '124, 124'],
     [coalesce, '.coalesce (.read', '.orElse (.read'],
     [coalesce, '.binary .coalesce', '.binary .orElse'],

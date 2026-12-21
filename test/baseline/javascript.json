@@ -1,5 +1,13 @@
 {
   "roots": [
+    "Summation.sum_correct",
+    "ChainedDivision.divideBy_correct",
+    "JavaScriptProofs.sum_source",
+    "JavaScriptProofs.sum",
+    "JavaScriptProofs.sum_terminates",
+    "JavaScriptProofs.sum_number_first",
+    "JavaScriptProofs.sum_string",
+    "JavaScriptProofs.divide_by_zero",
     "Access.allowed_conditional_correct",
     "Budget.affordable_conditional_correct",
     "Safe.quotient_conditional_correct",

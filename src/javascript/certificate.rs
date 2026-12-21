@@ -439,6 +439,74 @@ fn decimal_bigint(e: Node, digits: &str) -> bool {
     e.kind() == "bigint" && !e.non_decimal() && e.text() == digits
 }
 
+fn rest_fold(source: &str, name: &str, f: Node, param: Node, compact: &str) -> Option<Witness> {
+    let xs = param.get("argument").identifier().ok()?;
+    let text = compact
+        .strip_prefix(&format!("exportfunction{name}(...{xs}){{"))?
+        .strip_suffix('}')?;
+    if text.matches(';').count() != 3
+        || !text
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%={};".contains(&c))
+    {
+        return None;
+    }
+    let body = f.get("body").list("body");
+    let [decl, for_of, ret] = body.as_slice() else {
+        return None;
+    };
+    if decl.kind() != "VariableDeclaration"
+        || decl.declaration_kind() != "let"
+        || for_of.kind() != "ForOfStatement"
+        || ret.kind() != "ReturnStatement"
+        || for_of.get("right").identifier().ok()? != xs
+    {
+        return None;
+    }
+    let bindings = decl.list("declarations");
+    let [binding] = bindings.as_slice() else {
+        return None;
+    };
+    let seed = binding.child("init")?;
+    let acc = binding.get("id").identifier().ok()?;
+    let left = for_of.get("left");
+    if seed.kind() != "bigint"
+        || seed.non_decimal()
+        || ret.child("argument")?.identifier().ok()? != acc
+        || left.kind() != "VariableDeclaration"
+        || left.declaration_kind() != "const"
+        || for_of.get("body").kind() != "BlockStatement"
+    {
+        return None;
+    }
+    let item = left
+        .list("declarations")
+        .first()?
+        .get("id")
+        .identifier()
+        .ok()?;
+    let stmts = for_of.get("body").list("body");
+    let [update] = stmts.as_slice() else {
+        return None;
+    };
+    if xs == item || acc == item || acc == xs || update.kind() != "ExpressionStatement" {
+        return None;
+    }
+    let (token, right) = compound(update.get("expression"), acc)?;
+    if right.identifier().ok()? != item {
+        return None;
+    }
+    let op = operator(token)?;
+    Some(witness(
+        "Fold",
+        source,
+        name,
+        "Fold.Correct",
+        &format!(" \"{xs}\" \"{acc}\" \"{item}\" {} .{op}", seed.text()),
+        "Fold.certify (by decide +kernel) rfl",
+    ))
+}
+
 fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration" {
         return None;
@@ -446,6 +514,7 @@ fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     let compact = compact(source)?;
     let params = f.list("params");
     let (a, b) = match params.as_slice() {
+        [p] if p.kind() == "RestElement" => return rest_fold(source, name, f, *p, &compact),
         [x] => (x.identifier().ok()?, None),
         [x, y] => (x.identifier().ok()?, Some(y.identifier().ok()?)),
         _ => return None,

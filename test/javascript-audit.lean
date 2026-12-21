@@ -11,6 +11,14 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Summation.sum_correct, `Summation.sum),
+    (`ChainedDivision.divideBy_correct, `ChainedDivision.divideBy),
+    (`JavaScriptProofs.sum_source, `Leaner.Source.Local.Fold.ByteTrace),
+    (`JavaScriptProofs.sum, `Summation.sum),
+    (`JavaScriptProofs.sum_terminates, `Summation.sum),
+    (`JavaScriptProofs.sum_number_first, `Summation.sum),
+    (`JavaScriptProofs.sum_string, `Summation.sum),
+    (`JavaScriptProofs.divide_by_zero, `ChainedDivision.divideBy),
     (`Access.allowed_conditional_correct, `Access.allowed),
     (`Budget.affordable_conditional_correct, `Budget.affordable),
     (`Safe.quotient_conditional_correct, `Safe.quotient),
@@ -88,6 +96,14 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+example (xs : List Int) (ys : List Local.Event) :
+    Local.Observes (Summation.sum (xs.map Value.bigint)) ys ↔
+      ys = [.returned (.bigint xs.sum)] := JavaScriptProofs.sum xs ys
+
+example (xs : List Int) :
+    Local.Observes (ChainedDivision.divideBy (xs.map Value.bigint)) [.threw .rangeError] ↔
+      0 ∈ xs := JavaScriptProofs.divide_by_zero xs
 
 example (balance : Value) (cost : JS.Number) (ys : List Local.Event) :
     Local.Observes (Budget.affordable [balance, .number cost]) ys ↔
