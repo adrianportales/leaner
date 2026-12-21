@@ -25,3 +25,10 @@ const build = spawnSync(lake, [
 ], { ...options, stdio: 'inherit' });
 assert.ifError(build.error);
 assert.equal(build.status, 0, 'Lake failed to build the Leaner runtime');
+
+// Heap verification has a separate import graph and cold build budget.
+const heap = spawnSync(lake, ['build', 'Leaner.Source.Heap'], {
+  ...options, timeout: 300_000, stdio: 'inherit',
+});
+assert.ifError(heap.error);
+assert.equal(heap.status, 0, 'Lake failed to build the ECMAScript heap runtime');

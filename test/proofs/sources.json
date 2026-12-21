@@ -18,6 +18,6 @@
   "examples/vscode/VSCodeProofs.lean": "f3f378f65523bfc2ead8aca00827a78cad5357bf0880fff870ee2ebbeb3f42b6",
   "examples/vscode/VSCodeUInt.lean": "6b8e53c46d98179545893164b70e6a1061584cdbb5f5621b18afe6fb4b90a44c",
   "lake-manifest.json": "b4d0602bcc17b11bc3ab6796a2f0f8921ddf2ec59b403f111557ebca7b940d89",
-  "lakefile.toml": "6b27a7a19686fea976f6ebc2b06b685ae17e71f7ec80726f953194196c4fdccd",
+  "lakefile.toml": "d1d4300d9820678fad0c36860fc67232dd2e2471cfb3b43f0d2c1dd20594850a",
   "lean-toolchain": "55e97be96000b5e9e290c9e74482e5e317861499a5540353ce845471bded8cea"
 }

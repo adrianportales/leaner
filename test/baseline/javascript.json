@@ -1,5 +1,9 @@
 {
   "roots": [
+    "ReferenceProofs.twice",
+    "ReferenceProofs.twice_no_throw",
+    "ReferenceProofs.read_after_throw",
+    "ReferenceProofs.replace_return",
     "Summation.sum_correct",
     "ChainedDivision.divideBy_correct",
     "JavaScriptProofs.sum_source",

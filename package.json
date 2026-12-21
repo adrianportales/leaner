@@ -13,7 +13,7 @@
     "baseline:isolation": "node test/workers/isolation.mjs",
     "baseline:latency": "node test/baseline/latency.mjs",
     "test": "cargo test --locked && npm run build && node test/build-runtime.mjs && node --test test/*.test.mjs",
-    "test:javascript": "npm run build && cargo test --locked --test javascript --test javascript_modules --test project_emit && node test/build-runtime.mjs && node --test test/javascript.test.mjs test/javascript-project.test.mjs && npm run verify:javascript",
+    "test:javascript": "npm run build && cargo test --locked --test javascript --test javascript_modules --test javascript_heap --test project_emit && node test/build-runtime.mjs && node --test test/javascript.test.mjs test/javascript-project.test.mjs test/javascript-heap.test.mjs && npm run verify:javascript",
     "test:node-buffer": "npm run build && lake build Leaner.Runtime.Number && lake env node --test test/node-buffer.test.mjs",
     "test:test262": "npm run build && lake build Leaner.Source.Local && lake env node --test test/test262.test.mjs test/test262-conversions.test.mjs test/test262-bigint.test.mjs test/test262-reference.test.mjs",
     "test:test262:bigint:reference": "node test/test262/extract-bigint.mjs target/corpus-cache && node test/test262/reference.mjs --bigint target/corpus-cache",

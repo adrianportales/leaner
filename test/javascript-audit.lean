@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import JavaScriptProofs
+import ReferenceProofs
 
 /-! The Rust tests regenerate each example from its exact source bytes.
 Here we check the transitive axioms of the resulting declarations and
@@ -11,6 +12,10 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`ReferenceProofs.twice, `References.twice),
+    (`ReferenceProofs.twice_no_throw, `References.twice),
+    (`ReferenceProofs.read_after_throw, `References.readAfterThrow),
+    (`ReferenceProofs.replace_return, `References.replaceReturn),
     (`Summation.sum_correct, `Summation.sum),
     (`ChainedDivision.divideBy_correct, `ChainedDivision.divideBy),
     (`JavaScriptProofs.sum_source, `Leaner.Source.Local.Fold.ByteTrace),
@@ -96,6 +101,19 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+example (n : Int) : Heap.Returns (References.twice [.bigint n]) (.prim (.bigint (n + 2))) :=
+  ReferenceProofs.twice n
+
+example (n : Int) (v : Heap.Val) : ¬ Heap.Throws (References.twice [.bigint n]) v :=
+  ReferenceProofs.twice_no_throw n v
+
+example (n : Int) :
+    Heap.Returns (References.readAfterThrow [.bigint n]) (.prim (.bigint (n + 1))) :=
+  ReferenceProofs.read_after_throw n
+
+example (n : Int) : Heap.Throws (References.replaceReturn [.bigint n]) (.prim (.bigint n)) :=
+  ReferenceProofs.replace_return n
 
 example (xs : List Int) (ys : List Local.Event) :
     Local.Observes (Summation.sum (xs.map Value.bigint)) ys ↔

@@ -33,6 +33,7 @@ srcDir = "examples/vscode"
 name = "JavaScriptProofs"
 srcDir = "examples/javascript"
 roots = [
+  "References", "ReferenceProofs",
   "Summation", "ChainedDivision",
   "Coalesce", "DefaultIfNull", "Guarded",
   "Iterative", "Triangle",

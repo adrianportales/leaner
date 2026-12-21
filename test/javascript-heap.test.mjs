@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { translateJavaScript, verify } from './support.mjs';
+
+function translate(source) {
+  return translateJavaScript(source, ['--heap']);
+}
+
+function scalar(x) {
+  if (x === undefined) return '.undefined';
+  if (x === null) return '.null';
+  if (typeof x === 'bigint') return '(.bigint (' + x + '))';
+  if (typeof x === 'string') {
+    const units = Array.from({ length: x.length }, (_, i) => x.charCodeAt(i));
+    return '(.string [' + units + '])';
+  }
+  if (typeof x === 'boolean') return '(.bool ' + x + ')';
+  assert.equal(typeof x, 'number', 'the fixture must return a primitive');
+  const bits = Buffer.alloc(8);
+  bits.writeDoubleBE(x);
+  return '(.number (.ofBits 0x' + bits.toString('hex') + '))';
+}
+
+// Only trusted, checked-in examples are evaluated in Node. Isolate each
+// realm so edits to intrinsic objects cannot leak between cases.
+function expected(source) {
+  let value;
+  try {
+    value = runInNewContext('(()=>{"use strict";' + source + '})()', {}, { timeout: 2000 });
+  } catch (error) {
+    assert.match(error.name, /^(Type|Syntax|URI|Reference|Range)?Error$/);
+    return '(.error "' + error.name + '")';
+  }
+  return '(.ok ' + scalar(value) + ')';
+}
+
+const harness = `
+open Leaner.Source Leaner.Source.Heap
+def checkCase (n : Nat) (s : Heap.State) (want : Except String Value) : IO Unit := do
+  let got := engine.observe 2000000 s
+  let ok := match got, want with
+    | .returned (.prim x), .ok y => x == y
+    | .threw _ (some kind), .error k => kind == k
+    | _, _ => false
+  if !ok then IO.println s!"case {n} returned {repr got}, expected {repr want}"
+`;
+
+function compare(name, cases) {
+  test(name, t => {
+    const source = cases.map((body, i) => 'export function run' + i + '(){' + body + '}\n').join('');
+    const checks = cases.map((body, i) =>
+      '#eval checkCase ' + i + ' (Generated.run' + i + ' []) ' + expected(body) + '\n').join('');
+    const log = verify(t, translate(source) + harness + checks);
+    if (log != null) assert.equal(log.trim(), '', log + '\n' + source);
+  });
+}
+
+compare('heap closures, receivers, references and abrupt control match Node', [
+  "const capture = (x) => () => ++x;const inc=capture(15n);return inc()+inc()",
+  "const obj={x:10n,get value(){ this.x++; throw this.x; }}; let y=obj;try{y.value}catch(e){return obj.x+e} ",
+  "function A(x){this.x=x} A.prototype.step=function(){return this.x++};const a=new A(6n);return a.step()+a.step()",
+  "let a=[];for(let i=0n;i<3n;++i)a[i]=()=>i;return a[0]()+a[1]()*10n+a[2]()*100n",
+  "let x=0n;outer:for(let i=0n;i<5n;i++){try{if(i<2n) continue;if(i===3n)break outer;x+=10n} finally{x++}}return x",
+  "const x={a:3n, f(){return this.a;}};return (x?.f)() + (null?.f?.()??1n)",
+  "const x={a:3n,b:{c:4n}};const {b:{c},a:d=9n}=x; return c+d",
+  "const x={a:3n,b:4n};let y=0n;for(let i in x)y+=x[i];return y",
+  "let t = \"\"; const x={valueOf(){t+=\"L\";return 1n}}, y={valueOf(){t+=\"R\";return 2n}};return x+y+t",
+  "let x={}; let result=0n;switch(3n) { default:result=60n;case 3n:result+=1n;case 4n:result+=3n;break; }return result",
+  "let i=0n;let obj={a:3n,b:4n},key={toString(){return ++i===1n?\"a\":\"b\"}};let x=obj[key]++;return obj.a*100n+obj.b*10n+x",
+  "const fib=(x)=>x<2n?x:fib(x-1n)+fib(x-2n);return fib(9n)",
+]);
+
+compare('heap symbol, scalar, Date and error builtins match Node', [
+  "return Number.parseInt === parseInt && Number.parseFloat === parseFloat",
+  "let x=Symbol.for(\"a\"); return x===Symbol.for(\"a\") && x!==Symbol(\"a\") && x.description===\"a\" && Symbol.keyFor(x)===\"a\"",
+  "let s=Symbol(\"a\"),obj={ [s]:42n }; return String(s)+obj[s]",
+  "return typeof (()=>1) + typeof [] + typeof Symbol()",
+  "return new Number(\"3.5\")+new String(\"wow\")",
+  "return ([1n,3n][1] ?? 0n) + (undefined ?? 4n)",
+  "let a=new RangeError(\"hint\",{cause:4n});return String(a)+a.cause+(a instanceof Error)",
+  "try { const x=0; x++; }catch(e){return e.name + (e instanceof TypeError)}",
+  "let result=\"\"; const x={ [Symbol.toPrimitive](h){result+=h;return 3} }; return +x+x+String(x)+result",
+  "return Math.max(...[3,7,-0])",
+  "let obj={ [Symbol.iterator]:function(){let i=0n;return {next(){return {value:i++,done:i===6n}}}}}; let s=0n;for(let x of obj)s+=x;return s",
+  "let x=0n;let obj={ [Symbol.iterator](){return {next(){return{value:7n}},return(){x++;return{}}}}};for(let y of obj){x+=y;break}return x",
+  "let s=\"\"; for(let x of \"A🚛Ω\")s+=x+x.length;return s",
+  "let [first,,...tail]=\"abcd\";return first+tail[0]+tail[1]",
+  "let x=new Date(0);x.setUTCFullYear(2004,1,29);return x.toJSON()",
+  "return new Date(\"2020-02-29T01:00:00.500Z\").getUTCDate()",
+  "return new Date(0).valueOf()",
+  "return Number.isInteger(new Number(42))",
+  "let hits=0; const x={valueOf(){hits++;throw 2}}; try{ Math.max(Symbol(),x); }catch{} return hits",
+  "let a=0; const x={ toString(){a++;return \"z\"} };return \"x\".padStart(0,x)+a",
+  "let a=[];let n=0; a.length={valueOf(){return ++n}};return n",
+  "let a=[],n=0;try{a.length={valueOf(){return ++n}}}catch(e){return n+e.name}",
+  "const x=new Boolean(false);return x.valueOf()===false && !!x",
+  "return Math.hypot(3,4).toFixed(2)",
+  "function f(a,b){return this.x+a+b}const g=f.bind({x:2n},4n);return g(5n)+g.name+g.length",
+  "let obj={ x:7n, f(a){return this.x+a} };return obj.f.call({x:6n},3n)",
+  "function f(a){return arguments.length+arguments[0]+a}return f(2,3)",
+  "let f=(x,y=x)=>()=>y;return f(8)()",
+  "let x=1n; function g(a=()=>x){var x=2n; return a()} return g()",
+  "try{throw new Error(\"diagnostic\")}catch(e){return e.message}",
+  "let x = Symbol(\"s\"); return !!x && Symbol.keyFor(x)===undefined && !(x==1)",
+]);
+
+compare('heap array mutation, iteration and destructuring match Node', [
+  "return [1,2,3].map(x=>x*2).filter(x=>x>3).reduce((a,x)=>a+x,0)",
+  "let a=[1,,3];a[4]=8;return JSON.stringify([a.length,2 in a,1 in a,[...a].includes(undefined),a.map(x=>x*3)])",
+  "let a=[];let f=[];for(let i=0;i<3;i++)f.push(()=>i);return f.map(fn=>fn()).join(\"\")",
+  "let a=[3,-1,4,2];let alias=a;alias.sort((a,b)=>a-b);return a.join(\"/\")",
+  "let order=[];let a=[1,2,3];let b=a.map((x,i)=>{order.push(i);delete a[2];a.push(10);return x+1});return JSON.stringify([a,b,order])",
+  "const s=\"a🚀z\";return Array.from(s,x=>x.length).join(\"\")",
+  "let x=[1,2,3];const it=x.values();let a=it.next().value;x[1]=10;return a+it.next().value",
+  "let x=[1,2,3],y=x.splice(1,1,5,6);return JSON.stringify([x,y])",
+  "let a=[];a.push(a);return \"x\"+a.join()+\"y\"",
+  "let a=Array(4);a[2]=3;return a.includes(undefined)&&!a.some(x=>x===undefined)&&a.indexOf(undefined)===-1",
+  "let [a,b=4,...rest]=[1,undefined,2,3];return b+rest.reduce((m,x)=>m*x,a)",
+  "let n=0n;const it={next(){n++;return{get value(){n+=100n;return 3}}},[Symbol.iterator](){return this}};let [,a]=it;return n",
+  "let a=[1,2,3];return JSON.stringify([a.toReversed(),a.with(-1,9),a.toSpliced(1,2),a.toSorted()])",
+  "return JSON.stringify([1,[,3,[4]]].flat(Infinity))",
+  "let x={length:2,1:\"x\"};let s=Array.prototype.join.call(x,\"+\"); Array.prototype.unshift.call(x,\"a\");return s+JSON.stringify(x)",
+  "let a=[1,2,3];let {length:l,[1]:x,...remain}=a;return JSON.stringify([l,x,remain])",
+  "let a=[1,2]; Object.defineProperty(a,\"1\",{configurable:false});try{a.length=0}catch(e){return e.name+a.length}",
+  "let p=Object.create(Array.prototype);p[1]=42;let a=Array(3);Object.setPrototypeOf(a,p);return a.map(x=>x+1).join()",
+  "let a=[1,2];let results=[];a.forEach((x,i)=>{if(i===0)a.push(3);results.push(x)});return results.join()",
+  "let a=[1,2];let x=0;for(let [i,n] of a.entries()){x+=n;if(!i)a.push(3)}return x",
+  "let log=[],x={ [Symbol.iterator](){return {next(){return {value:7}},return(){log.push(\"close\");return {}}}}};for(let v of x){try{break}finally{log.push(\"finally\")}}return log.join()",
+  "let lst=[];for(let i=0;i<3;i++){try{if(i===1)continue;lst.push(i)}finally{lst.push(9)}}return lst.join()",
+  "let a=[3n,2n];try{a.sort((x,y)=>x-y)}catch(e){return e.name}",
+  "let a=[1,2,3];let C=function(n){this.n=n};a.constructor={[Symbol.species]:C};let b=a.map(x=>2*x);return JSON.stringify(b)",
+  "return Array.isArray(Array.prototype)&&([] instanceof Array)&&Array.prototype.values===Array.prototype[Symbol.iterator]",
+  "function f(){return Array.from(arguments).join()} return f(1,2,3)",
+  "let f=(a=1,b=()=>a)=>{var a=2;return b()};return f()",
+  "let [a,b]=[7,2];[a,b]=[b,a];return 10*a+b",
+  "let a=0;const target={};({x:target[++a],...target.rest}={x:2,y:3});return JSON.stringify(target)",
+]);
+
+compare('heap JSON traversal, descriptors and reflection match Node', [
+  "return JSON.stringify(JSON.parse('{\"a\":1,\"__proto__\":4,\"a\":2,\"01\":false,\"2\":true}'))",
+  "let x={};x.self=x;return JSON.stringify(x)",
+  "let x={a:1};return JSON.stringify([x,x])",
+  "return JSON.stringify({a:undefined,b:NaN,c:Symbol(),d:[()=>1,Infinity,,null]})",
+  "let x={x:3};return JSON.stringify(x,function(k,v){return k==\"x\"?v*2:v})",
+  "let x={a:3,b:{1:\"a\",2:\"b\"},1:\"A\",2:\"B\"};return JSON.stringify(x,[\"2\",\"1\",\"2\",\"b\"],2)",
+  "let s=\"\";let x=JSON.parse('{\"b\":[1,2],\"a\":3}',function(k,v){s+=k;return k==\"0\"?undefined:v});return JSON.stringify(x)+s",
+  "let s=\"\";let x={get a(){s+=\"a\";delete this.b;return 1},b:2};return JSON.stringify(x)+s",
+  "let x=JSON.parse('{\"__proto__\":{\"p\":2}}');return x.p===undefined && x.__proto__.p===2",
+  "return JSON.stringify(new Date(0))",
+  "return JSON.stringify({a:1n})",
+  "BigInt.prototype.toJSON=function(k){return this.toString()+k};return JSON.stringify({x:32n})",
+  "return JSON.stringify([new Boolean(false), new Number(3),new String(\"x\")])",
+  "return JSON.stringify({a:7,b:null},[\"b\",new String(\"a\")],new Number(2))",
+  "let a=0;let x={a:1n,get b(){a++;return 2}};try{JSON.stringify(x)}catch{}return a",
+  "let a=0;let x={a:{toJSON(k){a++;return k}},b:null};return JSON.stringify(x)+a",
+  "let obj={a:2};Object.defineProperty(obj,\"z\",{get(){return this.a+2},enumerable:true});return JSON.stringify({...obj,a:4})",
+  "let a={x:2,y:3};const {x,...b}=a;return JSON.stringify(b)",
+  "let a={x:2};let b=Object.create(a);b.y=3;let t=\"\";for(let i in b)t+=i;return t",
+  "let f=()=>4;return JSON.stringify(Reflect.ownKeys(f))",
+  "let a={x:2};return Object.freeze(a)===a&&Object.isFrozen(a)&&!Reflect.set(a,'x',7)",
+  "let obj={foo:7};return Reflect.get({get x(){return this.foo}},\"x\",obj)",
+  "let a={};Object.defineProperty(a,\"x\",{value:3,writable:false});try{a.x=4}catch(e){return e.name+a.x}",
+  "let s=Symbol(\"s\");let a={get [s](){return this.x},x:6};let b=Object.assign({},a);return b[s]",
+  "return JSON.stringify([Object.is(-0,+0),Object.is(NaN,NaN),Object.is({},{}), \"ab\".length])",
+  "let x={get a(){return 3},set a(y){this.z=y}};x.a=9;return x.a+x.z",
+  "return JSON.parse('\"\\\\uD800\"').charCodeAt(0)",
+  "try {JSON.parse('{\"a\":1,}')}catch(e){return e instanceof SyntaxError}",
+]);
+
+test('heap observation separates throws, blocked execution, absence of time and budget exhaustion', t => {
+  const program = translate(`
+    export function clock() { return Date.now() + Math.random(); }
+    export function loop() { while (true) {} }
+    export function dynamic(x) { try { return eval(x); } catch { return false; } }
+    export function thrown() { throw 7n; }
+    export function caught() { try { null.x; } catch (e) { return e instanceof TypeError; } }
+    export function date() {
+      const d = new Date(0);
+      d.setUTCMonth({ valueOf() { d.setUTCFullYear(2010); return 2; } });
+      return d.getUTCFullYear();
+    }
+    export function invalid() {
+      const d = new Date(NaN);
+      d.setUTCMonth({ valueOf() { d.setTime(13); return 2; } });
+      return d.getTime();
+    }
+  `);
+  verify(t, program + `
+open Leaner.Source.Heap
+#guard observe 2000 (Generated.clock []) == .blocked "missing clock sample"
+#guard observe 2000 (entryWith { clock := [100], random := [.zero] } Generated.ts_program "clock" []) == .returned (.nat 100)
+#guard observe 2000 (Generated.loop []) == .exhausted
+#guard observe 2000 (Generated.dynamic [.string [49]]) == .blocked "dynamic eval"
+#guard observe 2000 (Generated.dynamic [.bigint 2]) == .returned (.prim (.bigint 2))
+#guard observe 2000 (Generated.thrown []) == .threw (.prim (.bigint 7)) none
+#guard observe 2000 (Generated.caught []) == .returned (.bool true)
+-- ECMA-262 2025 §21.4.4.33 snapshots the time before coercing month.
+#guard observe 2000 (Generated.date []) == .returned (.nat 1970)
+#guard observe 2000 (Generated.invalid []) == .returned (.nat 13)
+`);
+});
+
+test('heap exports retain references and writes across separate calls and exceptional returns', t => {
+  const program = translate(`
+    const box = { count: 0n };
+    export const get = () => box;
+    export function add(x) { x.count += 7n; throw x; }
+    export function read() { return box.count; }
+  `);
+  verify(t, program + `
+open Leaner.Source.Heap
+def repeated : Bool := Id.run do
+  let ([first], .done) := run 2000 (Generated.get []) | return false
+  let .returned box := first.result | return false
+  let ([second], .done) := run 2000 (resumeCall Generated.ts_program first.world "add" [box])
+    | return false
+  if second.result != .threw box then return false
+  let last := resumeCall Generated.ts_program second.world "read" []
+  return observe 2000 last == .returned (.prim (.bigint 7))
+#guard repeated
+#guard observe 2000 (Generated.read []) == .returned (.prim (.bigint 0))
+`);
+});
