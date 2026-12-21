@@ -12,7 +12,7 @@ open JS.Number
 
 /-- Decimal order of a positive integer below 10^(2^k). Multiplying a
 positive finite binary64 by 10^324 puts its order between 0 and 632. -/
-private def order : Nat → Nat → Nat
+def order : Nat → Nat → Nat
   | 0, _ => 0
   | k + 1, n =>
     let step := 2^k
@@ -36,7 +36,9 @@ private def shortest (even : Bool) (d : Nat) : Nat → Nat → Nat → Nat → I
     else if up then (n / d + 1, e)
     else shortest even d fuel (10 * n) (10 * below) (10 * above) (e - 1)
 
-private def digits (m : Nat) : Nat × Int :=
+/-- Shortest decimal significand and power of ten for a nonzero finite
+binary64 magnitude. Shared with toExponential when digits are omitted. -/
+def digits (m : Nat) : Nat × Int :=
   let x := units m
   let factor := 10^324
   let n := x * factor
