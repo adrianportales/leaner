@@ -1,5 +1,7 @@
 {
   "roots": [
+    "SafeInteger.safeInteger_correct",
+    "JavaScriptProofs.safe_integer",
     "Same.same_correct",
     "Strict.strict_correct",
     "JavaScriptProofs.comparisons_differ",

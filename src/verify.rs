@@ -51,6 +51,7 @@ const EXACT: &[(&str, &str)] = modules!["Source/Local/Certified"];
 const BOOLEAN: &[(&str, &str)] = modules!["Source/Local/BooleanExpr"];
 const BINDING: &[(&str, &str)] = modules!["Source/Local/Binding"];
 const EQUALITY: &[(&str, &str)] = modules!["Source/Local/Equality"];
+const UNARY: &[(&str, &str)] = modules!["Source/Local/Unary"];
 // Each checker in this list uses the ones above it.
 const FORMULAS: &[(&str, &str)] = modules![
     "Source/Local/Formula",
@@ -99,6 +100,7 @@ pub fn check(code: &str) -> Result<(), Error> {
             Some("import Leaner.Source.Local.BooleanExpr") => (&FORMULAS[..2], BOOLEAN),
             Some("import Leaner.Source.Local.Binding") => (&FORMULAS[..2], BINDING),
             Some("import Leaner.Source.Local.Equality") => (&FORMULAS[..2], EQUALITY),
+            Some("import Leaner.Source.Local.Unary") => (&FORMULAS[..2], UNARY),
             Some("import Leaner.Source.Local.Predicate") => (&FORMULAS[..3], empty),
             Some("import Leaner.Source.Local.Named") => (FORMULAS, empty),
             _ => (empty, empty),

@@ -11,12 +11,21 @@ import Access
 import Revenue
 import Same
 import Strict
+import SafeInteger
 
 /-! Properties of the actual compiled functions. The certificates in the
 imports also classify source traces for the exact-byte examples. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+open JS.Number in
+/-- The actual function accepts a finite binary64 input exactly when its
+magnitude is an integer no larger than 2^53 − 1. -/
+theorem safe_integer (sign : Bool) (m : Fin 0x7ff0000000000000) :
+    Local.Observes (SafeInteger.safeInteger [.number (.finite sign m)]) [.returned (.bool true)] ↔
+      ∃ n : Nat, units m.val = n * scale ∧ n ≤ 9007199254740991 :=
+  SafeInteger.safeInteger_correct.safe_integer sign m
 
 /-- These two comparisons disagree exactly on a pair of NaNs or
 oppositely signed zeros, for all pairs of modeled primitives. -/

@@ -129,6 +129,47 @@ fn equality(text: &str, e: Node, entry: &str, a: &str, b: &str) -> Option<&'stat
     (left.identifier().ok()? == a && right.identifier().ok()? == b).then_some(op)
 }
 
+fn unary(text: &str, e: Node, entry: &str, param: &str) -> Option<&'static str> {
+    let (arg, op) = match e.kind() {
+        "UnaryExpression" => {
+            let arg = e.get("argument");
+            match e.operator() {
+                "typeof" => (arg, "typeOf"),
+                "void" => (arg, "voidOp"),
+                "!" if arg.kind() == "UnaryExpression" && arg.operator() == "!" => {
+                    (arg.get("argument"), "doubleNeg")
+                }
+                "!" => (arg, "neg"),
+                _ => return None,
+            }
+        }
+        "CallExpression" => {
+            let args = e.list("arguments");
+            let [arg] = args.as_slice() else { return None };
+            let text = text.trim_start_matches('(');
+            if text.contains(",)") {
+                return None;
+            }
+            let op = match e.get("callee").kind() {
+                "Identifier"
+                    if text.starts_with("Boolean(") && ![entry, param].contains(&"Boolean") =>
+                {
+                    "boolean"
+                }
+                "MemberExpression" if ![entry, param].contains(&"Number") => {
+                    ["isSafeInteger", "isInteger", "isNaN", "isFinite"]
+                        .into_iter()
+                        .find(|op| text.starts_with(&format!("Number.{op}(")))?
+                }
+                _ => return None,
+            };
+            (*arg, op)
+        }
+        _ => return None,
+    };
+    (arg.identifier().ok()? == param).then_some(op)
+}
+
 fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration"
         || !source.is_ascii()
@@ -198,6 +239,18 @@ fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
         .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!?:&|.,".contains(&c))
     {
         return None;
+    }
+    if b.is_none()
+        && let Some(op) = unary(expr, expression, name, a)
+    {
+        return Some(witness(
+            "Unary",
+            source,
+            name,
+            "Unary.Correct",
+            &format!(" \"{a}\" .{op}"),
+            "Unary.certify (by decide) rfl",
+        ));
     }
     if let Some(b) = b
         && let Some(op) = equality(expr, expression, name, a, b)

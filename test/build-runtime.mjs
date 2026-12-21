@@ -19,7 +19,7 @@ const build = spawnSync(lake, [
   'Leaner.Source.Local.Predicate', 'Leaner.Source.Local.Named', 'Leaner.Source.Local.Control',
   'Leaner.Source.Local.Calls', 'Leaner.Source.Local.Switch', 'Leaner.Source.Local.Labels',
   'Leaner.Source.Local.BooleanExpr', 'Leaner.Source.Local.Binding',
-  'Leaner.Source.Local.Equality',
+  'Leaner.Source.Local.Equality', 'Leaner.Source.Local.Unary',
 ], { ...options, stdio: 'inherit' });
 assert.ifError(build.error);
 assert.equal(build.status, 0, 'Lake failed to build the Leaner runtime');

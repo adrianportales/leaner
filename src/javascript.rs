@@ -81,7 +81,7 @@ pub(super) fn emit<'a>(
         Some(witness.ok_or_else(|| {
             root.reject(
                 "JS_CERTIFICATE",
-                "The exact module bytes are outside the certified Boolean and BigInt grammars.",
+                "The exact module bytes are outside the certified JavaScript grammars.",
             )
         })?)
     } else {

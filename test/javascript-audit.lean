@@ -11,6 +11,8 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`SafeInteger.safeInteger_correct, `SafeInteger.safeInteger),
+    (`JavaScriptProofs.safe_integer, `SafeInteger.safeInteger),
     (`Same.same_correct, `Same.same),
     (`Strict.strict_correct, `Strict.strict),
     (`JavaScriptProofs.comparisons_differ, `Same.same),
@@ -49,6 +51,12 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+open JS.Number in
+example (sign : Bool) (m : Fin 0x7ff0000000000000) :
+    Local.Observes (SafeInteger.safeInteger [.number (.finite sign m)]) [.returned (.bool true)] ↔
+      ∃ n : Nat, units m.val = n * scale ∧ n ≤ 9007199254740991 :=
+  JavaScriptProofs.safe_integer sign m
 
 example (a b : Value) :
     (∃ r s, Local.Observes (Same.same [a,b]) [.returned (.bool r)] ∧

@@ -108,6 +108,7 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("access", "Access"),
         ("revenue", "Revenue"),
         ("same", "Same"),
+        ("safeInteger", "SafeInteger"),
         ("strict", "Strict"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
@@ -242,10 +243,50 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
 }
 
 #[test]
+fn unary_queries_bind_their_argument_and_require_unshadowed_intrinsics() {
+    let opts = CompileOptions::default();
+    for (expr, operation) in [
+        ("Number.isNaN(x)", "isNaN"),
+        ("Number. isFinite ( x )", "isFinite"),
+        ("Number.isInteger((x))", "isInteger"),
+        ("(Number.isSafeInteger(x))", "isSafeInteger"),
+        ("typeof (x)", "typeOf"),
+        ("void x", "voidOp"),
+        ("Boolean(x)", "boolean"),
+        ("!x", "neg"),
+        ("!(!x)", "doubleNeg"),
+    ] {
+        let src = format!("export function query(x) {{ return {expr}; }}");
+        let proof = leaner::javascript_certificate(&src, &opts).unwrap();
+        assert!(proof.contains("Unary.Correct"));
+        assert!(proof.contains(&format!("\"query\" \"x\" .{operation} «query»")));
+    }
+    for src in [
+        "export function Number(x){return Number.isNaN(x);}",
+        "export function f(Boolean){return Boolean(Boolean);}",
+        "export function f(x){return Boolean(y);}",
+        "export function f(x){return Number.isFinite(x,x);}",
+        "export function f(x){return Number.isFinite(x,);}",
+        "export function f(x){return (Boolean)(x);}",
+        "export function f(x){return void (x++);}",
+        "export function f(x){return typeof unknown;}",
+    ] {
+        assert_eq!(
+            leaner::javascript_certificate(src, &opts).unwrap_err()[0].code,
+            "JS_CERTIFICATE"
+        );
+    }
+}
+
+#[test]
 fn boolean_certificates_preserve_arity_short_circuiting_and_precedence() {
     let options = CompileOptions::default();
     for (args, body, term) in [
-        ("flag", "!!flag", "(.one \"flag\") (.neg (.neg .first))"),
+        (
+            "flag",
+            "!(!flag || false)",
+            "(.one \"flag\") (.neg (.disj (.neg .first) (.lit false)))",
+        ),
         (
             "x, xx",
             "x || xx && !false",
