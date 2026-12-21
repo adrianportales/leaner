@@ -663,3 +663,38 @@ test('primitive toString coerces radices after all arguments and uses shortest r
   verify(t, code + 'example : result (Generated.digits []) 20 = some ' +
     returned('0.124972497249724b') + ' := by decide +kernel\n');
 });
+
+test('binding patterns preserve initialization order, holes, TDZ and Unicode iteration', async t => {
+  await checkBodies(t, [
+    ['const [a,,b] = [x++,x++,x++]; return a*10+b;', 3],
+    ['let [a=3,b=a+1] = []; return ++b;'],
+    ['const [a=b,b=1] = []; return a;'],
+    ['const [a=a] = [x]; return a;', 0],
+    ['const [a=a] = [x]; return a;', undefined],
+    ['const [a=1n/0n] = [x]; return a;', null],
+    ['const [a=1n/0n] = [x]; return a;', undefined],
+    ['const [a] = [1, 1n/0n]; return a;'],
+    ['const pair = [undefined,3]; const [a = pair[1]++, b] = pair; return a + b;'],
+    ['const [a,,b,c=4] = x; return a+b+c;', '🚀!A'],
+    ['const [a,,b,c=4] = x; return a+b+c;', 'a'],
+    ['const [a] = x; return a;', '\ud800b'],
+    ['const [] = x; return 2;', 1],
+    ['let [a,b] = x; return a;', null],
+    ['var [a,b=a] = [1]; return b;'],
+    ['var [a=b,b=1] = []; return a;'],
+    ['return a; if (x) { var [a] = [x]; }', true],
+    ['let { cost: a = x, missing: b = a } = {cost: undefined}; return ++b;', 4n],
+    ['const obj={x, y:2}; const {x:a=obj.y++, y} = obj; return a+y;', undefined],
+    ['const obj={x, y:2}; const {x:a=obj.y++, y} = obj; return a+y;', 10],
+    ['const {x: a, x: b} = {x:1, x:2}; return a+b;'],
+    ['const {length: n, 0: first} = x; return n + first;', '🚀'],
+    ['const {length, 1: second} = [4, 5]; return length * second;'],
+    ['const {length=2} = x; return length;', 1],
+    ['const {} = x; return true;', null],
+    ['let y=0; for (let [i,n]=[0,3]; i<n; ++i) y+=i; return y;'],
+    ['switch (x) { case 1: const [a,b=a]=[7]; default: return b; }', 1],
+    ['switch (x) { case 1: const [a,b=a]=[7]; default: return b; }', 2],
+    ['const [a] = a; return a;'],
+    ['const {length: a} = a; return a;'],
+  ]);
+});

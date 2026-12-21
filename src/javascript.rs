@@ -118,10 +118,11 @@ impl<'a> Scope<'a> {
         match s.kind() {
             "VariableDeclaration" if s.declaration_kind() == "var" => {
                 for d in s.list("declarations") {
-                    let name = d.get("id").identifier()?;
-                    if !self.locals.contains(&name) {
-                        self.locals.push(name);
-                        bindings.push(format!("(.declare \"{name}\" true {UNDEFINED})"));
+                    for name in aggregate::bound_names(d.get("id"))? {
+                        if !self.locals.contains(&name) {
+                            self.locals.push(name);
+                            bindings.push(format!("(.declare \"{name}\" true {UNDEFINED})"));
+                        }
                     }
                 }
             }
@@ -217,6 +218,10 @@ impl<'a> Scope<'a> {
             "VariableDeclaration" => {
                 let mut parts = Vec::new();
                 for d in s.list("declarations") {
+                    if d.get("id").kind() != "Identifier" {
+                        self.pattern(d, s.declaration_kind(), false, &mut parts)?;
+                        continue;
+                    }
                     let name = d.get("id").identifier()?;
                     match s.declaration_kind() {
                         "var" => {

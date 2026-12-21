@@ -28,7 +28,10 @@ function flatten(root) {
     for (const [key, value] of Object.entries(node)) {
       if (value?.type) children[key] = index(value, depth + 1);
       if (Array.isArray(value)) {
-        children[key] = value.filter(Boolean).map(n => index(n, depth + 1));
+        // Each elision still advances a destructuring iterator.
+        const items = node.type === 'ArrayPattern' && key === 'elements'
+          ? value.map(n => n ?? { type: 'Elision', start: node.start }) : value.filter(Boolean);
+        children[key] = items.map(n => index(n, depth + 1));
       }
     }
     // A missing element is an array hole, distinct from undefined. The

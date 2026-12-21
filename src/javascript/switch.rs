@@ -18,9 +18,10 @@ impl<'a> Scope<'a> {
                 if stmt.kind() == "VariableDeclaration" && stmt.declaration_kind() != "var" {
                     let mutable = stmt.declaration_kind() == "let";
                     for d in stmt.list("declarations") {
-                        let name = self.bind_lexical(d)?;
-                        self.reserve_fields(name, &mut body);
-                        body.push(format!("(.reserve \"{name}\" {mutable})"));
+                        for name in self.bind_lexical(d)? {
+                            self.reserve_fields(name, &mut body);
+                            body.push(format!("(.reserve \"{name}\" {mutable})"));
+                        }
                     }
                 }
             }
@@ -56,6 +57,10 @@ impl<'a> Scope<'a> {
                         return Err(unsupported(stmt));
                     }
                     for d in stmt.list("declarations") {
+                        if d.get("id").kind() != "Identifier" {
+                            self.pattern(d, stmt.declaration_kind(), true, &mut parts)?;
+                            continue;
+                        }
                         let name = d.get("id").identifier()?;
                         let init = self.init_lexical(d, &mut parts, true)?;
                         parts.push(format!("(.initialize \"{name}\" {init})"));

@@ -3,6 +3,8 @@
 //! separate TDZ guard initialized only after all initializers have succeeded.
 //! Any operation that can expose the object identity is rejected.
 use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
+mod pattern;
+pub(super) use pattern::bound_names;
 
 struct Field<'a> {
     key: Vec<u16>,
@@ -49,16 +51,41 @@ impl Aggregate<'_> {
     }
 
     fn read(&self, e: Node) -> Result<String> {
-        let k = key(e)?;
-        if let Some(slot) = self.field(&k) {
+        self.read_key(e, &key(e)?)
+    }
+
+    fn read_key(&self, e: Node, k: &[u16]) -> Result<String> {
+        if let Some(slot) = self.field(k) {
             return Ok(format!("(.read \"{slot}\")"));
         }
-        if self.array && is(&k, "length") {
+        if self.array && is(k, "length") {
             return Ok(format!("(.lit (.number (.ofNat {})))", self.fields.len()));
         }
         // On standard unmodified prototypes numeric keys cannot resolve to
         // an inherited method, including beyond the end of a dense array.
         if !k.is_empty() && k.iter().all(|c| (48..=57).contains(c)) {
+            return Ok(UNDEFINED.into());
+        }
+        // Absent properties of plain records are undefined except for
+        // the names inherited from a pristine Object.prototype.
+        if !self.array
+            && ![
+                "__proto__",
+                "constructor",
+                "toString",
+                "toLocaleString",
+                "valueOf",
+                "hasOwnProperty",
+                "isPrototypeOf",
+                "propertyIsEnumerable",
+                "__defineGetter__",
+                "__defineSetter__",
+                "__lookupGetter__",
+                "__lookupSetter__",
+            ]
+            .iter()
+            .any(|s| is(k, s))
+        {
             return Ok(UNDEFINED.into());
         }
         Err(unsupported(e))
@@ -184,7 +211,12 @@ impl<'a> Scope<'a> {
         self.aggregates.retain(|&index, _| index < base);
     }
 
-    pub(super) fn bind_lexical(&mut self, d: Node<'a>) -> Result<&'a str> {
+    pub(super) fn bind_lexical(&mut self, d: Node<'a>) -> Result<Vec<&'a str>> {
+        if d.get("id").kind() != "Identifier" {
+            let names = bound_names(d.get("id"))?;
+            self.locals.extend(&names);
+            return Ok(names);
+        }
         let name = d.get("id").identifier()?;
         if !self.unsafe_writes.contains(name)
             && d.child("init")
@@ -199,7 +231,7 @@ impl<'a> Scope<'a> {
             self.aggregates.insert(self.locals.len(), layout);
         }
         self.locals.push(name);
-        Ok(name)
+        Ok(vec![name])
     }
 
     pub(super) fn reserve_fields(&self, name: &str, parts: &mut Vec<String>) {

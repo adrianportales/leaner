@@ -375,3 +375,21 @@ fn lexical_certificates_preserve_abrupt_initializers_and_binding_identity() {
         assert_eq!(error[0].code, "JS_CERTIFICATE");
     }
 }
+
+#[test]
+fn binding_patterns_reject_rest_nested_heaps_and_inherited_values() {
+    for body in [
+        "const [a, ...b] = [x];",
+        "const {a, ...b} = {a:x};",
+        "const [[a]] = [[x]];",
+        "const {a:{b}} = {a:{b:x}};",
+        "const {toString} = {};",
+        "const {__proto__} = {};",
+        "const {constructor: c} = {};",
+        "const {[x]: a} = {};",
+    ] {
+        let source = format!("export function f(x) {{ {body} }}");
+        let errors = compile_javascript(&source, &CompileOptions::default()).unwrap_err();
+        assert_eq!(errors[0].code, "JS_UNSUPPORTED", "{source} {errors:?}");
+    }
+}
