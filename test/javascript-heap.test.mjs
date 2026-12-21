@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { cli, translateJavaScript, verify } from './support.mjs';
@@ -845,3 +846,25 @@ compareAsync('heap async generator queues survive reentry and rejected returns',
   "let o={x:4,async *g(){yield this.x;yield arguments[0]}};let i=o.g(8);return (await i.next()).value+(await i.next()).value",
   "let o={async *g(){yield 1}};let i=o.g();return JSON.stringify(await Promise.allSettled([i.next(),i.return(Promise.reject(7)),i.return(9)]))",
 ]);
+
+test('heap private balances preserve aliasing and partial writes across a caught error', async t => {
+  const js = await import('../examples/javascript/transfer.js');
+  const source = readFileSync(new URL('../examples/javascript/transfer.js', import.meta.url), 'utf8');
+  let checks = translateJavaScript(source, ['--heap', '--namespace', 'Transfer']) +
+    '\nopen Leaner.Source.Heap\n';
+  for (const [left, right, amount] of [
+    [10n, 15n, 3n], [-1n, 0n, -6n], [0n, 0n, 0n], [2n ** 129n, -5n, 3n ** 45n],
+  ]) {
+    for (const [name, args] of [
+      ['totalAfterTransfer', [left, right, amount]],
+      ['selfTransfer', [left, amount]],
+      ['failedTransfer', [left, amount]],
+      ['checkedTransfer', [left, amount]],
+    ]) {
+      const want = scalar(js[name](...args));
+      checks += '#guard observe 600 (Transfer.' + name + ' [' + args.map(scalar) +
+        ']) == .returned (.prim ' + want + ')\n';
+    }
+  }
+  verify(t, checks);
+});

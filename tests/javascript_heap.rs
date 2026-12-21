@@ -8,11 +8,17 @@ fn heap(source: &str) -> String {
 
 #[test]
 fn reference_examples_match_their_exact_inputs() {
-    let path = "examples/javascript/references.js";
-    let source = fs::read_to_string(path).unwrap();
-    let expected = fs::read_to_string("examples/javascript/References.lean").unwrap();
+    check_example("references", "References");
+    check_example("transfer", "Transfer");
+}
+
+fn check_example(file: &str, namespace: &str) {
+    let path = format!("examples/javascript/{file}.js");
+    let output = format!("examples/javascript/{namespace}.lean");
+    let source = fs::read_to_string(&path).unwrap();
+    let expected = fs::read_to_string(&output).unwrap();
     let opts = CompileOptions {
-        namespace: "References".into(),
+        namespace: namespace.into(),
         ..Default::default()
     };
     assert_eq!(compile_javascript_heap(&source, &opts).unwrap(), expected);
@@ -20,11 +26,11 @@ fn reference_examples_match_their_exact_inputs() {
         .args([
             "--heap",
             "--namespace",
-            "References",
+            namespace,
             "--check",
-            path,
+            &path,
             "-o",
-            "examples/javascript/References.lean",
+            &output,
         ])
         .output()
         .unwrap();

@@ -2,6 +2,7 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import JavaScriptProofs
 import ReferenceProofs
+import TransferProofs
 
 /-! The Rust tests regenerate each example from its exact source bytes.
 Here we check the transitive axioms of the resulting declarations and
@@ -16,6 +17,11 @@ run_cmd do
     (`ReferenceProofs.twice_no_throw, `References.twice),
     (`ReferenceProofs.read_after_throw, `References.readAfterThrow),
     (`ReferenceProofs.replace_return, `References.replaceReturn),
+    (`TransferProofs.conserves_total, `Transfer.totalAfterTransfer),
+    (`TransferProofs.same_account, `Transfer.selfTransfer),
+    (`TransferProofs.partial_write, `Transfer.failedTransfer),
+    (`TransferProofs.no_rollback, `Transfer.failedTransfer),
+    (`TransferProofs.brand_guard, `Transfer.checkedTransfer),
     (`Summation.sum_correct, `Summation.sum),
     (`ChainedDivision.divideBy_correct, `ChainedDivision.divideBy),
     (`JavaScriptProofs.sum_source, `Leaner.Source.Local.Fold.ByteTrace),
