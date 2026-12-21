@@ -398,3 +398,63 @@ test('labels direct loop updates and survive switch, catch and finally', async t
     ['a: { break a; var z = 1; } return z;'],
   ]);
 });
+
+test('prefix parsers, numeric powers, rounding and BigInt widths', async t => {
+  await checkBodies(t, [
+    ['return parseInt(x);', '  \u00a0-0xFf and more'],
+    ['return parseInt(x, 2);', '+10102'],
+    ['return Number.parseInt(x, 36);', 'Zebra!'],
+    ['return parseInt(x, 1);', '123'],
+    ['return parseInt(x, 10);', '-000.3'],
+    ['return parseInt(1001n, x);', 2],
+    ['return parseInt("0x10", x);', 1n],
+    ['return parseInt(x, 10, 1n / 0n);', '42'],
+    ['return parseFloat(x);', '-1.2E+6ms'],
+    ['return Number.parseFloat(x);', '42e-'],
+    ['return parseFloat(x);', 'Infinity and beyond'],
+    ['return parseFloat(x);', ' .e10'],
+    ['return parseFloat(x);', '-0.00'],
+    ['return parseFloat(x);', 9007199254740993n],
+    ['return isNaN(x);', 'NaN'],
+    ['return isNaN(x);', 1n],
+    ['return isFinite(x);', ''],
+    ['return isFinite(x);', '1e400'],
+    ['return x ** 2;', -2.5],
+    ['return x ** 1;', '-0'],
+    ['return x ** 0;', NaN],
+    ['return x ** 0;', 1n],
+    ['return x ** -1;', -0],
+    ['return Math.pow(x, 2);', '-2'],
+    ['return Math.pow(x, 2, 1n / 0n);', 1n],
+    ['return Math.sqrt(x);', Number.MIN_VALUE],
+    ['return Math.sqrt(x);', '2'],
+    ['return Math.sqrt(x);', -0],
+    ['return Math.sqrt(x);', -1],
+    ['return Math.fround(x);', 0.1],
+    ['return Math.fround(x);', -1e-46],
+    ['return Math.fround(x);', 1n],
+    ['return BigInt.asIntN(8, x);', '255'],
+    ['return BigInt.asIntN(8, x);', -129n],
+    ['return BigInt.asIntN(0, x);', -1n],
+    ['return BigInt.asUintN(64, x);', -1n],
+    ['return BigInt.asUintN(16, x);', true],
+    ['return BigInt.asUintN(16, x);', 42],
+    ['return BigInt.asUintN(16, x);', 'wrong'],
+    ['return BigInt.asIntN(32, x, 1n / 0n);', 1],
+  ]);
+});
+
+test('Math.f16round covers ties, subnormal spacing and overflow with no host half required', t => {
+  const rows = [
+    [1 + 2 ** -11, 1], [1 + 3 * 2 ** -11, 1 + 2 ** -9],
+    [-(2 ** -25), -0], [3 * 2 ** -25, 2 ** -23], [65519, 65504], [-65520, -Infinity],
+    [NaN, NaN], [Infinity, Infinity],
+  ];
+  let code = translate('export function half(x) { return Math.f16round(x); }') + observer;
+  for (const [x, y] of rows) {
+    if (typeof Math.f16round === 'function') assert.ok(Object.is(Math.f16round(x), y));
+    code += 'example : result (Generated.half [' + value(x) + ']) 20 = some ' +
+      returned(y) + ' := by decide +kernel\n';
+  }
+  verify(t, code);
+});

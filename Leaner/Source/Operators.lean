@@ -1,5 +1,6 @@
 import Leaner.Source.Value
 import Leaner.Source.Math
+import Leaner.Source.Precision
 import Leaner.Source.NumberText
 import Leaner.Source.StringNumeric
 
@@ -7,7 +8,7 @@ import Leaner.Source.StringNumeric
 namespace Leaner.Source
 
 inductive MathUnary where
-  | abs | sign | trunc | ceil | floor | round | clz32
+  | abs | sign | trunc | ceil | floor | round | clz32 | fround | f16round | sqrt
   deriving Repr, DecidableEq
 
 def MathUnary.apply : MathUnary → JS.Number → JS.Number
@@ -18,6 +19,9 @@ def MathUnary.apply : MathUnary → JS.Number → JS.Number
   | .floor => Math.floor
   | .round => Math.round
   | .clz32 => Math.clz32
+  | .fround => Precision.fround
+  | .f16round => Precision.f16round
+  | .sqrt => Precision.sqrt
 
 inductive MathBinary where
   | imul | min | max
@@ -33,6 +37,8 @@ inductive UnaryOp where
   | numeric | plus | minus | bitNot | inc | dec | voidOp
   | length | index (i : Nat)
   | requireBase | requireString | fromCharCode | fromCodePoint
+  | powZero | reciprocal | square
+  | narrowBigInt (signed : Bool) (width : Nat)
   | typeOf | toString | number | bigint | boolean
   | isNaN | isFinite | isInteger | isSafeInteger
   deriving Repr, DecidableEq
@@ -110,6 +116,15 @@ private def numberTest (p : JS.Number → Bool) : Value → Except Fault Value
   | .number n => .ok (.bool (p n))
   | _ => .ok (.bool false)
 
+/-- BigInt.asIntN and BigInt.asUintN take ToBigInt, which rejects
+Number inputs even when the Number denotes an integer. -/
+def narrowBigInt (signed : Bool) (width : Nat) (x : Value) : Except Fault Value := do
+  if let .number _ := x then throw .typeError
+  let .bigint n ← asBigInt x | throw .typeError
+  let modulus := (2 : Int) ^ width
+  let low := n % modulus
+  return .bigint (if signed && 2 * low ≥ modulus then low - modulus else low)
+
 /-- The update operators compute the new value only. The surrounding
 assignment writes it back when the old result is discarded. Unary plus
 uses ToNumber, so applying it to a BigInt throws. -/
@@ -117,6 +132,11 @@ def unary (op : UnaryOp) (x : Value) : Except Fault Value :=
   match op, toNumeric x with
   | .math fn, .number n => .ok (.number (fn.apply n))
   | .math _, .bigint _ => .error .typeError
+  | .narrowBigInt signed width, _ => narrowBigInt signed width x
+  | .powZero, .number _ => .ok (.number (.ofNat 1))
+  | .reciprocal, .number n => .ok (.number ((JS.Number.ofNat 1).div n))
+  | .square, .number n => .ok (.number (n.mul n))
+  | .powZero, .bigint _ | .reciprocal, .bigint _ | .square, .bigint _ => .error .typeError
   | .requireBase, _ => if x.nullish then .error .typeError else .ok x
   | .requireString, _ =>
     match x with

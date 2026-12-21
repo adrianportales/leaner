@@ -2,6 +2,24 @@
 //! expression. No temporary spelling can be an ECMAScript identifier.
 use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
 
+// A Number power with these literal exponents reduces to one exact
+// binary64 operation. Other exponents need a separate rounding policy.
+fn number_power(exponent: Node) -> Option<&'static str> {
+    if exponent.kind() == "UnaryExpression" && exponent.operator() == "-" {
+        return match exponent.get("argument").constant()? {
+            0.0 => Some("powZero"),
+            1.0 => Some("reciprocal"),
+            _ => None,
+        };
+    }
+    match exponent.constant()? {
+        0.0 => Some("powZero"),
+        1.0 => Some("plus"),
+        2.0 => Some("square"),
+        _ => None,
+    }
+}
+
 impl Scope<'_> {
     pub(super) fn temp(&self) -> String {
         let i = self.fresh.get();
@@ -183,6 +201,25 @@ impl Scope<'_> {
             ("", "Number") => "number",
             ("", "BigInt") => "bigint",
             ("Number", "isFinite" | "isNaN" | "isInteger" | "isSafeInteger") => name,
+            ("", "isNaN" | "isFinite") => {
+                return Ok(format!("(.unary .{name} (.unary .plus {x}))"));
+            }
+            ("" | "Number", "parseInt") => return Ok(format!("(.parseInt {x} {y})")),
+            ("" | "Number", "parseFloat") => return Ok(format!("(.parseFloat {x})")),
+            ("BigInt", "asIntN" | "asUintN") => {
+                let width = args
+                    .first()
+                    .and_then(|arg| arg.constant())
+                    .filter(|w| *w <= 65536.0)
+                    .ok_or_else(|| unsupported(e))? as u32;
+                return Ok(format!(
+                    "(.unary (.narrowBigInt {} {width}) {y})",
+                    name == "asIntN"
+                ));
+            }
+            ("Math", "pow") if args.len() >= 2 => {
+                number_power(args[1]).ok_or_else(|| unsupported(e))?
+            }
             ("String", "fromCharCode" | "fromCodePoint") => {
                 let mut current = "(.lit (.string []))".to_owned();
                 for v in values {
@@ -192,7 +229,11 @@ impl Scope<'_> {
                 return Ok(current);
             }
             ("Object", "is") => return Ok(format!("(.sameValue {x} {y})")),
-            ("Math", "abs" | "ceil" | "floor" | "trunc" | "sign" | "round" | "clz32") => {
+            (
+                "Math",
+                "abs" | "ceil" | "floor" | "trunc" | "sign" | "round" | "clz32" | "fround"
+                | "f16round" | "sqrt",
+            ) => {
                 return Ok(format!("(.unary (.math .{name}) {x})"));
             }
             ("Math", "imul") => return Ok(format!("(.bin (.math .imul) {x} {y})")),
@@ -384,6 +425,10 @@ impl Scope<'_> {
             }
             "**" if right.kind() == "bigint" => {
                 return Ok(format!("(.powBigInt {left} {})", right.text()));
+            }
+            "**" => {
+                let power = number_power(right).ok_or_else(|| unsupported(e))?;
+                return Ok(format!("(.unary .{power} {left})"));
             }
             _ => return Err(unsupported(e)),
         };
