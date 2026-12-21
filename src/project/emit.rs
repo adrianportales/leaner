@@ -25,7 +25,7 @@ pub enum EmitMode {
 
 /// Advisory records preserve the canonical protocol representation, including
 /// decimal strings for positions and UTF-16 hex for arbitrary JS text.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrontendFacts {
     pub diagnostics: Vec<Value>,
@@ -38,7 +38,7 @@ pub struct FrontendFacts {
     pub symbols: Vec<Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EdgeKind {
     Import,
@@ -47,7 +47,7 @@ pub enum EdgeKind {
     Type,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CompilerEdge {
     pub from: String,
@@ -81,7 +81,7 @@ pub struct ProjectOutput {
 
 /// Captured writes in compiler order. Empty blockers apply only to the
 /// source check and emit inventory. They do not establish runtime closure.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct EmitBundle {
     pub blockers: Vec<String>,
@@ -151,18 +151,7 @@ impl ProjectCompiler {
             snapshot.payload().tools == self.tools,
             "project tool mismatch",
         )?;
-        let source: Value = serde_json::from_slice(&snapshot.encode())?;
-        let payload = json!({"mode":mode, "snapshot":source});
-        let raw = serde_json::to_vec(&payload)?;
-        let content = hash(&raw);
-        let producer = &self.tools.adapter;
-        let request = hash(format!("ProjectCheck/1.0\n{producer}\n{content}").as_bytes());
-        let input = json!({
-            "dependencies":[snapshot.request_digest()], "digest":content,
-            "family":"ProjectCheck", "length":raw.len().to_string(),
-            "major":"1", "minor":"0", "payload":payload,
-            "producer":producer, "request":request
-        });
+        let (input, request) = project_request(snapshot, mode)?;
         let output = worker::run(
             &self.node,
             &self.package,
@@ -171,6 +160,43 @@ impl ProjectCompiler {
             (FRAME_LIMIT * 2 + 1) as u64,
         )?;
         decode_build(&output, snapshot, mode, request)
+    }
+}
+
+fn project_request(snapshot: &ProjectSnapshot, mode: EmitMode) -> Result<(Value, String)> {
+    let source: Value = serde_json::from_slice(&snapshot.encode())?;
+    let payload = json!({"mode":mode, "snapshot":source});
+    let raw = serde_json::to_vec(&payload)?;
+    let content = hash(&raw);
+    let producer = &snapshot.payload().tools.adapter;
+    let request = hash(format!("ProjectCheck/1.0\n{producer}\n{content}").as_bytes());
+    let input = json!({
+        "dependencies":[snapshot.request_digest()], "digest":content,
+        "family":"ProjectCheck", "length":raw.len().to_string(),
+        "major":"1", "minor":"0", "payload":payload,
+        "producer":producer, "request":request
+    });
+    Ok((input, request))
+}
+
+impl ProjectBuild {
+    // ProjectBuild is an inspectable record. Check its public fields again
+    // when crossing from compiler evidence to executable JavaScript.
+    pub(super) fn validate_for_link(&self, snapshot: &ProjectSnapshot) -> Result<()> {
+        let (_, request) = project_request(snapshot, self.bundle.mode)?;
+        require(
+            self.request == request
+                && self.facts.mode == self.bundle.mode
+                && self.bundle.compiler == snapshot.payload().tools.compiler,
+            "project request changed",
+        )?;
+        require(
+            hash(&serde_json::to_vec(&serde_json::to_value(&self.facts)?)?) == self.facts_digest
+                && hash(&serde_json::to_vec(&serde_json::to_value(&self.bundle)?)?)
+                    == self.bundle_digest,
+            "project output or facts changed",
+        )?;
+        validate_inventory(snapshot, &self.facts, &self.bundle)
     }
 }
 

@@ -15,14 +15,18 @@ fn compiler() -> ProjectCompiler {
 }
 
 fn capture(tools: Toolchain, dependency: &str) -> ProjectSnapshot {
+    capture_pair(
+        tools,
+        "import { Flag } from \"./dep.js\";\nexport const flags = [Flag.Zero, Flag.Alias];\n",
+        dependency,
+    )
+}
+
+fn capture_pair(tools: Toolchain, main: &str, dependency: &str) -> ProjectSnapshot {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("dep.ts"), dependency).unwrap();
-    fs::write(
-        root.join("main.ts"),
-        "import { Flag } from \"./dep.js\";\nexport const flags = [Flag.Zero, Flag.Alias];\n",
-    )
-    .unwrap();
+    fs::write(root.join("main.ts"), main).unwrap();
     let request = SnapshotRequest {
         files: vec![
             ("main.ts".into(), FileKind::Module),
@@ -98,4 +102,124 @@ fn a_dependency_error_keeps_diagnostics_even_when_emit_is_denied() {
     assert_eq!(error["file"], "dep.ts");
     assert_eq!(error["code"], "2322");
     assert_eq!(error["line"], "2");
+}
+
+#[test]
+fn linked_project_uses_real_javascript_requests_and_binds_all_evidence() {
+    let compiler = compiler();
+    let main = "import { twice } from './dep.js'; export const f = (n: bigint) => twice(n) + 1n;";
+    let dep = "export function twice(n: bigint): bigint { return n * 2n; }";
+    let first = capture_pair(compiler.tools().clone(), main, dep);
+    let changed = capture_pair(compiler.tools().clone(), main, &dep.replace("2n", "3n"));
+    let mut build = compiler.check(&first, EmitMode::Standard).unwrap();
+    let second = compiler.check(&changed, EmitMode::Standard).unwrap();
+    let options = leaner::CompileOptions::default();
+    let linked = build.translate_javascript(&first, &options).unwrap();
+    let edited = second.translate_javascript(&changed, &options).unwrap();
+    let executable = &linked.executable;
+    assert_eq!(executable.modules.len(), 2);
+    assert_eq!(executable.modules[0].path, "dist/main.js");
+    assert_eq!(executable.requests[0].resolved, "dist/dep.js");
+    assert_eq!(executable.modules[0], edited.executable.modules[0]);
+    assert!(executable.code.contains("(.bigint 2)"));
+    assert!(edited.executable.code.contains("(.bigint 3)"));
+    assert_ne!(linked.lean_digest, edited.lean_digest);
+    let declaration = |b: &leaner::project::ProjectBuild| {
+        b.bundle
+            .outputs
+            .iter()
+            .find(|w| w.path == "dist/dep.d.ts")
+            .unwrap()
+            .digest
+            .clone()
+    };
+    assert_eq!(declaration(&build), declaration(&second));
+    assert_eq!(
+        build.translate_javascript(&changed, &options).unwrap_err()[0].code,
+        "JS_PROJECT"
+    );
+    assert_eq!(
+        build.translate_javascript(&first, &options).unwrap(),
+        linked
+    );
+    build
+        .bundle
+        .outputs
+        .iter_mut()
+        .find(|w| w.path == "dist/dep.js")
+        .unwrap()
+        .bytes
+        .push(b' ');
+    assert_eq!(
+        build.translate_javascript(&first, &options).unwrap_err()[0].code,
+        "JS_PROJECT"
+    );
+}
+
+#[test]
+fn project_type_only_edges_do_not_become_runtime_imports() {
+    let compiler = compiler();
+    let snapshot = capture_pair(
+        compiler.tools().clone(),
+        "import type { Token } from './dep.js'; export function f(n: Token) { return !n; }",
+        "export type Token = boolean; export function unused() { return new Date(); }",
+    );
+    let build = compiler.check(&snapshot, EmitMode::Standard).unwrap();
+    assert_eq!(build.facts.edges.len(), 1);
+    let linked = build
+        .translate_javascript(&snapshot, &Default::default())
+        .unwrap();
+    assert!(linked.executable.requests.is_empty());
+    assert_eq!(linked.executable.modules.len(), 1);
+    assert!(!linked.executable.code.contains("unused"));
+    let unchecked = compiler.check(&snapshot, EmitMode::Unchecked).unwrap();
+    let error = unchecked
+        .translate_javascript(&snapshot, &Default::default())
+        .unwrap_err();
+    assert_eq!(error[0].code, "JS_PROJECT");
+    assert!(error[0].message.contains("unchecked"));
+}
+
+#[test]
+fn a_resolved_declaration_cannot_supply_a_missing_runtime_module() {
+    let compiler = compiler();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.ts"),
+        "import { get } from './dep.js'; export const read = () => get();",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("dep.d.ts"),
+        "export declare function get(): bigint;",
+    )
+    .unwrap();
+    let plan = SnapshotRequest {
+        files: vec![
+            ("main.ts".into(), FileKind::Module),
+            ("dep.d.ts".into(), FileKind::Declaration),
+        ],
+        probes: vec![
+            ("dep.ts".into(), FileKind::Module),
+            ("dep.tsx".into(), FileKind::Module),
+        ],
+        entry: "main.ts".into(),
+        roots: vec!["main.ts".into()],
+        edges: vec![],
+        aliases: vec![],
+        configs: vec![],
+        environment: vec![],
+        runtime: vec![],
+        tools: compiler.tools().clone(),
+    };
+    let snapshot = ProjectSnapshot::capture(dir.path(), &plan, &"1".repeat(64)).unwrap();
+    let build = compiler.check(&snapshot, EmitMode::Standard).unwrap();
+    assert!(build.bundle.blockers.is_empty());
+    assert_eq!(build.facts.edges[0].to.as_deref(), Some("dep.d.ts"));
+    let error = build
+        .translate_javascript(&snapshot, &Default::default())
+        .unwrap_err();
+    assert_eq!(error[0].code, "JS_LINK");
+    assert_eq!(error[0].file_name, "dist/main.js");
+    assert!(error[0].message.contains("./dep.js"));
 }

@@ -2,10 +2,12 @@
 //! See docs/snapshot.md for the input schema and docs/project-emit.md for W06.
 mod emit;
 mod snapshot;
+mod translate;
 mod view;
 mod worker;
 
 pub use emit::*;
 pub use snapshot::*;
+pub use translate::LinkedProject;
 pub(crate) use view::valid_path;
 pub use view::{FileView, ViewError};
