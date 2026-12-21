@@ -11,6 +11,8 @@ and Reflect. The four division files also appear in the
 
 For a wider sample, the [optional offline survey](broad.md) uses the
 same archive to check 768 more runtime files and 256 syntax errors.
+The [script and module replay](goals.md) runs either selection with
+the source modes specified by each test, including non-strict scripts.
 
 ## Prepare an offline cache
 

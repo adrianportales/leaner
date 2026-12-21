@@ -5,6 +5,10 @@ It runs 768 additional runtime tests and checks 256 parse or early errors.
 The two selections have no files in common except harness and license
 dependencies. The survey is deliberately outside the default test suite.
 
+The default invocation below retains the strict-module adaptation for
+comparison. To run both script modes and modules, use the
+[script and module replay](goals.md).
+
 ## Run offline
 
 Start with the [same archive and builds](README.md#prepare-an-offline-cache).

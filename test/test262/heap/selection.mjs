@@ -71,11 +71,11 @@ export function readCache(root) {
 }
 
 // Concatenate complete verified files. Keep all original bytes including
-// line terminators. An exported marker is initialized only after the test.
-export function assemble(parts) {
+// line terminators. Observe a final true statement or a module export.
+export function assemble(parts, script = false) {
   const boundary = Buffer.from('\n;\n');
   return Buffer.concat([
     ...parts.flatMap(bytes => [bytes, boundary]),
-    Buffer.from('export const __leanerTest262Completed = true;\n'),
+    Buffer.from(script ? 'true;\n' : 'export const __leanerTest262Completed = true;\n'),
   ]);
 }

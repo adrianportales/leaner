@@ -6,7 +6,8 @@ import {
 } from './replay.mjs';
 
 const preamble = 'import Leaner.Source.Heap\n';
-const compile = input => spawnSync(cli, cliArgs, { ...options, input });
+const scriptArgs = ['--script', '--json', '-'];
+const compile = (input, script) => spawnSync(cli, script ? scriptArgs : cliArgs, { ...options, input });
 const clean = run => !run.error && !run.signal && run.status === 0 && run.stderr === '';
 
 // This parser reports syntax and early errors together. No harness,
@@ -27,23 +28,23 @@ export function parseResult(run) {
     : compilerError(run);
 }
 
-export function parseTest(input) {
-  return { inputSha256: sha256(input), ...parseResult(compile(input)) };
+export function parseTest(input, script = false) {
+  return { inputSha256: sha256(input), ...parseResult(compile(input, script)) };
 }
 
-function validModule(text, digest) {
-  return text.startsWith(preamble + '\n-- ECMAScript module SHA-256: ' + digest +
+function validProgram(text, digest, script) {
+  const goal = script ? 'script' : 'module';
+  return text.startsWith(preamble + '\n-- ECMAScript ' + goal + ' SHA-256: ' + digest +
     '\nnamespace Generated\n') && text.endsWith('\nend Generated\n');
 }
 
 // A syntax-only run needs a positive control too. Otherwise a broken
 // parser rejecting every program with JS_SYNTAX would satisfy the suite.
-export function positiveSyntaxControl() {
-  const input = Buffer.from('let x; { let x; }');
+export function positiveSyntaxControl(input = Buffer.from('let x; { let x; }'), script = false) {
   const inputSha256 = sha256(input);
-  const run = compile(input);
+  const run = compile(input, script);
   if (!clean(run)) return { inputSha256, ...compilerError(run) };
-  return validModule(run.stdout, inputSha256)
+  return validProgram(run.stdout, inputSha256, script)
     ? { inputSha256, generatedSha256: sha256(run.stdout), status: 'passed' }
     : { inputSha256, status: 'failed', reason: 'wrong control module or source digest' };
 }
@@ -59,30 +60,68 @@ export function readings(run, expected) {
   }, expected[i]));
 }
 
-// Generated declarations remain intact, including their source bytes and
-// digest. Remove only repeated imports and give each file its own namespace.
+// The compiler prints each closed Function value as one paragraph. Its
+// declaration number can change between tests. Compare the entire value
+// including strictness, spans and all bytecode (also closure indices).
+// Only reuse earlier constants in this Lean file. Never share entry code,
+// source arrays, states or worlds. Keep unknown forms verbatim.
+const functionHeader = /^private def (ts_function[1-9]\d*) : _root_\.Leaner\.Source\.Heap\.Function :=$/;
+const functionBody = /^  \{ name := [^\n]+, body := #\[\n(?:    \.[^\n]*,\n)*    \.ret\] \}$/;
+export function shareFunctions(program, index, seen) {
+  let shared = 0;
+  const blocks = program.split('\n\n').map(block => {
+    const end = block.indexOf('\n');
+    const header = block.slice(0, end);
+    const match = functionHeader.exec(header);
+    const body = block.slice(end + 1);
+    if (!match || !functionBody.test(body) || /\b(ts_function\d+|Generated)\b/.test(body)) return block;
+    const earlier = seen.get(body);
+    if (!earlier) seen.set(body, { index, name: match[1] });
+    if (!earlier || earlier.index === index) return block;
+    shared++;
+    return header + '\n  _root_.Replay' + earlier.index + '.Generated.' + earlier.name;
+  });
+  return { program: blocks.join('\n\n'), shared };
+}
+
+// Remove repeated imports, then give each file its own namespace.
 // Each #eval starts a fresh heap. Never accept partial output on a timeout.
-export function executeBatch(items) {
+export function executeBatch(items, { share = false, check = false, epochClock = false } = {}) {
+  const seen = new Map();
   const results = [];
   const tasks = [];
   for (const item of items) {
     const digest = sha256(item.input);
     const result = { inputSha256: digest };
     results.push(result);
-    const run = compile(item.input);
+    const run = compile(item.input, item.script);
     if (!clean(run)) {
       Object.assign(result, compilerError(run));
       continue;
     }
     result.generatedSha256 = sha256(run.stdout);
-    if (!validModule(run.stdout, digest)) {
+    if (!validProgram(run.stdout, digest, item.script)) {
       Object.assign(result, { status: 'failed', reason: 'wrong generated module or source digest' });
       continue;
     }
     const i = tasks.length;
-    const code = 'namespace Replay' + i + '\n' + run.stdout.slice(preamble.length) +
-      observer(i + ' ') + 'end Replay' + i + '\n';
-    tasks.push({ result, code, expected: item.expected });
+    const original = run.stdout.slice(preamble.length);
+    let program = original;
+    if (share) {
+      const compact = shareFunctions(program, i, seen);
+      program = compact.program;
+      result.sharedFunctions = compact.shared;
+    }
+    let code = 'namespace Replay' + i + '\n' + program +
+      observer(i + ' ', item.script, epochClock) + 'end Replay' + i + '\n';
+    // Re-elaborate the original control program and check equality of
+    // the complete program constants, independently of the observations.
+    const compare = check && result.sharedFunctions > 0;
+    if (compare) {
+      code += 'namespace Separate' + i + '\n' + original + 'end Separate' + i + '\n' +
+        'example : Replay' + i + '.Generated.ts_program = Separate' + i + '.Generated.ts_program := rfl\n';
+    }
+    tasks.push({ result, code, compare, expected: item.expected });
   }
   if (tasks.length) {
     const input = preamble + tasks.map(task => task.code).join('\n');
@@ -92,6 +131,7 @@ export function executeBatch(items) {
     const batchSha256 = sha256(input);
     readings(run, tasks.map(task => task.expected)).forEach((row, i) => {
       Object.assign(tasks[i].result, { batchSha256, index: i }, row);
+      if (tasks[i].compare && row.status === 'passed') tasks[i].result.checkedEquality = true;
     });
   }
   return results;
