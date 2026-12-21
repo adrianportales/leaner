@@ -1,7 +1,9 @@
 mod verify;
 
 use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
-use leaner::{CompileOptions, Diagnostic, NumberMode, compile, compile_javascript};
+use leaner::{
+    CompileOptions, Diagnostic, NumberMode, compile, compile_javascript, javascript_certificate,
+};
 use same_file::Handle;
 use std::env;
 use std::fmt::Display;
@@ -25,6 +27,10 @@ struct Args {
     /// Parse as a strict ECMAScript module (automatic for .js and .mjs)
     #[arg(long)]
     javascript: bool,
+
+    /// Require a Lean-checked exact-byte JavaScript certificate (implies --verify)
+    #[arg(long)]
+    certify: bool,
 
     /// Write Lean to FILE atomically (default stdout)
     #[arg(short, long, value_name = "FILE", value_parser = NonEmptyStringValueParser::new())]
@@ -141,7 +147,10 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
         ));
     }
     let stdin = args.input == "-";
-    let javascript = args.javascript || args.input.ends_with(".js") || args.input.ends_with(".mjs");
+    let javascript = args.certify
+        || args.javascript
+        || args.input.ends_with(".js")
+        || args.input.ends_with(".mjs");
     let file_name = match (stdin, javascript) {
         (true, true) => "stdin.js",
         (true, false) => "stdin.ts",
@@ -166,13 +175,15 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
         namespace: args.namespace,
         numbers: args.numbers,
     };
-    let compiler = if javascript {
+    let compiler = if args.certify {
+        javascript_certificate
+    } else if javascript {
         compile_javascript
     } else {
         compile
     };
     let code = compiler(&source, &options)?;
-    if args.verify {
+    if args.verify || args.certify {
         let file = output.unwrap_or("<generated.lean>");
         verify::check(&code).map_err(|e| match e {
             verify::Error::Environment(e) => {

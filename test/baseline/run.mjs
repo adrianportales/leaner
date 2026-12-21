@@ -115,6 +115,17 @@ function capture() {
   cpSync(checker, env.LEANER_TYPESCRIPT, { recursive: true });
   checkFiles(env.LEANER_TYPESCRIPT, pins);
   report.tools.typescript = { version: ts.version, files: pins };
+  const acorn = process.env.LEANER_ACORN || join(root, 'node_modules/acorn');
+  assert.ok(isAbsolute(acorn), 'LEANER_ACORN must be absolute');
+  const acornPins = {
+    'package.json': '9e422c8225c9cc4c774e9a9392d0ecac7f766b46122ef2db99db0fc4bbedc247',
+    'dist/acorn.js': 'fdb08546776ec6228b03e8d02b40d4ab3255bae5f401adba7ff5dad927ac5c9c',
+  };
+  checkFiles(acorn, acornPins);
+  env.LEANER_ACORN = join(checkout, 'node_modules/acorn');
+  cpSync(acorn, env.LEANER_ACORN, { recursive: true });
+  checkFiles(env.LEANER_ACORN, acornPins);
+  report.tools.acorn = { version: '8.15.0', files: acornPins };
   env.CARGO_TARGET_DIR = join(checkout, 'target');
 }
 

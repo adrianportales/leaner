@@ -28,7 +28,7 @@
       "CLI_LEAN@1:1",
       "CLI_VERIFY@1:1"
     ],
-    "sha256": "b8a5df08bd660c6bd0e3ebe63ae23dd498c40882a2095ba7c5877ef30c641cc3"
+    "sha256": "08bd6ab2347b7f15631eff2b3a4be4758577edb013f8b8c42597a760bd1bf8ca"
   },
   "compiler": {
     "calls": 59,

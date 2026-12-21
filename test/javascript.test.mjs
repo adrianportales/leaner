@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { sha256 } from './baseline/observe.mjs';
@@ -104,4 +106,32 @@ test('compiled JavaScript replays the pinned division and conversion rows includ
       returned(expected) + ' := by decide +kernel\n';
   }
   verify(t, code);
+});
+
+test('exact-byte proofs reject changed source, instructions, parameter binding and export', t => {
+  const formula = readFileSync(new URL('../examples/javascript/FormulaExample.lean', import.meta.url), 'utf8');
+  const grant = readFileSync(new URL('../examples/javascript/Grant.lean', import.meta.url), 'utf8');
+  const negate = readFileSync(new URL('../examples/javascript/Negate.lean', import.meta.url), 'utf8');
+  for (const original of [formula, grant, negate]) {
+    if (verify(t, original) === null) return;
+  }
+  for (const [original, from, to] of [
+    [formula, '[101, 120', '[100, 120'],
+    [formula, '.bin .mul', '.bin .sub'],
+    [formula, '.binary .add', '.binary .sub'],
+    [formula, '"compute42"', '"compute43"'],
+    [grant, 'args[1]?', 'args[0]?'],
+    [grant, '.bin .le', '.bin .lt'],
+    [negate, '.negated', '.unary .bitNot'],
+  ]) {
+    const changed = original.replace(from, to);
+    assert.notEqual(changed, original);
+    const run = spawnSync(process.env.LEAN || 'lean', ['--stdin'], {
+      env: { ...process.env, LEAN_PATH: resolve('.lake/build/lib/lean') },
+      encoding: 'utf8', timeout: 60_000, input: changed,
+    });
+    assert.ifError(run.error);
+    assert.equal(run.status, 1, from);
+    assert.match(run.stdout + run.stderr, /error:.*(?:type mismatch|decide|failed)/i);
+  }
 });

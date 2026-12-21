@@ -100,3 +100,50 @@ fn module_mode_rejects_without_executing_or_overwriting_previous_output() {
     assert_eq!(diagnostics[0]["line"], 2);
     assert_eq!(diagnostics[0]["fileName"], "input.mjs");
 }
+
+#[test]
+fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
+    use leaner::javascript_certificate;
+    for (stem, name) in [
+        ("grant", "Grant"),
+        ("formula", "FormulaExample"),
+        ("negate", "Negate"),
+    ] {
+        let options = CompileOptions {
+            namespace: name.into(),
+            ..Default::default()
+        };
+        let source = fs::read_to_string(format!("examples/javascript/{stem}.js")).unwrap();
+        let expected = fs::read_to_string(format!("examples/javascript/{name}.lean")).unwrap();
+        assert_eq!(javascript_certificate(&source, &options).unwrap(), expected);
+        for changed in [
+            source.replace('\n', "\r\n"),
+            source.replace("return ", "return\n"),
+            format!("{source};"),
+        ] {
+            let error = javascript_certificate(&changed, &options).unwrap_err();
+            assert_eq!(error[0].code, "JS_CERTIFICATE");
+        }
+    }
+    for token in ["+", "-", "*", "/", "%"] {
+        let source = format!("export function compute(a, b) {{\n    return a {token} b;\n}}\n");
+        let code = javascript_certificate(&source, &CompileOptions::default()).unwrap();
+        assert!(code.contains("Certified.BigIntCorrect"));
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("outside.js");
+    let output = temp.path().join("previous.lean");
+    fs::write(&input, "export const f = x => !x;").unwrap();
+    fs::write(&output, "previous").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_leaner"))
+        .arg("--certify")
+        .arg(input)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("JS_CERTIFICATE"));
+    assert_eq!(fs::read_to_string(output).unwrap(), "previous");
+}

@@ -68,8 +68,11 @@ export function checkTraces(traces, expected, platform = process.platform) {
 export function embeddedModules(verifier, sources) {
   const modules = [...verifier.matchAll(/include_str!\("\.\.\/(Leaner\/Runtime\/[^"]+\.lean)"\)/g)]
     .map(m => m[1]);
+  const embedded = [...verifier.matchAll(/modules!\[([^\]]*)\]/g)]
+    .flatMap(m => [...m[1].matchAll(/"([^"]+)"/g)].map(item => 'Leaner/' + item[1] + '.lean'));
+  modules.push(...embedded.filter(p => p.startsWith('Leaner/Runtime/')));
   const pinned = Object.keys(sources).filter(p => p.startsWith('Leaner/Runtime/'));
   assert.ok(pinned.length > 0, 'empty runtime');
   assert.deepEqual([...modules].sort(), pinned.sort(), 'embedded runtime inventory');
-  return modules;
+  return [...modules, ...embedded.filter(p => !p.startsWith('Leaner/Runtime/'))];
 }

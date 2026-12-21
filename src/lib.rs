@@ -79,7 +79,7 @@ pub fn compile(
     source: &str,
     options: &CompileOptions,
 ) -> std::result::Result<String, Vec<Diagnostic>> {
-    compile_module(source, options, false)
+    compile_module(source, options, Mode::TypeScript)
 }
 
 /// Translate a strict ECMAScript module to functions over tagged values.
@@ -89,15 +89,32 @@ pub fn compile_javascript(
     source: &str,
     options: &CompileOptions,
 ) -> std::result::Result<String, Vec<Diagnostic>> {
-    compile_module(source, options, true)
+    compile_module(source, options, Mode::JavaScript)
+}
+
+/// Emit a candidate exact-byte proof with the JavaScript translation.
+/// Check the resulting file in Lean before relying on its theorem. The CLI
+/// does this automatically with `--certify`.
+pub fn javascript_certificate(
+    source: &str,
+    options: &CompileOptions,
+) -> std::result::Result<String, Vec<Diagnostic>> {
+    compile_module(source, options, Mode::Certificate)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    TypeScript,
+    JavaScript,
+    Certificate,
 }
 
 fn compile_module(
     source: &str,
     options: &CompileOptions,
-    javascript: bool,
+    mode: Mode,
 ) -> std::result::Result<String, Vec<Diagnostic>> {
-    translate(source, javascript, options).map_err(|errors| {
+    translate(source, mode, options).map_err(|errors| {
         let mut starts = vec![0];
         let mut cr = false;
         for (i, unit) in source.encode_utf16().enumerate() {
@@ -126,7 +143,7 @@ fn compile_module(
 
 fn translate(
     source: &str,
-    javascript: bool,
+    mode: Mode,
     options: &CompileOptions,
 ) -> std::result::Result<String, Vec<Rejection>> {
     let namespace = options.namespace.as_str();
@@ -142,7 +159,7 @@ fn translate(
             "Choose a fresh namespace starting with an uppercase ASCII letter, using only letters and digits. Prop, Sort and Type are reserved.",
         )]);
     }
-    let nodes = if javascript {
+    let nodes = if mode != Mode::TypeScript {
         if options.numbers != NumberMode::Js {
             return Err(vec![Rejection::at_start(
                 "JS_NUMBERS",
@@ -159,8 +176,13 @@ fn translate(
         let worker = std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
             .spawn_scoped(scope, || {
-                if javascript {
-                    return javascript::emit(ast::Node::root(&nodes), source, namespace);
+                if mode != Mode::TypeScript {
+                    return javascript::emit(
+                        ast::Node::root(&nodes),
+                        source,
+                        namespace,
+                        mode == Mode::Certificate,
+                    );
                 }
                 let model = module::lower(ast::Node::root(&nodes), options.numbers)?;
                 Ok(emit::emit(&model, source, namespace, options.numbers))

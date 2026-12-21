@@ -1,6 +1,8 @@
 //! Lower a closed, strict module to the resumable Lean local machine.
 //! Only parser-validated identifiers and canonical numeric digits reach the
 //! printer. No expression can call user code or write an enclosing binding.
+mod certificate;
+
 use crate::ast::Node;
 use crate::names::safe_name;
 use crate::{Rejection, Result};
@@ -31,7 +33,7 @@ fn sequence(parts: &[String]) -> String {
     }
 }
 
-pub(super) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> {
+pub(super) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> Result<String> {
     let mut exports = Vec::new();
     let mut globals = HashSet::new();
     for item in root.list("body") {
@@ -75,8 +77,22 @@ pub(super) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
         return Err(root.reject("JS_EXPORT", "Expected at least one exported function."));
     }
 
+    let certificate = if certify {
+        let (name, f) = exports[0];
+        Some(certificate::propose(source, name, f).ok_or_else(|| {
+            root.reject(
+                "JS_CERTIFICATE",
+                "The exact module bytes are outside the certified Boolean and BigInt grammars.",
+            )
+        })?)
+    } else {
+        None
+    };
+    let module = certificate
+        .as_ref()
+        .map_or_else(|| "Local".to_owned(), |c| format!("Local.{}", c.module));
     let mut out = format!(
-        "import Leaner.Source.Local\n\n-- ECMAScript module SHA-256: {:x}\nnamespace {namespace}\n",
+        "import Leaner.Source.{module}\n\n-- ECMAScript module SHA-256: {:x}\nnamespace {namespace}\n",
         Sha256::digest(source)
     );
     for (name, f) in exports {
@@ -91,6 +107,9 @@ pub(super) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
             "args"
         };
         writeln!(out, "\ndef «{}» ({args} : List _root_.Leaner.Source.Value) : _root_.Leaner.Source.Local.Stmt :=\n  {body}", safe_name(name)).unwrap();
+    }
+    if let Some(c) = certificate {
+        out.push_str(&c.theorem);
     }
     writeln!(out, "\nend {namespace}").unwrap();
     Ok(out)

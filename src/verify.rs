@@ -27,6 +27,20 @@ const LOCAL: &[(&str, &str)] = modules![
     "Source/Local",
 ];
 
+const CERTIFIED: &[(&str, &str)] = modules![
+    "Source/Syntax",
+    "Source/Check",
+    "Source/Eval",
+    "Source/BigInt",
+    "Source/BigInt/Proofs",
+    "Source/BigInt/Check",
+    "Source/Local/Proofs",
+    "Source/Local/Compatibility",
+    "Source",
+];
+const EXACT: &[(&str, &str)] = modules!["Source/Local/Certified"];
+const FORMULA: &[(&str, &str)] = modules!["Source/Local/Formula"];
+
 pub enum Error {
     Environment(io::Error),
     Rejected(String),
@@ -39,13 +53,15 @@ impl From<io::Error> for Error {
 }
 
 pub fn check(code: &str) -> Result<(), Error> {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let local = code.starts_with("import Leaner.Source.Local");
+    // Exact-byte certificates rebuild a larger independent source model.
+    let timeout = Duration::from_secs(if local { 180 } else { 60 });
+    let deadline = Instant::now() + timeout;
     let executable = env::var_os("LEAN")
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "lean".into());
     let mut lean = Command::new(&executable);
     let dir;
-    let local = code.starts_with("import Leaner.Source.Local");
     if local || code.starts_with("import Leaner.Runtime.Number\n") {
         // Give every invocation a private search path, independent of previously built oleans.
         dir = tempfile::Builder::new()
@@ -53,7 +69,17 @@ pub fn check(code: &str) -> Result<(), Error> {
             .tempdir()?;
         let target = dir.path().join("Leaner");
         let extra = if local { LOCAL } else { &[] };
-        for (module, text) in RUNTIME.iter().chain(extra) {
+        let proofs = if code.starts_with("import Leaner.Source.Local.") {
+            CERTIFIED
+        } else {
+            &[]
+        };
+        let checker = match code.lines().next() {
+            Some("import Leaner.Source.Local.Certified") => EXACT,
+            Some("import Leaner.Source.Local.Formula") => FORMULA,
+            _ => &[],
+        };
+        for (module, text) in RUNTIME.iter().chain(extra).chain(proofs).chain(checker) {
             let source = target.join(format!("{module}.lean"));
             fs::create_dir_all(source.parent().unwrap())?;
             fs::write(&source, text)?;
@@ -66,7 +92,7 @@ pub fn check(code: &str) -> Result<(), Error> {
                 .arg(source.with_extension("olean"))
                 .arg(source)
                 .stdin(Stdio::null());
-            invoke(build, deadline)?;
+            invoke(build, deadline, timeout)?;
         }
         lean.env("LEAN_PATH", dir.path());
     }
@@ -76,10 +102,10 @@ pub fn check(code: &str) -> Result<(), Error> {
     input.write_all(code.as_bytes())?;
     input.rewind()?;
     lean.arg("--stdin").stdin(input);
-    invoke(lean, deadline)
+    invoke(lean, deadline, timeout)
 }
 
-fn invoke(mut command: Command, deadline: Instant) -> Result<(), Error> {
+fn invoke(mut command: Command, deadline: Instant, timeout: Duration) -> Result<(), Error> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
     command
@@ -98,9 +124,11 @@ fn invoke(mut command: Command, deadline: Instant) -> Result<(), Error> {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(
-                io::Error::new(io::ErrorKind::TimedOut, "Lean exceeded 60 seconds.").into(),
-            );
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Lean exceeded {} seconds.", timeout.as_secs()),
+            )
+            .into());
         }
         thread::sleep(Duration::from_millis(10));
     };
