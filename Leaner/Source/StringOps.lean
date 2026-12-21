@@ -12,6 +12,7 @@ inductive StringOp where
   | iteratorElement
   | slice | substring
   | indexOf | lastIndexOf | includes | startsWith | endsWith
+  | replace | replaceAll | padStart | padEnd | «repeat»
   | trim | trimStart | trimEnd | isWellFormed | toWellFormed
   deriving Repr, DecidableEq
 
@@ -104,6 +105,73 @@ private def search (op : StringOp) (s : Units) (first second : Value) : Except F
 
 private def trimRight (s : Units) : Units := (s.reverse.dropWhile StringNumeric.isSpace).reverse
 
+/-- GetSubstitution (§22.1.3.19.1) with no captures. Numbered and named
+references remain literal. Append to the reversed output, using the
+original source for both context substitutions. -/
+private def substitute (s matched following : Units) (pos : Nat) : Units → Units → Units
+  | [], out => out
+  | [c], out => c :: out
+  | a :: b :: rest, out =>
+    if a == 0x24 then
+      let next := match b with
+        | 0x24 => 0x24 :: out                    -- $$
+        | 0x26 => matched.reverseAux out         -- $&
+        | 0x60 => (s.take pos).reverseAux out    -- dollar + grave accent
+        | 0x27 => following.reverseAux out       -- $'
+        | _ => b :: a :: out
+      substitute s matched following pos rest next
+    else substitute s matched following pos (b :: rest) (a :: out)
+
+/-- Search the original code units, skipping the rest of each nonempty
+match. An empty needle visits every boundary, including the final one.
+The output is reversed once after the last substitution. -/
+private def replaceFrom (all : Bool) (s needle template : Units) (width : Nat) :
+    Units → Nat → Nat → Units → Units
+  | [], pos, _, out =>
+    if needle.isEmpty then (substitute s [] [] pos template out).reverse else out.reverse
+  | c :: rest, pos, skip, out =>
+    if skip > 0 then replaceFrom all s needle template width rest (pos + 1) (skip - 1) out
+    else if needle.isPrefixOf (c :: rest) then
+      let following := (c :: rest).drop width
+      let next := substitute s needle following pos template out
+      if all then
+        replaceFrom all s needle template width rest (pos + 1) (width - 1)
+          (if needle.isEmpty then c :: next else next)
+      else next.reverseAux following
+    else replaceFrom all s needle template width rest (pos + 1) 0 (c :: out)
+
+private def copies (s : Units) : Nat → Units → Units
+  | 0, tail => tail
+  | n + 1, tail => copies s n (s ++ tail)
+
+/-- StringPad truncates the last copy by code units, even within a pair. -/
+def padding (fill : List UInt16) (n : Nat) : List UInt16 :=
+  if fill.isEmpty then []
+  else copies fill (n / fill.length) (fill.take (n % fill.length))
+
+-- The compiler bounds padding targets and repeat counts at 65536. As
+-- with string concatenation, execution assumes space for the result.
+-- Reject infinite repeat counts and impossible lengths before allocation.
+private def maxLength : Nat := 9007199254740991
+
+private def repeatString (s : Units) (count : Value) : Except Fault Value := do
+  let .number n ← unary .plus count | throw .typeError
+  if let .infinity _ := n then throw .rangeError
+  let k := n.truncInt
+  if k < 0 then throw .rangeError
+  if s.isEmpty then return .string []
+  if s.length * k.toNat > maxLength then throw .rangeError
+  return .string (copies s k.toNat [])
+
+private def pad (op : StringOp) (s : Units) (first second : Value) : Except Fault Value := do
+  let target := (← position first maxLength).toNat
+  if target ≤ s.length then return .string s
+  let fill := if second == .undefined then [0x20] else second.text
+  if fill.isEmpty then return .string s
+  if target > maxLength then throw .rangeError
+  let extra := padding fill (target - s.length)
+  return .string (if op == .padStart then extra ++ s else s ++ extra)
+
 /-- Direct method lookup on a primitive with unmodified intrinsics. The
 caller supplies undefined for omitted arguments and handles receiver
 and argument evaluation. RegExp and object arguments are outside Value. -/
@@ -124,6 +192,11 @@ def apply (op : StringOp) (receiver first second : Value) : Except Fault Value :
   | .slice | .substring => extract op s first second
   | .indexOf | .lastIndexOf | .includes | .startsWith | .endsWith =>
     search op s first second
+  | .replace | .replaceAll =>
+    let needle := first.text
+    return .string (replaceFrom (op == .replaceAll) s needle second.text needle.length s 0 0 [])
+  | .repeat => repeatString s first
+  | .padStart | .padEnd => pad op s first second
   | .trimStart => return .string (s.dropWhile StringNumeric.isSpace)
   | .trimEnd => return .string (trimRight s)
   | .trim => return .string (trimRight (s.dropWhile StringNumeric.isSpace))
@@ -166,6 +239,81 @@ theorem repaired_isWellFormed (s : List UInt16) :
   change Except.ok (ε := Fault) (Value.bool (repair (repair s) == repair s)) = _
   rw [repair_idempotent]
   simp
+
+private theorem copies_length (s tail : Units) (n : Nat) :
+    (copies s n tail).length = s.length * n + tail.length := by
+  induction n generalizing tail with
+  | zero => simp [copies]
+  | succ n ih =>
+    rw [copies, ih, List.length_append, Nat.mul_succ, Nat.add_assoc]
+
+theorem padding_length (fill : List UInt16) (n : Nat) (h : fill ≠ []) :
+    (padding fill n).length = n := by
+  have hlen := List.length_pos_iff.mpr h
+  rw [padding, if_neg (by simp [h]), copies_length, List.length_take,
+    Nat.min_eq_left (Nat.le_of_lt (Nat.mod_lt n hlen)), Nat.div_add_mod]
+
+theorem repeat_zero (s : List UInt16) (ignored : Value) :
+    apply .repeat (.string s) (.number .zero) ignored = .ok (.string []) := by
+  cases s <;> rfl
+
+theorem repeat_length (s result : List UInt16) (n : JS.Number) (ignored : Value)
+    (h : apply .repeat (.string s) (.number n) ignored = .ok (.string result)) :
+    result.length = s.length * n.truncInt.toNat := by
+  have plus : unary .plus (.number n) = .ok (.number n) := rfl
+  change repeatString s (.number n) = _ at h
+  simp only [repeatString, plus, Bind.bind, Except.bind, Except.pure, Pure.pure] at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  split at h
+  · rename_i empty
+    cases h
+    simp [List.isEmpty_iff.mp empty]
+  · split at h <;> try contradiction
+    cases h
+    simp [copies_length]
+
+private theorem insert_boundaries (original rest : Units) (c : UInt16) (pos : Nat) (out : Units) :
+    replaceFrom true original [] [c] 0 rest pos 0 out =
+      out.reverse ++ c :: rest.flatMap (fun x => [x, c]) := by
+  induction rest generalizing pos out with
+  | nil =>
+    change (c :: out).reverse = _
+    simp
+  | cons x xs ih =>
+    change replaceFrom true original [] [c] 0 xs (pos + 1) 0 (x :: c :: out) = _
+    rw [ih]
+    simp
+
+/-- The empty needle matches at both ends and between all code units. -/
+theorem replaceAll_empty_singleton (s : List UInt16) (c : UInt16) :
+    apply .replaceAll (.string s) (.string []) (.string [c]) =
+      .ok (.string (c :: s.flatMap (fun x => [x, c]))) := by
+  change Except.ok (ε := Fault) (Value.string (replaceFrom true s [] [c] 0 s 0 0 [])) = _
+  rw [insert_boundaries]
+  rfl
+
+-- The prefix and suffix refer to the original string at each match.
+example : apply .replaceAll (.string [1, 2, 1]) (.string [1])
+    (.string [0x24, 0x60, 0x24, 0x26, 0x24, 0x27]) =
+    .ok (.string [1, 2, 1, 2, 1, 2, 1]) := rfl
+example : apply .replace (.string [1, 1]) (.string [1])
+    (.string [0x24, 0x24, 0x24, 0x31, 0x24, 0x3c, 0x61, 0x3e]) =
+    .ok (.string [0x24, 0x24, 0x31, 0x24, 0x3c, 0x61, 0x3e, 1]) := rfl
+example : apply .replaceAll (.string [1, 1, 1]) (.string [1, 1]) (.string [2]) =
+    .ok (.string [2, 1]) := rfl
+example : apply .replaceAll (.string [0xd83d, 0xde00]) (.string []) (.string [0x2e]) =
+    .ok (.string [0x2e, 0xd83d, 0x2e, 0xde00, 0x2e]) := rfl
+example : apply .padStart (.string [1]) (.number (.ofNat 4)) (.string [0xd83d, 0xde00]) =
+    .ok (.string [0xd83d, 0xde00, 0xd83d, 1]) := rfl
+example : apply .padEnd (.string [1]) (.number (.ofNat 3)) .undefined =
+    .ok (.string [1, 0x20, 0x20]) := rfl
+example : apply .padEnd (.string [1]) (.number .posInf) (.string []) =
+    .ok (.string [1]) := rfl
+example : apply .repeat (.string [1, 2]) (.string [0x32, 0x2e, 0x35]) .undefined =
+    .ok (.string [1, 2, 1, 2]) := rfl
+example : apply .repeat (.string []) (.number .negInf) .undefined = .error .rangeError := rfl
+example : apply .repeat (.string [1]) (.bigint 2) .undefined = .error .typeError := rfl
 
 -- UTF-16 indexing versus full code points, including lone surrogates.
 example : apply .charAt (.string [0xd83d, 0xde00]) .undefined .undefined =
