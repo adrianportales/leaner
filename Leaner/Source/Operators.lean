@@ -2,6 +2,7 @@ import Leaner.Source.Value
 import Leaner.Source.Math
 import Leaner.Source.Precision
 import Leaner.Source.Power
+import Leaner.Source.Elementary
 import Leaner.Source.NumberText
 import Leaner.Source.StringNumeric
 
@@ -10,6 +11,7 @@ namespace Leaner.Source
 
 inductive MathUnary where
   | abs | sign | trunc | ceil | floor | round | clz32 | fround | f16round | sqrt
+  | exp | log | expm1 | log1p | log2 | log10 | cbrt | sinh | cosh | tanh | asinh | acosh | atanh
   deriving Repr, DecidableEq
 
 def MathUnary.apply : MathUnary → JS.Number → JS.Number
@@ -23,6 +25,19 @@ def MathUnary.apply : MathUnary → JS.Number → JS.Number
   | .fround => Precision.fround
   | .f16round => Precision.f16round
   | .sqrt => Precision.sqrt
+  | .exp => Elementary.exp
+  | .log => Elementary.log
+  | .expm1 => Elementary.expm1
+  | .log1p => Elementary.log1p
+  | .log2 => Elementary.log2
+  | .log10 => Elementary.log10
+  | .cbrt => Elementary.cbrt
+  | .sinh => Elementary.sinh
+  | .cosh => Elementary.cosh
+  | .tanh => Elementary.tanh
+  | .asinh => Elementary.asinh
+  | .acosh => Elementary.acosh
+  | .atanh => Elementary.atanh
 
 inductive MathBinary where
   | imul | min | max | pow
@@ -185,6 +200,29 @@ def unary (op : UnaryOp) (x : Value) : Except Fault Value :=
   | .inc, .bigint i => .ok (.bigint (i + 1))
   | .dec, .number n => .ok (.number (n.sub (.ofNat 1)))
   | .dec, .bigint i => .ok (.bigint (i - 1))
+
+/-- The call evaluates the complete argument list before any coercion.
+This includes arguments following NaN, infinity and invalid code points. -/
+inductive Variadic where
+  | min | max | hypot | fromCharCode | fromCodePoint | concat
+  deriving Repr, DecidableEq
+
+def Variadic.apply (op : Variadic) (args : List Value) : Except Fault Value := do
+  match op with
+  | .concat => return .string (args.flatMap Value.text)
+  | .fromCharCode | .fromCodePoint =>
+    let kind := if op = .fromCharCode then UnaryOp.fromCharCode else .fromCodePoint
+    let chunks ← args.mapM fun v => do
+      let .string s ← unary kind v | throw Fault.typeError
+      return s
+    return .string chunks.flatten
+  | .min | .max | .hypot =>
+    let xs ← args.mapM fun v => do
+      let .number n ← unary .plus v | throw Fault.typeError
+      return n
+    if op = .hypot then return .number (Elementary.hypot xs)
+    if op = .min then return .number (xs.foldl Math.min .posInf)
+    return .number (xs.foldl Math.max .negInf)
 
 /-- BigInt uses unbounded two's complement. The bits of `-x - 1` are
 the complement of those of `x`. For mixed signs clear the bits of the

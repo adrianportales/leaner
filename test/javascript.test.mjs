@@ -230,6 +230,65 @@ test('dynamic exponentiation converts both operands and separates Math.pow from 
     returned(1.4142135623730951) + ' := by decide +kernel\n');
 });
 
+test('spreading into intrinsics preserves empty argument lists and trailing effects', async t => {
+  await checkBodies(t, [
+    ['return Math.max(...x);', '13'],
+    ['return Math.min(...[]);'],
+    ['return Math.min(...[0,-0]);'],
+    ['return Math.min(...[NaN,1n]);'],
+    ['return Math.min(...[1n], 1n/0n);'],
+    ['return Math.max(...new Int8Array([255,2,3]));'],
+    ['return String.fromCodePoint(...[65,128640]);'],
+    ['return String.fromCharCode(...[65537, 65]);'],
+    ['return String.fromCodePoint(...[-1],1n/0n);'],
+    ['return Number(...[]);'],
+    ['return Number(...[undefined]);'],
+    ['return String(...[]);'],
+    ['return String(...[undefined]);'],
+    ['return Object.is(...[-0,0]);'],
+    ['return Math.imul(...[1,2,3]);'],
+    ['return Math.pow(...[2,3]);'],
+    ['return "abc".slice(...[1,2]);'],
+    ['return x.concat(...["a", 1n],false);','a'],
+    ['return x.concat(...[1n/0n]);',null],
+    ['return [1,2,1].lastIndexOf(...[1]);'],
+    ['return [1,2,1].lastIndexOf(...[1,undefined]);'],
+    ['return [1,2,1].toString(...["/"]);'],
+    ['const x1=[2,3]; return x1.join(...["|",x1[1]++]);'],
+  ]);
+});
+
+test('elementary Math handles domains, signed zero and coercion before hypot', async t => {
+  await checkBodies(t, [
+    ['return Math.hypot();'],
+    ['return Math.hypot(...[3,4,12]);'],
+    ['return Math.hypot(NaN,-Infinity);'],
+    ['return Math.hypot(Infinity,1n);'],
+    ['return Math.hypot(1n,1n/0n);'],
+    ['return Math.hypot("3",4);'],
+    ['return Math.cbrt(x);', -27],
+    ['return Math.cbrt(x);', -0],
+    ['return Math.log1p(x);', -0],
+    ['return Math.expm1(x);', -0],
+    ['return Math.log2(x);', Number.MIN_VALUE],
+    ['return Math.log10(x);', 1000],
+    ['return Math.exp(x);', 0],
+    ['return Math.exp(x);', 1],
+    ['return Math.log(x);', -1],
+    ['return Math.log(x);', 2],
+    ['return Math.exp(x);', 1n],
+    ['return Math.sinh(x);', -0],
+    ['return Math.cosh(x);', 0],
+    ['return Math.tanh(x);', -Infinity],
+    ['return Math.asinh(x);', -0],
+    ['return Math.acosh(x);', 1],
+    ['return Math.atanh(x);', -1],
+  ]);
+  const code = translate('export function f(){return Math.tanh(0.4970496957206463);}');
+  verify(t, code + observer + 'example : result (Generated.f []) 20 = some ' +
+    returned(0.4597937361688819) + ' := by decide +kernel\n');
+});
+
 test('spread captures each iterable before the next element or call argument', async t => {
   await checkFunctions(t, `
     function collect(...xs) { return xs.join("|"); }

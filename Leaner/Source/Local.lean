@@ -35,6 +35,8 @@ inductive Expr where
   | arrayLength (source : ArrayRef)
   | arrayIndex (source : ArrayRef) (index : Expr)
   | arrayOwn (source : ArrayRef) (key : Expr)
+  | variadic (op : Variadic) (args : ArrayRef)
+  | arrayApply (op : ArrayOp) (source args : ArrayRef)
   | jsonValue (value : Expr)
   | jsonArray (source : ArrayRef)
   | jsonRecord (fields : List (List UInt16 × String))
@@ -80,6 +82,10 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     let values ← source.read env
     op.apply values a b supplied
   | .arrayLength source => do return .number (.ofNat (← source.read env).length)
+  | .variadic op args => do op.apply (← args.read env)
+  | .arrayApply op source args => do
+    let xs ← args.read env
+    op.apply (← source.read env) (xs[0]?.getD .undefined) (xs[1]?.getD .undefined) (xs.length ≥ 2)
   | .arrayIndex source index => do
     let key ← index.eval env
     return ArrayRef.item (← source.read env) key

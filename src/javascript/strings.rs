@@ -74,11 +74,22 @@ impl Scope<'_> {
             self.expr(callee.get("object"), steps)?
         };
         let receiver = self.save(steps, format!("(.unary .requireBase {base})"));
-        let mut values = Vec::new();
-        for arg in args {
-            let value = self.expr(arg, steps)?;
-            values.push(self.save(steps, value));
+        if property == "concat" {
+            let values = self.vector_args(&args, steps)?;
+            return Ok(Some(format!(
+                "(.bin .add (.unary .requireString {receiver}) (.variadic .concat {values}))"
+            )));
         }
+        let values = if let Some((_, values)) = self.spread_pair(&args, steps)? {
+            values
+        } else {
+            let mut values = Vec::new();
+            for arg in args {
+                let value = self.expr(arg, steps)?;
+                values.push(self.save(steps, value));
+            }
+            values
+        };
         let first = values.first().map_or(UNDEFINED, String::as_str);
         let second = values.get(1).map_or(UNDEFINED, String::as_str);
         Ok(Some(match property {
@@ -87,13 +98,6 @@ impl Scope<'_> {
             "toString" => format!("(.toRadix {receiver} {first})"),
             "toFixed" | "toPrecision" | "toExponential" => {
                 format!("(.decimal .{property} {receiver} {first})")
-            }
-            "concat" => {
-                let mut current = format!("(.unary .requireString {receiver})");
-                for v in values {
-                    current = self.save(steps, format!("(.bin .add {current} {v})"));
-                }
-                current
             }
             _ => format!("(.stringOp .{property} {receiver} {first} {second})"),
         }))

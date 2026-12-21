@@ -151,6 +151,18 @@ impl Scope<'_> {
         // Array.prototype.toString calls join with no arguments. Ignored
         // extra arguments may mutate a slot or throw before the call.
         let op = if name == "toString" { "join" } else { name };
+        if args.iter().any(|arg| arg.kind() == "SpreadElement") {
+            let values = self.vector_args(&args, steps)?;
+            let values = if name == "toString" {
+                "(.slots [])"
+            } else {
+                &values
+            };
+            return Ok(Some(format!(
+                "(.arrayApply .{op} {} {values})",
+                a.reference()
+            )));
+        }
         let mut values = [UNDEFINED.to_owned(), UNDEFINED.to_owned()];
         for (i, &arg) in args.iter().enumerate() {
             let value = self.expr(arg, steps)?;

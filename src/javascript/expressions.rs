@@ -20,6 +20,24 @@ impl Scope<'_> {
         t
     }
 
+    // A fixed-arity intrinsic can receive a dynamic list via spread. Read
+    // missing slots as undefined, retaining the true length for casts whose
+    // no-argument case differs from an explicit undefined.
+    pub(super) fn spread_pair(
+        &self,
+        args: &[Node],
+        steps: &mut Vec<String>,
+    ) -> Result<Option<(String, Vec<String>)>> {
+        if !args.iter().any(|arg| arg.kind() == "SpreadElement") {
+            return Ok(None);
+        }
+        let a = self.vector_args(args, steps)?;
+        let pair = (0..2)
+            .map(|i| format!("(.arrayIndex {a} (.lit (.bigint {i})))"))
+            .collect();
+        Ok(Some((a, pair)))
+    }
+
     // An earlier read or exception must take place before a later write/call.
     // Without effects the Lean expression evaluator already does this.
     fn ordered(
@@ -200,16 +218,41 @@ impl Scope<'_> {
             }
             _ => return Err(unsupported(e)),
         };
-        let mut values = Vec::new();
         let args = e.list("arguments");
-        for arg in &args {
-            let v = self.expr(*arg, steps)?;
-            values.push(if args.len() > 1 {
-                self.save(steps, v)
-            } else {
-                v
-            });
+        if matches!(
+            (base, name),
+            ("Math", "min" | "max" | "hypot") | ("String", "fromCharCode" | "fromCodePoint")
+        ) {
+            return Ok(format!(
+                "(.variadic .{name} {})",
+                self.vector_args(&args, steps)?
+            ));
         }
+        let values = if let Some((a, values)) = self.spread_pair(&args, steps)? {
+            if base.is_empty() && matches!(name, "String" | "Number") {
+                let (op, empty) = if name == "String" {
+                    ("toString", "(.string [])")
+                } else {
+                    ("number", "(.number .zero)")
+                };
+                return Ok(format!(
+                    "(.choose (.arrayLength {a}) (.unary .{op} {}) (.lit {empty}))",
+                    values[0]
+                ));
+            }
+            values
+        } else {
+            let mut values = Vec::new();
+            for arg in &args {
+                let v = self.expr(*arg, steps)?;
+                values.push(if args.len() > 1 {
+                    self.save(steps, v)
+                } else {
+                    v
+                });
+            }
+            values
+        };
         let x = values.first().map_or(UNDEFINED, String::as_str);
         let y = values.get(1).map_or(UNDEFINED, String::as_str);
         let op = match (base, name) {
@@ -240,31 +283,16 @@ impl Scope<'_> {
                 ));
             }
             ("Math", "pow") => return Ok(format!("(.bin (.math .pow) {x} {y})")),
-            ("String", "fromCharCode" | "fromCodePoint") => {
-                let mut current = "(.lit (.string []))".to_owned();
-                for v in values {
-                    current =
-                        self.save(steps, format!("(.bin .add {current} (.unary .{name} {v}))"));
-                }
-                return Ok(current);
-            }
             ("Object", "is") => return Ok(format!("(.sameValue {x} {y})")),
             (
                 "Math",
                 "abs" | "ceil" | "floor" | "trunc" | "sign" | "round" | "clz32" | "fround"
-                | "f16round" | "sqrt",
+                | "f16round" | "sqrt" | "exp" | "log" | "expm1" | "log1p" | "log2" | "log10"
+                | "cbrt" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh",
             ) => {
                 return Ok(format!("(.unary (.math .{name}) {x})"));
             }
             ("Math", "imul") => return Ok(format!("(.bin (.math .imul) {x} {y})")),
-            ("Math", "min" | "max") => {
-                let seed = if name == "min" { "posInf" } else { "negInf" };
-                let mut current = format!("(.lit (.number .{seed}))");
-                for v in values {
-                    current = format!("(.bin (.math .{name}) {current} {v})");
-                }
-                return Ok(current);
-            }
             _ => return Err(unsupported(e)),
         };
         Ok(format!("(.unary .{op} {x})"))
