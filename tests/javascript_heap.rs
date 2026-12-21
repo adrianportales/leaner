@@ -96,6 +96,27 @@ fn heap_mode_keeps_compatibility_and_certificate_contracts_distinct() {
 
 #[test]
 fn checked_heap_examples_bind_the_complete_source_and_actual_entry() {
+    let pixel = fs::read_to_string("examples/javascript/pixel.js").unwrap();
+    let opts = CompileOptions {
+        namespace: "CertifiedPixel".into(),
+        ..Default::default()
+    };
+    let generated = javascript_heap_certificate(&pixel, &opts).unwrap();
+    assert_eq!(
+        generated,
+        fs::read_to_string("examples/javascript/CertifiedPixel.lean").unwrap()
+    );
+    // Different comments are valid programs with distinct source witnesses.
+    let changed = pixel.replace("Four", "Five");
+    let proof = javascript_heap_certificate(&changed, &opts).unwrap();
+    assert_ne!(generated, proof);
+    assert_eq!(
+        generated
+            .split_once("theorem pixelOffset_result")
+            .unwrap()
+            .1,
+        proof.split_once("theorem pixelOffset_result").unwrap().1
+    );
     for (name, namespace) in [
         ("update", "CertifiedUpdate"),
         ("twice", "CertifiedClosure"),

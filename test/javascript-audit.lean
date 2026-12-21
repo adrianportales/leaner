@@ -7,6 +7,7 @@ import CertifiedUpdate
 import CertifiedClosure
 import CertifiedDivision
 import CertifiedNegate
+import PixelProofs
 
 /-! The Rust tests regenerate each example from its exact source bytes.
 Here we check the transitive axioms of the resulting declarations and
@@ -28,6 +29,9 @@ run_cmd do
     (`TransferProofs.brand_guard, `Transfer.checkedTransfer),
     (`CertifiedUpdate.update_correct, `CertifiedUpdate.update),
     (`CertifiedUpdate.update_result, `CertifiedUpdate.update),
+    (`CertifiedPixel.pixelOffset_correct, `CertifiedPixel.pixelOffset),
+    (`CertifiedPixel.pixelOffset_result, `CertifiedPixel.pixelOffset),
+    (`PixelProofs.inBounds, `CertifiedPixel.pixelOffset),
     (`CertifiedClosure.twice_correct, `CertifiedClosure.twice),
     (`CertifiedClosure.twice_result, `CertifiedClosure.twice),
     (`CertifiedDivision.compute_correct, `CertifiedDivision.compute),
@@ -128,6 +132,11 @@ example (a b : Int) :
 example (n : Int) :
     Heap.Returns (CertifiedClosure.twice [.bigint n]) (.prim (.bigint (n + 2))) :=
   CertifiedClosure.twice_result n
+
+example (row col width : Int) :
+    Heap.Returns (CertifiedPixel.pixelOffset [.bigint row, .bigint col, .bigint width])
+      (.prim (.bigint (4 * (row * width + col)))) :=
+  CertifiedPixel.pixelOffset_result row col width
 
 example (a b : Int) (h : b ≠ 0) :
     Heap.Returns (CertifiedDivision.compute [.bigint a, .bigint b]) (.prim (.bigint (a.tdiv b))) :=

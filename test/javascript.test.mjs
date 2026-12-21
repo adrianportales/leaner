@@ -757,6 +757,7 @@ test('heap certificates reject edited bytes, instructions, alias reads, source s
   const division = read('CertifiedDivision');
   const closure = read('CertifiedClosure');
   const negate = read('CertifiedNegate');
+  const pixel = read('CertifiedPixel');
   if (verify(t, update) === null) return;
   // Even returning the other reference to the same object changes the
   // actual generated program and must invalidate this witness.
@@ -774,6 +775,16 @@ test('heap certificates reject edited bytes, instructions, alias reads, source s
     [closure, '.read "bump"', '.read "n"'],
     [negate, '.logicalNot', '.typeOf'],
     [division, '.binary .div', '.binary .rem'],
+  ]);
+  checkMutations([
+    [pixel, '47, 47, 32, 70', '47, 47, 32, 71'],
+    [pixel, '.binary .mul', '.binary .add'],
+    [pixel, '(.literal 4)', '(.literal 8)'],
+  ]);
+  checkMutations([
+    [pixel, 'ts_v0 * ts_v2', 'ts_v0 * ts_v1'],
+    [pixel, '.reserve "pixel" false', '.reserve "pixel" true'],
+    [pixel, '(.ref "width")', '(.ref "column")'],
   ]);
 });
 

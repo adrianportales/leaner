@@ -36,6 +36,7 @@ roots = [
   "References", "ReferenceProofs",
   "Transfer", "TransferProofs",
   "CertifiedUpdate", "CertifiedClosure", "CertifiedDivision", "CertifiedNegate",
+  "CertifiedPixel", "PixelProofs",
   "Summation", "ChainedDivision",
   "Coalesce", "DefaultIfNull", "Guarded",
   "Iterative", "Triangle",

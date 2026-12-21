@@ -54,6 +54,8 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Bytes",
     "Source/Heap/Cells",
     "Source/Heap/Certified",
+    "Source/Heap/Certified/Arithmetic",
+    "Source/Heap/Certified/Expressions",
     "Source/Heap/Certified/Source",
     "Source/Heap/Classes",
     "Source/Heap/Code",
