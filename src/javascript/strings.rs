@@ -46,6 +46,7 @@ impl Scope<'_> {
                 | "toWellFormed"
                 | "toUpperCase"
                 | "toLowerCase"
+                | "normalize"
                 | "replace"
                 | "replaceAll"
                 | "padStart"

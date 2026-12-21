@@ -881,6 +881,25 @@ test('default Unicode casing preserves UTF-16 and observes the context of Greek 
   ]);
 });
 
+test('Unicode normalization composes, decomposes and checks the form after argument effects', async t => {
+  await checkBodies(t, [
+    ['return x.normalize();', 'e\u0301'],
+    ['return x.normalize(undefined);', 'a\u0315\u0300'],
+    ['return x.normalize("NFC");', '\u1100\u1161\u11a8'],
+    ['return x.normalize("NFD");', 'À각'],
+    ['return x.normalize("NFKC");', '\ud800ﬁ①\udc00'],
+    ['return x.normalize("NFKD");', '㌀ṩ'],
+    ['return x.normalize(x = "NFD") + x;', 'é'],
+    ['return x.normalize("nfkc");', 'fi'],
+    ['return x.normalize(null);', ''],
+    ['return x.normalize("bad", 1n+1);', ''],
+    ['return x.normalize(1n/0n);', null],
+    ['return x.normalize(1n/0n);', false],
+    ['return x.normalize?.(1n/0n);', 3],
+    ['return x?.normalize("bad");', undefined],
+  ]);
+});
+
 test('fresh regular expression literals use UTF-16, anchors, alternatives and repetition', async t => {
   await checkBodies(t, [
     ['return /^abc$/.test(x);', 'abc'],

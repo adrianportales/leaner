@@ -1,5 +1,6 @@
 import Leaner.Source.Operators
 import Leaner.Source.Casing
+import Leaner.Source.Normalize
 
 /-!
 String prototype methods for primitive receivers (ECMA-262 2025 §22.1.3).
@@ -15,7 +16,7 @@ inductive StringOp where
   | indexOf | lastIndexOf | includes | startsWith | endsWith
   | replace | replaceAll | padStart | padEnd | «repeat»
   | trim | trimStart | trimEnd | isWellFormed | toWellFormed
-  | toUpperCase | toLowerCase
+  | toUpperCase | toLowerCase | normalize
   deriving Repr, DecidableEq
 
 namespace StringOp
@@ -206,6 +207,7 @@ def apply (op : StringOp) (receiver first second : Value) : Except Fault Value :
   | .toWellFormed => return .string (repair s)
   | .toUpperCase => return .string (Casing.toUpperCase s)
   | .toLowerCase => return .string (Casing.toLowerCase s)
+  | .normalize => Normalize.apply s first
 
 theorem repair_length (s : List UInt16) : (repair s).length = s.length := by
   induction s using repair.induct <;> rw [repair]
