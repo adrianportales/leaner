@@ -45,6 +45,7 @@ const CERTIFIED: &[(&str, &str)] = modules![
     "Source",
 ];
 const EXACT: &[(&str, &str)] = modules!["Source/Local/Certified"];
+const BOOLEAN: &[(&str, &str)] = modules!["Source/Local/BooleanExpr"];
 // Each checker in this list uses the ones above it.
 const FORMULAS: &[(&str, &str)] = modules![
     "Source/Local/Formula",
@@ -88,12 +89,25 @@ pub fn check(code: &str) -> Result<(), Error> {
         let checker = match code.lines().next() {
             Some("import Leaner.Source.Local.Certified") => EXACT,
             Some("import Leaner.Source.Local.Formula") => &FORMULAS[..1],
-            Some("import Leaner.Source.Local.Infix") => &FORMULAS[..2],
+            Some("import Leaner.Source.Local.Infix" | "import Leaner.Source.Local.BooleanExpr") => {
+                &FORMULAS[..2]
+            }
             Some("import Leaner.Source.Local.Predicate") => &FORMULAS[..3],
             Some("import Leaner.Source.Local.Named") => FORMULAS,
             _ => &[],
         };
-        for (module, text) in RUNTIME.iter().chain(extra).chain(proofs).chain(checker) {
+        let boolean = if code.starts_with("import Leaner.Source.Local.BooleanExpr\n") {
+            BOOLEAN
+        } else {
+            &[]
+        };
+        for (module, text) in RUNTIME
+            .iter()
+            .chain(extra)
+            .chain(proofs)
+            .chain(checker)
+            .chain(boolean)
+        {
             let source = target.join(format!("{module}.lean"));
             fs::create_dir_all(source.parent().unwrap())?;
             fs::write(&source, text)?;

@@ -105,6 +105,7 @@ fn module_mode_rejects_without_executing_or_overwriting_previous_output() {
 fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
     use leaner::javascript_certificate;
     for (stem, name) in [
+        ("access", "Access"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
         ("negate", "Negate"),
@@ -227,13 +228,41 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
     }
     for expr in [
         "a == b == 1n",
-        "a && b",
+        "a && 1n",
         "a ? 1n : b",
         "a < b ? true : false",
     ] {
         let source = format!("export function f(a,b) {{ return {expr}; }}");
         let diagnostics = leaner::javascript_certificate(&source, &options).unwrap_err();
         assert_eq!(diagnostics[0].code, "JS_CERTIFICATE");
+    }
+}
+
+#[test]
+fn boolean_certificates_preserve_arity_short_circuiting_and_precedence() {
+    let options = CompileOptions::default();
+    for (args, body, term) in [
+        ("flag", "!!flag", "(.one \"flag\") (.neg (.neg .first))"),
+        (
+            "x, xx",
+            "x || xx && !false",
+            "(.disj .first (.conj .second (.neg (.lit false))))",
+        ),
+        (
+            "a, b",
+            "(a || b) && true",
+            "(.conj (.disj .first .second) (.lit true))",
+        ),
+    ] {
+        let src = format!("export function enabled({args}) {{ return {body}; }}");
+        let code = leaner::javascript_certificate(&src, &options).unwrap();
+        assert!(code.contains("BooleanExpr.Correct"));
+        assert!(code.contains(term));
+    }
+    for body in ["x & y", "x ?? y", "x && -y", "x || 0", "x || unknown"] {
+        let src = format!("export function enabled(x,y) {{ return {body}; }}");
+        let err = leaner::javascript_certificate(&src, &options).unwrap_err();
+        assert_eq!(err[0].code, "JS_CERTIFICATE");
     }
 }
 

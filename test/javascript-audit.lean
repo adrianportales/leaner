@@ -11,6 +11,8 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Access.allowed_correct, `Access.allowed),
+    (`JavaScriptProofs.allowed, `Access.allowed),
     (`Negate.negate_correct, `Negate.negate),
     (`Grant.grant_correct, `Grant.grant),
     (`FormulaExample.compute42_correct, `FormulaExample.compute42),

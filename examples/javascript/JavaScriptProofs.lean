@@ -7,12 +7,18 @@ import FormulaExample
 import Pricing
 import Safe
 import Budget
+import Access
 
 /-! Properties of the actual compiled functions. The certificates in the
-imports also classify source traces for negate, grant, compute42, total, quotient and affordable. -/
+imports also classify source traces for negate, grant, compute42, total, quotient, affordable and allowed. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+theorem allowed (active blocked : Bool) (ys : List Local.Event) :
+    Local.Observes (Access.allowed [.bool active, .bool blocked]) ys ↔
+      ys = [.returned (.bool (active && !blocked))] :=
+  (Access.allowed_correct.2 (active, blocked)).2 ys
 
 theorem negate (b : Bool) (ys : List Local.Event) :
     Local.Observes (Negate.negate [.bool b]) ys ↔

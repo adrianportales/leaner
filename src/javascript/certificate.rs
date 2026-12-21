@@ -72,10 +72,32 @@ fn predicate(e: Node, a: &str, b: &str) -> Option<String> {
 }
 
 pub(super) fn propose(source: &str, name: &str, f: Node) -> Option<Witness> {
-    canonical(source, name, f).or_else(|| infix(source, name, f))
+    canonical(source, name, f).or_else(|| single_return(source, name, f))
 }
 
-fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
+fn boolean(e: Node, a: &str, b: Option<&str>) -> Option<String> {
+    match e.kind() {
+        "Identifier" if e.text() == a => Some(".first".into()),
+        "Identifier" if Some(e.text()) == b => Some(".second".into()),
+        "boolean" => Some(format!("(.lit {})", e.text())),
+        "UnaryExpression" if e.operator() == "!" => {
+            Some(format!("(.neg {})", boolean(e.get("argument"), a, b)?))
+        }
+        "LogicalExpression" => {
+            let op = match e.operator() {
+                "&&" => "conj",
+                "||" => "disj",
+                _ => return None,
+            };
+            let left = boolean(e.get("left"), a, b)?;
+            let right = boolean(e.get("right"), a, b)?;
+            Some(format!("(.{op} {left} {right})"))
+        }
+        _ => None,
+    }
+}
+
+fn single_return(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration"
         || !source.is_ascii()
         || source.contains("//")
@@ -90,17 +112,18 @@ fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
         .filter(|c| !matches!(c, ' ' | '\r' | '\n' | '\t'))
         .collect();
     let params = f.list("params");
-    let [x, y] = params.as_slice() else {
-        return None;
+    let (a, b) = match params.as_slice() {
+        [x] => (x.identifier().ok()?, None),
+        [x, y] => (x.identifier().ok()?, Some(y.identifier().ok()?)),
+        _ => return None,
     };
-    let a = x.identifier().ok()?;
-    let b = y.identifier().ok()?;
+    let args = b.map_or_else(|| a.to_string(), |b| format!("{a},{b}"));
     let expr = compact
-        .strip_prefix(&format!("exportfunction{name}({a},{b}){{return"))?
+        .strip_prefix(&format!("exportfunction{name}({args}){{return"))?
         .strip_suffix(";}")?;
     if !expr
         .bytes()
-        .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!?:".contains(&c))
+        .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!?:&|".contains(&c))
     {
         return None;
     }
@@ -112,6 +135,28 @@ fn infix(source: &str, name: &str, f: Node) -> Option<Witness> {
         return None;
     }
     let expression = stmt.child("argument")?;
+    // Preserve the BigInt certificate for an ambiguous two-input projection.
+    if let Some(second) = b
+        && let Some(result) = infix(source, name, expression, a, second)
+    {
+        return Some(result);
+    }
+    let parameters = match b {
+        Some(b) => format!("(.two \"{a}\" \"{b}\")"),
+        None => format!("(.one \"{a}\")"),
+    };
+    let term = boolean(expression, a, b)?;
+    Some(witness(
+        "BooleanExpr",
+        source,
+        name,
+        "BooleanExpr.Correct",
+        &format!(" {parameters} {term}"),
+        "BooleanExpr.certify (by decide) rfl",
+    ))
+}
+
+fn infix(source: &str, name: &str, expression: Node, a: &str, b: &str) -> Option<Witness> {
     let named = a != "a" || b != "b";
     let (term, module, claim, proof) = if let Some(body) = predicate(expression, a, b) {
         if named {

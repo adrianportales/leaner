@@ -264,7 +264,8 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const price = readFileSync(new URL('../examples/javascript/Pricing.lean', import.meta.url), 'utf8');
   const safe = readFileSync(new URL('../examples/javascript/Safe.lean', import.meta.url), 'utf8');
   const budget = readFileSync(new URL('../examples/javascript/Budget.lean', import.meta.url), 'utf8');
-  for (const original of [formula, grant, negate, price, safe, budget]) {
+  const access = readFileSync(new URL('../examples/javascript/Access.lean', import.meta.url), 'utf8');
+  for (const original of [formula, grant, negate, price, safe, budget, access]) {
     if (verify(t, original) === null) return;
   }
   for (const [original, from, to] of [
@@ -284,6 +285,10 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     [price, '.bin .add', '.bin .sub'],
     [price, '"total"', '"other"'],
     [negate, '.negated', '.unary .bitNot'],
+    [access, '38, 38', '124, 124'],
+    [access, '.two "active" "blocked"', '.two "blocked" "active"'],
+    [access, '.conj', '.disj'],
+    [access, '.andThen', '.orElse'],
   ]) {
     const changed = original.replace(from, to);
     assert.notEqual(changed, original);
