@@ -103,7 +103,7 @@ impl<'a> Builder<'a, '_> {
                 _ => return Err(unsupported(p)),
             };
             match mode {
-                "getter" | "setter" | "method" => self.function(v, "", mode)?,
+                "getter" | "setter" | "method" => self.method(p, mode)?,
                 "data" => self.property_value(v)?,
                 _ => self.expression(v)?,
             }
@@ -421,6 +421,25 @@ impl<'a> Builder<'a, '_> {
                     }
                     self.expression(x)?;
                 }
+            }
+            "TaggedTemplateExpression" => {
+                self.access(n.get("tag"), None, Use::Method)?;
+                let template = n.get("quasi");
+                let parts = template
+                    .list("quasis")
+                    .iter()
+                    .map(|q| {
+                        let (cooked, raw) = q.template_part();
+                        let value = cooked.map_or_else(|| "none".into(), |u| format!("some {u:?}"));
+                        format!("({value}, {raw:?})")
+                    })
+                    .collect::<Vec<_>>();
+                self.emit(format!(".template [{}]", parts.join(", ")));
+                let expressions = template.list("expressions");
+                for &value in &expressions {
+                    self.expression(value)?;
+                }
+                self.emit(format!(".call {}", 1 + expressions.len()));
             }
             "TemplateLiteral" => {
                 let quasis = n.list("quasis");

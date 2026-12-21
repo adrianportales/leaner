@@ -38,6 +38,7 @@ the top. A new function starts with an empty stack and its saved arguments. -/
 inductive Instr where
   | lit (v : Value)
   | regexp (source flags : Units)
+  | template (parts : List (Option Units × Units))
   | dup (depth : Nat)
   | swap
   | pop
@@ -120,6 +121,8 @@ structure Function where
   form : Form
   arity : Nat
   selfName : Option String := none
+  /-- Module number, UTF-16 offset and length of the original definition. -/
+  source : Option (Nat × Nat × Nat) := none
   body : Array Instr
   deriving Repr
 
@@ -128,6 +131,7 @@ structure Program where
   code : Array Function
   /-- Exported name to local live binding. -/
   exports : List (String × String)
+  sources : Array String := #[]
   deriving Repr
 
 end Leaner.Source.Heap

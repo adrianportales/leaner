@@ -163,10 +163,23 @@ private def objectRest (copyData : CopyData) (count : Nat) : Eval Unit := do
   copyData target source except
   push (.obj target)
 
+private def templateObject (parts : List (Option Units × Units)) : Eval Val := do
+  let f ← frame
+  let site := (f.index, f.pc)
+  if let some id := (← world).templates.lookup site then return .obj id
+  let raw ← arrayOf (parts.map fun p => .string p.2)
+  let cooked ← arrayOf (parts.map fun p => p.1.elim .undefined Val.string)
+  ensure (← editStore (·.freeze raw))
+  defineValue cooked "raw" (.obj raw) false false
+  ensure (← editStore (·.freeze cooked))
+  editWorld fun w => { w with templates := (site, cooked) :: w.templates }
+  return .obj cooked
+
 def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   match ins with
   | .lit v => push (.prim v)
   | .regexp source flags => push (← RegexObjects.literal source flags)
+  | .template parts => push (← templateObject parts)
   | .dup n => push (← peek n)
   | .swap =>
     let x ← pop

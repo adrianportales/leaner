@@ -8,10 +8,17 @@ pub(super) fn private_name(key: Node<'_>) -> String {
 }
 
 impl<'a> Builder<'a, '_> {
-    fn class_code(&mut self, node: Node<'a>, name: &str, form: &'static str) -> usize {
+    fn class_code(
+        &mut self,
+        node: Node<'a>,
+        name: &str,
+        form: &'static str,
+        source: Option<Node<'a>>,
+    ) -> usize {
         let i = self.jobs.len();
         self.jobs.push(Job {
             node,
+            source,
             name: name.into(),
             form,
             self_name: None,
@@ -45,14 +52,14 @@ impl<'a> Builder<'a, '_> {
                 ctor = e.get("value");
             }
         }
-        let index = self.class_code(ctor, id.unwrap_or(inferred), form);
+        let index = self.class_code(ctor, id.unwrap_or(inferred), form, Some(n));
         self.emit(format!(".classStart {index} {}", dynamic && id.is_none()));
         for e in elements {
             if e.declaration_kind() == "constructor" {
                 continue;
             }
             if e.js_kind() == "StaticBlock" {
-                let index = self.class_code(e, "", "method");
+                let index = self.class_code(e, "", "method", None);
                 self.emit(format!(".closure {index}"));
                 self.emit(".classBlock");
                 continue;
@@ -66,12 +73,12 @@ impl<'a> Builder<'a, '_> {
                         "set" => "setter",
                         _ => return Err(unsupported(e)),
                     };
-                    self.function(e.get("value"), "", mode)?;
+                    self.method(e, mode)?;
                     self.emit(format!(".classMethod .{mode} {}", e.is_static()));
                 }
                 "PropertyDefinition" => {
                     if e.has("value") {
-                        let index = self.class_code(e, "", "method");
+                        let index = self.class_code(e, "", "method", None);
                         self.emit(format!(".closure {index}"));
                     } else {
                         self.emit(UNDEFINED);

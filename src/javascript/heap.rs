@@ -18,6 +18,7 @@ const UNDEFINED: &str = ".lit .undefined";
 #[derive(Clone)]
 struct Job<'a> {
     node: Node<'a>,
+    source: Option<Node<'a>>,
     name: String,
     form: &'static str,
     self_name: Option<&'a str>,
@@ -61,6 +62,32 @@ fn quote(text: &str) -> String {
             .collect::<Vec<_>>();
         format!("(String.mk [{}])", chars.join(", "))
     }
+}
+
+// Encode the entire file once. Using UTF-16 spans keeps nested functions
+// linear in output size and preserves comments, CRLF and supplementary
+// characters in Function.prototype.toString.
+fn source_literal(source: &str) -> String {
+    let mut out = String::with_capacity(source.len() + 2);
+    out.push('"');
+    for c in source.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '#' | '\0'..='\x1f' | '\x7f'..='\u{9f}' => write!(out, "\\x{:02x}", c as u32).unwrap(),
+            '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn strings(items: &[&str]) -> String {
@@ -186,6 +213,20 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn function(&mut self, node: Node<'a>, inferred: &str, form: &'static str) -> Result<()> {
+        self.function_definition(node, inferred, form, node)
+    }
+
+    fn method(&mut self, property: Node<'a>, form: &'static str) -> Result<()> {
+        self.function_definition(property.get("value"), "", form, property)
+    }
+
+    fn function_definition(
+        &mut self,
+        node: Node<'a>,
+        inferred: &str,
+        form: &'static str,
+        source: Node<'a>,
+    ) -> Result<()> {
         if node.generator() || node.asynchronous() {
             return Err(unsupported(node));
         }
@@ -199,6 +240,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         let i = self.jobs.len();
         self.jobs.push(Job {
             node,
+            source: Some(source),
             name,
             form,
             self_name,
@@ -227,8 +269,12 @@ impl<'a, 'b> Builder<'a, 'b> {
         let self_name = job
             .self_name
             .map_or_else(|| "none".into(), |s| format!("some {}", quote(s)));
+        let span = job.source.map_or_else(String::new, |n| {
+            let (offset, count) = n.span();
+            format!("source := some (0, {offset}, {count}), ")
+        });
         format!(
-            "{{ name := {}, form := .{}, arity := {arity}, selfName := {self_name}, body := #[\n    {}] }}",
+            "{{ name := {}, form := .{}, arity := {arity}, selfName := {self_name}, {span}body := #[\n    {}] }}",
             quote(&job.name),
             job.form,
             ops.join(",\n    ")
@@ -240,6 +286,7 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
     let exports = exports(root)?;
     let mut jobs = vec![Job {
         node: root,
+        source: None,
         name: String::new(),
         form: "module",
         self_name: None,
@@ -272,7 +319,7 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str) -> Result<String> 
         .map(|i| format!("ts_function{i}"))
         .collect::<Vec<_>>()
         .join(", ");
-    writeln!(out,"\ndef ts_program : _root_.Leaner.Source.Heap.Program :=\n  {{ code := #[{code}], exports := [{}] }}",pairs.join(", ")).unwrap();
+    writeln!(out,"\ndef ts_program : _root_.Leaner.Source.Heap.Program :=\n  {{ code := #[{code}], exports := [{}], sources := #[{}] }}",pairs.join(", "),source_literal(source)).unwrap();
     writeln!(out,"\ndef ts_init : _root_.Leaner.Source.Heap.State :=\n  _root_.Leaner.Source.Heap.instantiate ts_program").unwrap();
     for (e, _) in exports {
         writeln!(out,"\ndef «{}» (args : List _root_.Leaner.Source.Value) : _root_.Leaner.Source.Heap.State :=\n  _root_.Leaner.Source.Heap.entry ts_program {} args",safe_name(&e),quote(&e)).unwrap();

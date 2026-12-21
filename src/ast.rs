@@ -16,10 +16,14 @@ enum Child {
 pub(crate) struct Syntax {
     kind: String,
     start: usize,
+    end: usize,
+    source_start: Option<usize>,
     pub depth: usize,
     children: HashMap<String, Child>,
     text: String,
     units: Vec<u16>,
+    raw_units: Vec<u16>,
+    cooked_missing: bool,
     prefix: bool,
     optional: bool,
     original: String,
@@ -143,6 +147,18 @@ impl<'a> Node<'a> {
 
     pub fn units(self) -> &'a [u16] {
         &self.data.units
+    }
+
+    pub fn template_part(self) -> (Option<&'a [u16]>, &'a [u16]) {
+        (
+            (!self.data.cooked_missing).then(|| self.units()),
+            &self.data.raw_units,
+        )
+    }
+
+    pub fn span(self) -> (usize, usize) {
+        let start = self.data.source_start.unwrap_or(self.data.start);
+        (start, self.data.end.saturating_sub(start))
     }
 
     pub fn non_decimal(self) -> bool {

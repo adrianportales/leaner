@@ -40,10 +40,12 @@ def value (id : Nat) (key : String) (v : Val) (writable := true) (configurable :
 def native (path name : String) (arity : Nat) (constructable := false)
     (parent := "Function.prototype") : Setup Nat := do
   let proto ← ref parent
-  add path { proto := some proto, properties := [
+  let id ← add path { proto := some proto, properties := [
     (.length, .data (.nat arity) false false true),
     (.name "name", .data (.str name) false false true)] }
     (some (.function (.native path constructable)))
+  modify fun w => { w with nativeNames := (id, name) :: w.nativeNames }
+  return id
 
 def global (name : String) (v : Val) : Setup Unit := do value (← get).global name v
 

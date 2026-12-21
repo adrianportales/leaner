@@ -5,6 +5,14 @@ if (acorn.version !== '8.15.0') throw new Error('Expected Acorn 8.15.0. Run npm 
 
 const nodes = [];
 const stack = [];
+// Function source starts at the MethodDefinition, after a class's
+// static modifier and any whitespace or comments following it.
+const afterStatic = new Map();
+let lastStatic;
+function token(t) {
+  if (lastStatic != null) afterStatic.set(lastStatic, t.start);
+  lastStatic = t.value === 'static' ? t.start : undefined;
+}
 function index(node, depth) {
   const id = nodes.length;
   nodes.push(null);
@@ -24,7 +32,7 @@ function flatten(root) {
     const { node, depth, id } = stack.pop();
     if (depth > Number(process.argv[2])) return { overflow: true };
     const children = {};
-    const out = nodes[id] = { kind: node.type, start: node.start, depth, children };
+    const out = nodes[id] = { kind: node.type, start: node.start, end: node.end, depth, children };
     for (const [key, value] of Object.entries(node)) {
       if (value?.type) children[key] = index(value, depth + 1);
       if (Array.isArray(value)) {
@@ -41,6 +49,7 @@ function flatten(root) {
     if (node.optional) out.optional = true;
     if (node.method) out.method = true;
     if (node.static) out.static_member = true;
+    if (node.static && node.type === 'MethodDefinition') out.source_start = afterStatic.get(node.start);
     if (node.shorthand) out.shorthand = true;
     if (node.computed || node.generator || node.async) out.original = node.type;
     if (node.computed) out.computed = true;
@@ -53,8 +62,10 @@ function flatten(root) {
     if (node.kind) out.declaration = node.kind;
     if (node.operator) out.operator = node.operator;
     if (node.type === 'Identifier' || node.type === 'PrivateIdentifier') out.text = node.name;
-    if (node.type === 'TemplateElement' && node.value.cooked != null) {
-      out.units = units(node.value.cooked);
+    if (node.type === 'TemplateElement') {
+      out.raw_units = units(node.value.raw);
+      if (node.value.cooked == null) out.cooked_missing = true;
+      else out.units = units(node.value.cooked);
     }
     if (node.regex) {
       out.kind = 'RegExp';
@@ -82,7 +93,7 @@ function flatten(root) {
 
 const source = fs.readFileSync(0, 'utf8');
 try {
-  const root = acorn.parse(source, { ecmaVersion: 2025, sourceType: 'module' });
+  const root = acorn.parse(source, { ecmaVersion: 2025, sourceType: 'module', onToken: token });
   process.stdout.write(JSON.stringify(flatten(root)));
 } catch (error) {
   if (error instanceof RangeError) {

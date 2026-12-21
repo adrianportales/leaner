@@ -89,6 +89,8 @@ structure World where
   cannot appear in descriptors, ownKeys or the global symbol registry. -/
   privateNames : List (Nat × Units) := []
   privateSlots : List ((Nat × Nat) × PrivateMember) := []
+  templates : List ((Nat × Nat) × Nat) := []
+  nativeNames : List (Nat × String) := []
   /-- Arrays currently being converted to strings, for cyclic join. -/
   joining : List Nat := []
   setupError : Option String := none

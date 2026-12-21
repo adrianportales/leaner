@@ -167,6 +167,17 @@ def instanceOf (v ctor : Val) : Eval Bool := do
   if !(← callable ctor) then fault .typeError
   ordinaryHasInstance ctor v
 
+private def functionText (self : Val) : Eval Val := do
+  let id ← requireCallable self
+  if let some (.function (.closure i ..)) ← getSlot id then
+    if let some (file, offset, count) := (← functionAt i).source then
+      let some source := (← program).sources[file]? | block "missing module text"
+      return .string (((utf16 source).drop offset).take count)
+  -- Built-in source text uses the initial name. Bound and proxy functions
+  -- use the anonymous native syntax, even after their name is redefined.
+  let name := ((← world).nativeNames.lookup id).getD ""
+  return .str ("function " ++ name ++ "() { [native code] }")
+
 def functionBuiltin (name : String) (self : Val) (args : List Val) : Eval Val := do
   match name with
   | "Function.prototype" => return .undefined
@@ -177,6 +188,7 @@ def functionBuiltin (name : String) (self : Val) (args : List Val) : Eval Val :=
     let actual ← if xs.nullish then pure [] else listLike xs
     call self (arg args) actual
   | "Function.prototype.bind" => bound self args
+  | "Function.prototype.toString" => functionText self
   | "Function.prototype.@@hasInstance" => return .bool (← ordinaryHasInstance self (arg args))
   | "%ThrowTypeError%" => fault .typeError
   | _ => block ("unsupported function intrinsic " ++ name)

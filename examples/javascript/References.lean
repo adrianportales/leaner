@@ -23,7 +23,7 @@ private def ts_function0 : _root_.Leaner.Source.Heap.Function :=
     .moduleEnd] }
 
 private def ts_function1 : _root_.Leaner.Source.Heap.Function :=
-  { name := "replaceReturn", form := .ordinary, arity := 1, selfName := none, body := #[
+  { name := "replaceReturn", form := .ordinary, arity := 1, selfName := none, source := some (0, 316, 105), body := #[
     .reserve "start" true,
     .param 0,
     .init "start",
@@ -42,7 +42,7 @@ private def ts_function1 : _root_.Leaner.Source.Heap.Function :=
     .ret] }
 
 private def ts_function2 : _root_.Leaner.Source.Heap.Function :=
-  { name := "readAfterThrow", form := .ordinary, arity := 1, selfName := none, body := #[
+  { name := "readAfterThrow", form := .ordinary, arity := 1, selfName := none, source := some (0, 119, 188), body := #[
     .reserve "start" true,
     .param 0,
     .init "start",
@@ -79,7 +79,7 @@ private def ts_function2 : _root_.Leaner.Source.Heap.Function :=
     .ret] }
 
 private def ts_function3 : _root_.Leaner.Source.Heap.Function :=
-  { name := "twice", form := .ordinary, arity := 1, selfName := none, body := #[
+  { name := "twice", form := .ordinary, arity := 1, selfName := none, source := some (0, 7, 103), body := #[
     .reserve "start" true,
     .param 0,
     .init "start",
@@ -101,7 +101,7 @@ private def ts_function3 : _root_.Leaner.Source.Heap.Function :=
     .ret] }
 
 private def ts_function4 : _root_.Leaner.Source.Heap.Function :=
-  { name := "bump", form := .arrow, arity := 0, selfName := none, body := #[
+  { name := "bump", form := .arrow, arity := 0, selfName := none, source := some (0, 67, 9), body := #[
     .read "n",
     .unary .numeric,
     .unary .inc,
@@ -110,7 +110,7 @@ private def ts_function4 : _root_.Leaner.Source.Heap.Function :=
     .ret] }
 
 def ts_program : _root_.Leaner.Source.Heap.Program :=
-  { code := #[ts_function0, ts_function1, ts_function2, ts_function3, ts_function4], exports := [("twice", "twice"), ("readAfterThrow", "readAfterThrow"), ("replaceReturn", "replaceReturn")] }
+  { code := #[ts_function0, ts_function1, ts_function2, ts_function3, ts_function4], exports := [("twice", "twice"), ("readAfterThrow", "readAfterThrow"), ("replaceReturn", "replaceReturn")], sources := #["export function twice(start) {\n    let n = start;\n    const bump = () => ++n;\n    bump();\n    return bump();\n}\n\nexport function readAfterThrow(start) {\n    const box = { value: start };\n    const alias = box;\n    try {\n        alias.value++;\n        throw 0n;\n    } catch {\n        return box.value;\n    }\n}\n\nexport function replaceReturn(start) {\n    try {\n        return 4n;\n    } finally {\n        throw start;\n    }\n}\n"] }
 
 def ts_init : _root_.Leaner.Source.Heap.State :=
   _root_.Leaner.Source.Heap.instantiate ts_program
