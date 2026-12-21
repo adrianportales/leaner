@@ -1,6 +1,7 @@
 import Leaner.Source.Value
 import Leaner.Source.Math
 import Leaner.Source.Precision
+import Leaner.Source.Power
 import Leaner.Source.NumberText
 import Leaner.Source.StringNumeric
 
@@ -24,13 +25,14 @@ def MathUnary.apply : MathUnary → JS.Number → JS.Number
   | .sqrt => Precision.sqrt
 
 inductive MathBinary where
-  | imul | min | max
+  | imul | min | max | pow
   deriving Repr, DecidableEq
 
 def MathBinary.apply : MathBinary → JS.Number → JS.Number → JS.Number
   | .imul => Math.imul
   | .min => Math.min
   | .max => Math.max
+  | .pow => Power.pow
 
 inductive UnaryOp where
   | math (op : MathUnary)
@@ -45,7 +47,7 @@ inductive UnaryOp where
 
 inductive BinOp where
   | math (op : MathBinary)
-  | add | sub | mul | div | rem | strictEq | eq | lt | le | gt | ge
+  | add | sub | mul | div | rem | power | strictEq | eq | lt | le | gt | ge
   | bitAnd | bitOr | bitXor | shl | shr | ushr
   deriving Repr, DecidableEq
 
@@ -296,6 +298,12 @@ def numericIndex (l r : Value) : Except Fault Value :=
 
 def binary (op : BinOp) (l r : Value) : Except Fault Value :=
   match op with
+  | .power =>
+    match toNumeric l, toNumeric r with
+    | .number x, .number y => .ok (.number (Power.pow x y))
+    | .bigint x, .bigint y =>
+      if y < 0 then .error .rangeError else .ok (.bigint (x ^ y.toNat))
+    | _, _ => .error .typeError
   | .math fn =>
     match toNumeric l, toNumeric r with
     | .number x, .number y => .ok (.number (fn.apply x y))

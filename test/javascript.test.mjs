@@ -204,6 +204,32 @@ test('rest parameters and strict arguments preserve the complete original argume
   ]);
 });
 
+test('dynamic exponentiation converts both operands and separates Math.pow from BigInt power', async t => {
+  await checkFunctions(t, `
+    export function power(x,y) { return x ** y; }
+    export function math(x,y) { return Math.pow(x,y); }
+    export function assign(x,y) { x **= y; return x; }
+    export function order(x) { return x ** ++x; }
+    export function late(x) { return Math.pow(x,2,1n/0n); }
+    export function assoc() { return 2 ** 3 ** 2; }
+    export function omitted() { return Math.pow(); }
+  `, [
+    ['power', [2n, 13n]], ['power', [-2n, -1n]], ['power', [2, 2n]], ['power', [2n, 2]],
+    ['math', [2n, 3n]], ['assign', [3n, 4n]], ['assign', [5, -2]], ['order', [3]],
+    ['order', [2n]], ['late', [1n]], ['assoc', []], ['omitted', []],
+    ...['math', 'power'].flatMap(fn => [
+      [-2, 7], ['2', '4'], [false, -1], [-0, 3], [-0, -3], [-0, -0.5],
+      [Infinity, 0], [-Infinity, -3], [-Infinity, 0.5], [NaN, -0], [1, Infinity],
+      [-1, Infinity], [-1, -Infinity], [-10, 0.5], [9, 0.5], [2, -1074], [2, 1024],
+    ].map(args => [fn, args])),
+  ]);
+  // V8 selects the neighboring value for this implementation-approximated
+  // operation. Fix the model's choice independently of the Node release.
+  const code = translate('export function f(){return 0.5 ** -0.5;}');
+  verify(t, code + observer + 'example : result (Generated.f []) 20 = some ' +
+    returned(1.4142135623730951) + ' := by decide +kernel\n');
+});
+
 test('spread captures each iterable before the next element or call argument', async t => {
   await checkFunctions(t, `
     function collect(...xs) { return xs.join("|"); }

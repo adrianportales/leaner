@@ -2,24 +2,6 @@
 //! expression. No temporary spelling can be an ECMAScript identifier.
 use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
 
-// A Number power with these literal exponents reduces to one exact
-// binary64 operation. Other exponents need a separate rounding policy.
-fn number_power(exponent: Node) -> Option<&'static str> {
-    if exponent.kind() == "UnaryExpression" && exponent.operator() == "-" {
-        return match exponent.get("argument").constant()? {
-            0.0 => Some("powZero"),
-            1.0 => Some("reciprocal"),
-            _ => None,
-        };
-    }
-    match exponent.constant()? {
-        0.0 => Some("powZero"),
-        1.0 => Some("plus"),
-        2.0 => Some("square"),
-        _ => None,
-    }
-}
-
 impl Scope<'_> {
     pub(super) fn temp(&self) -> String {
         let i = self.fresh.get();
@@ -257,9 +239,7 @@ impl Scope<'_> {
                     name == "asIntN"
                 ));
             }
-            ("Math", "pow") if args.len() >= 2 => {
-                number_power(args[1]).ok_or_else(|| unsupported(e))?
-            }
+            ("Math", "pow") => return Ok(format!("(.bin (.math .pow) {x} {y})")),
             ("String", "fromCharCode" | "fromCodePoint") => {
                 let mut current = "(.lit (.string []))".to_owned();
                 for v in values {
@@ -475,10 +455,7 @@ impl Scope<'_> {
             "**" if right.kind() == "bigint" => {
                 return Ok(format!("(.powBigInt {left} {})", right.text()));
             }
-            "**" => {
-                let power = number_power(right).ok_or_else(|| unsupported(e))?;
-                return Ok(format!("(.unary .{power} {left})"));
-            }
+            "**" => "power",
             _ => return Err(unsupported(e)),
         };
         let (l, r) = self.ordered(steps, left, right)?;
