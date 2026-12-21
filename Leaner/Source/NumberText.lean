@@ -20,11 +20,11 @@ def order : Nat → Nat → Nat
     if n ≥ limit then order k (n / limit) + step else order k n
 
 /-- At each precision, n / d is the exact value expressed in units of
-10^e. Only its floor and ceiling can be nearest round-trip candidates.
+base^e. Only its floor and ceiling can be nearest round-trip candidates.
 Test the distances against the two half-gaps separately because they
 can differ at powers of two. A midpoint belongs to the even binary64.
-Seventeen significant digits suffice for a 53-bit significand. -/
-private def shortest (even : Bool) (d : Nat) : Nat → Nat → Nat → Nat → Int → Nat × Int
+The caller supplies enough refinements for the chosen base. -/
+def shortest (base : Nat) (even : Bool) (d : Nat) : Nat → Nat → Nat → Nat → Int → Nat × Int
   | 0, n, _, _, e => (roundEven n d, e)
   | fuel + 1, n, below, above, e =>
     let rem := n % d
@@ -34,7 +34,7 @@ private def shortest (even : Bool) (d : Nat) : Nat → Nat → Nat → Nat → I
     if down && up then (roundEven n d, e)
     else if down then (n / d, e)
     else if up then (n / d + 1, e)
-    else shortest even d fuel (10 * n) (10 * below) (10 * above) (e - 1)
+    else shortest base even d fuel (base * n) (base * below) (base * above) (e - 1)
 
 /-- Shortest decimal significand and power of ten for a nonzero finite
 binary64 magnitude. Shared with toExponential when digits are omitted. -/
@@ -46,7 +46,7 @@ def digits (m : Nat) : Nat × Int :=
   let below := (x - units (m - 1)) * factor
   -- units also gives the hypothetical next value 2^1024 at the overflow edge.
   let above := (units (m + 1) - x) * factor
-  let (s, e) := shortest (m % 2 == 0) (scale * 10^k) 16 n below above (k - 324 : Int)
+  let (s, e) := shortest 10 (m % 2 == 0) (scale * 10^k) 16 n below above (k - 324 : Int)
   -- Carry across a power of ten in the first step, e.g. 1e-6.
   if s == 10 then (1, e + 1) else (s, e)
 
