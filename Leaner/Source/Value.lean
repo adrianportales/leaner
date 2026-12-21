@@ -21,6 +21,7 @@ inductive Fault where
   | typeError
   | rangeError
   | syntaxError
+  | uriError
   deriving Repr, DecidableEq
 
 def Value.nullish : Value → Bool
