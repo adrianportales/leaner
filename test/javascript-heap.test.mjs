@@ -673,3 +673,63 @@ open Leaner.Source.Heap
 #guard observe 4000 (Generated.parent []) == .returned (.nat 11)
 `);
 });
+
+compareAsync('heap for await handles sync and async iterators, closing and labelled control', [
+  "let s=0n;for await(const x of [1n,Promise.resolve(2n),{then(f){f(4n)}}])s+=x;return s",
+  "let s='';for await(let c of '𐀀ab')s+=c+'|';return s",
+  "let a=[];for await(const [x,y=x+1] of [[2],[5,9]])a.push(()=>x+y);return a.map(f=>f()).join(',')",
+  "let i=0;const xs={[Symbol.asyncIterator](){return this},async next(){return {done:i===2,value:++i}}};let s=0;for await (var x of xs) s+=x;return s+x",
+  "let s='';const a={i:0,[Symbol.asyncIterator](){return this}, get next(){s+='n';return function(){s+=arguments.length;return{get value(){s+='v';return 1},done:this.i++===2}}}};for await(const x of a)s+=x;return s",
+  "let n=0;for await(let x of {[Symbol.asyncIterator](){return{next(){return {value:Promise.resolve(4)}}}}}){n=Number(x instanceof Promise);return n*10+await x}",
+  "let xs={[Symbol.asyncIterator]:null,*[Symbol.iterator](){yield Promise.resolve(11)}};for await(let x of xs)return x",
+  "let xs={[Symbol.asyncIterator]:1,*[Symbol.iterator](){yield 1}};for await(let x of xs)return x",
+  "let k=0;try{for await(const x of {[Symbol.asyncIterator](){return this},next(){throw 3},return(){k=9}}){}}catch(e){return k+e}",
+  "let k=0;try{for await(const x of {[Symbol.asyncIterator](){return this},next(){return Promise.reject(3)},return(){k=9}}){}}catch(e){return k+e}",
+  "let k=0;try{for await(const x of {[Symbol.asyncIterator](){return this},next(){return {get done(){throw 5}}},return(){k=9}}){}}catch(e){return k+e}",
+  "let k=0;try{for await(const x of {[Symbol.asyncIterator](){return this},next(){return {get value(){throw 5}}},return(){k=9}}){}}catch(e){return k+e}",
+  "let k=0;try{for await(const [x] of {[Symbol.asyncIterator](){return this},next(){return {value:1}},async return(){k=7;throw 4}}){}}catch(e){return k+(e instanceof TypeError)}",
+  "let s='';let xs={[Symbol.asyncIterator](){return this},next(){return {}},async return(){s+=arguments.length;await 0;s+='r';return {}}};try{for await(let x of xs){s+='b';break}}finally{s+='f'}return s",
+  "let s='';let xs={[Symbol.asyncIterator](){return this},next(){return {}},async return(){s+='r';throw 4}};try{for await(let x of xs){throw 7}}catch(e){return s+e}",
+  "let s='';let xs={[Symbol.asyncIterator](){return this},next(){return {}},async return(){s+='r';throw 4}};try{for await(let x of xs){return 7}}catch(e){return s+e}",
+  "let xs={[Symbol.asyncIterator](){return this},next(){return {}},get return(){throw 4}};try{for await(let x of xs){throw 7}}catch(e){return e}",
+  "let xs={[Symbol.asyncIterator](){return this},next(){return {}},get return(){throw 4}};try{for await(let x of xs){break}}catch(e){return e}",
+  "let xs={[Symbol.asyncIterator](){return this},next(){return {}},return(){return 1}};for await(let x of xs)break",
+  "let s='';function* f(){try{yield 'b'}finally{s+='c'}}for await(const x of f()){s+=x;break}return s",
+  "let s='';function f(y){return {[Symbol.asyncIterator](){return this},next(){return {value:y}},async return(){await 0;s+=y;return {}}}}a:for await (let x of f('o')){for await (let y of f('i')){break a}}return s",
+  "let n=0;outer:for await(const x of [1,2,3]){for await(const y of [1,2]){n+=x*y;if(y===1)continue outer}}return n",
+  "let s='';let xs={[Symbol.iterator](){return this},next(){s+=arguments.length;return{value:1}},return(){s+=arguments.length;return {done:false,value:{then(f){s+='c';f(9)}}}}};for await(let x of xs){s+=x;break}return s",
+  "let s='';let xs={[Symbol.iterator](){return this},next(){return{done:true,get value(){s+='v';return {then(f){s+='d';f()}}}}}};for await(let x of xs){}return s",
+  "let s='';for await(const x of [1,2]){s+=x;await 0;continue}return s",
+  "let o={};for await(o.x of [3,5,7]){}return o.x",
+  "let x=[4];for await(let x of x)return x",
+  "let s='';let p=Promise.resolve().then(()=>s+='a').then(()=>s+='b').then(()=>s+='c');for await(const x of [1,2])s+=x;return s",
+]);
+
+test('async-from-sync closes a suspended iterator on value rejection', t => {
+  // ECMA-262 §27.1.6.4. The Node version used by CI predates this change.
+  const program = translate(`
+    export async function run(done, poison){
+      let log = "";
+      let v = poison ? Promise.resolve(1) : Promise.reject("reject");
+      if(poison) Object.defineProperty(v,"constructor",{get(){throw "getter"}});
+      let xs = {
+        [Symbol.iterator](){return this},
+        next(){return {value:v,done}},
+        return(){log += "close:";throw "ignored"}
+      };
+      try{for await(const x of xs){break}}catch(e){log += e}
+      return log;
+    }
+  `);
+  verify(t, program + `
+open Leaner.Source.Heap
+def run (done poison : Bool) :=
+  observe 4000 (awaitEntry Generated.ts_program "run" [.bool done, .bool poison])
+#guard run false false == .returned (.str "close:reject")
+#guard run true false == .returned (.str "reject")
+#guard run false true == .returned (.str "close:getter")
+#guard run true true == .returned (.str "getter")
+#print axioms AsyncIterators.closed_throw
+#print axioms AsyncIterators.closed_rejection
+`);
+});

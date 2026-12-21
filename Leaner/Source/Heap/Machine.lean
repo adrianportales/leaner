@@ -108,6 +108,10 @@ private def unwind (ctx : Context) (a : Abrupt) (callers : List Caller) : Tick :
     return .advance (.running { c with frame := f } .fetch [] callers)
   | .iterator (some it) =>
     return progress (it.closeAbrupt (.abrupt next) c) [] callers
+  | .asyncIterator it pc false =>
+    let f := { c.frame with pc, stack := .obj it.id :: c.frame.stack, handlers := .restore next :: rest }
+    return .advance (.running { c with frame := f } .fetch [] callers)
+  | .asyncIterator _ _ true => pure ()
   | .restore _ | .iterator none | .enumerate _ => pure ()
   return .advance (.running c (.unwind next) [] callers)
 

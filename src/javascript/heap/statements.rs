@@ -76,7 +76,7 @@ impl<'a> Builder<'a, '_> {
     }
 
     fn for_each(&mut self, n: Node<'a>, labels: Vec<&'a str>) -> Result<()> {
-        if n.await_loop() {
+        if n.await_loop() && !self.allow_await {
             return Err(unsupported(n));
         }
         let lhs = n.get("left");
@@ -100,11 +100,14 @@ impl<'a> Builder<'a, '_> {
         if lexical {
             self.leave();
         }
-        self.emit(if n.js_kind() == "ForOfStatement" {
-            ".iterate"
+        let close = n.await_loop().then(|| self.label());
+        if let Some(close) = close {
+            self.jump(".asyncIterate", close);
+        } else if n.js_kind() == "ForOfStatement" {
+            self.emit(".iterate");
         } else {
-            ".enumerate"
-        });
+            self.emit(".enumerate");
+        }
         let exit = self.label();
         let step = self.label();
         self.controls.push(Control {
@@ -115,7 +118,12 @@ impl<'a> Builder<'a, '_> {
         });
         self.depth += 1;
         self.mark(step);
-        self.jump(".next", exit);
+        if close.is_some() {
+            self.emit(".asyncNext");
+            self.jump(".asyncDone", exit);
+        } else {
+            self.jump(".next", exit);
+        }
         if lexical {
             self.enter();
             self.lexical(lhs)?;
@@ -126,6 +134,11 @@ impl<'a> Builder<'a, '_> {
             self.leave();
         }
         self.jump(".jump", step);
+        if let Some(close) = close {
+            self.mark(close);
+            self.emit(".asyncClose");
+            self.emit(".asyncClosed");
+        }
         self.controls.pop();
         self.depth -= 1;
         self.mark(exit);

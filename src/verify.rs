@@ -37,6 +37,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap",
     "Source/Heap/Action",
     "Source/Heap/Arrays",
+    "Source/Heap/AsyncIterators",
     "Source/Heap/AsyncTasks",
     "Source/Heap/Base",
     "Source/Heap/Binary",

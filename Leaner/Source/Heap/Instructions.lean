@@ -1,5 +1,6 @@
 import Leaner.Source.Heap.Classes
 import Leaner.Source.Heap.Generators
+import Leaner.Source.Heap.AsyncIterators
 import Leaner.Source.Heap.Modules
 import Leaner.Source.Heap.RegexObjects
 
@@ -269,6 +270,26 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .requireBase => if (← peek).nullish then fault .typeError
   | .objectRest n => objectRest copyData n
   | .iterate => handler (.iterator (some (← iterator (← pop))))
+  | .asyncIterate pc => handler (.asyncIterator (← AsyncIterators.get (← pop)) pc false)
+  | .asyncNext =>
+    let .asyncIterator it pc false ← unhandle | block "missing async iterator"
+    handler (.asyncIterator it pc true)
+    AsyncTasks.suspend (← call it.next (.obj it.id))
+  | .asyncDone done =>
+    let .asyncIterator it pc true ← unhandle | block "missing awaited step"
+    let id ← requireObject (← Generators.receive)
+    if (← getName id "done").truthy then return ← jump done
+    let value ← getName id "value"
+    handler (.asyncIterator it pc false)
+    push value
+  | .asyncClose =>
+    let .restore reason :: _ := (← frame).handlers | block "missing async completion"
+    AsyncIterators.close (← pop) reason
+  | .asyncClosed =>
+    let .restore reason ← unhandle | block "missing async completion"
+    let sent := (← frame).sent
+    editFrame fun f => { f with sent := {} }
+    AsyncIterators.closed sent reason
   | .enumerate =>
     let source ← pop
     let target ← if source.nullish then pure none else some <$> toObject source

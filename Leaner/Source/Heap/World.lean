@@ -64,6 +64,8 @@ structure Enumeration where
 inductive Handler where
   | scope (outer : Lexical)
   | iterator (record : Option Iterator)
+  /-- Errors during the next call, its await or reading done/value do not close. -/
+  | asyncIterator (record : Iterator) (closePC : Nat) (stepping : Bool)
   | enumerate (record : Enumeration)
   | catchAt (pc : Nat) (outer : Lexical) (stack : List Val)
   | finallyAt (pc : Nat) (outer : Lexical) (stack : List Val)
@@ -127,6 +129,7 @@ An await reaction resumes an existing context without a derived promise. -/
 inductive Reaction where
   | handlers (capability : Capability) (onFulfilled onRejected : Option Val)
   | resume (contextId : Nat)
+  | fromSync (capability : Capability) (done : Bool) (closeOnReject : Option Iterator)
   deriving Repr
 
 /-- Pending reactions are kept in reverse registration order. An empty
@@ -193,6 +196,7 @@ inductive Slot where
   | view (buffer : Nat) (view : Bytes.DataView)
   | arrayIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   | wrappedIterator (source : Iterator)
+  | asyncFromSync (source : Iterator)
   | iteratorHelper (state : IteratorState)
   | stringIterator (rest : Units)
   | regexp (pattern : Regex.Pattern)

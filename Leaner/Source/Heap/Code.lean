@@ -93,6 +93,11 @@ inductive Instr where
   | requireBase
   | objectRest (count : Nat)
   | iterate
+  | asyncIterate (closePC : Nat)
+  | asyncNext
+  | asyncDone (done : Nat)
+  | asyncClose
+  | asyncClosed
   | enumerate
   | next (done : Nat)
   | take
