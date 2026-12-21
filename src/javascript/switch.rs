@@ -18,8 +18,8 @@ impl<'a> Scope<'a> {
                 if stmt.kind() == "VariableDeclaration" && stmt.declaration_kind() != "var" {
                     let mutable = stmt.declaration_kind() == "let";
                     for d in stmt.list("declarations") {
-                        let name = d.get("id").identifier()?;
-                        self.locals.push(name);
+                        let name = self.bind_lexical(d)?;
+                        self.reserve_fields(name, &mut body);
                         body.push(format!("(.reserve \"{name}\" {mutable})"));
                     }
                 }
@@ -57,14 +57,8 @@ impl<'a> Scope<'a> {
                     }
                     for d in stmt.list("declarations") {
                         let name = d.get("id").identifier()?;
-                        let init = d
-                            .child("init")
-                            .map(|x| self.expr(x, &mut parts))
-                            .transpose()?;
-                        parts.push(format!(
-                            "(.initialize \"{name}\" {})",
-                            init.as_deref().unwrap_or(UNDEFINED)
-                        ));
+                        let init = self.init_lexical(d, &mut parts, true)?;
+                        parts.push(format!("(.initialize \"{name}\" {init})"));
                     }
                 } else {
                     parts.push(self.stmt(stmt)?);
@@ -77,7 +71,7 @@ impl<'a> Scope<'a> {
                 ));
             }
         }
-        self.locals.truncate(base);
+        self.truncate(base);
         outer.push(format!("(.switchDo {})", sequence(&body)));
         Ok(format!("(.block {})", sequence(&outer)))
     }

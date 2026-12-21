@@ -1,6 +1,7 @@
 //! Lower a closed, strict module to the resumable Lean local machine.
 //! Only parser-validated identifiers and canonical numeric digits reach the
 //! printer. Effectful expressions are sequenced before their residual terms.
+mod aggregate;
 mod certificate;
 mod expressions;
 mod switch;
@@ -10,7 +11,7 @@ use crate::names::safe_name;
 use crate::{Rejection, Result};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 const UNDEFINED: &str = "(.lit .undefined)";
@@ -140,6 +141,9 @@ pub(super) fn emit<'a>(
         let mut scope = Scope {
             globals: &globals,
             locals: Vec::new(),
+            aggregates: HashMap::new(),
+            numeric: HashSet::new(),
+            unsafe_writes: HashSet::new(),
             fresh: Cell::new(0),
             called: &called,
         };
@@ -193,12 +197,16 @@ pub(super) fn emit<'a>(
 struct Scope<'a> {
     globals: &'a HashSet<&'a str>,
     locals: Vec<&'a str>,
+    aggregates: HashMap<usize, aggregate::Aggregate<'a>>,
+    numeric: HashSet<usize>,
+    unsafe_writes: HashSet<&'a str>,
     fresh: Cell<usize>,
     called: &'a RefCell<HashSet<String>>,
 }
 
 impl<'a> Scope<'a> {
     fn function(&mut self, f: Node<'a>) -> Result<(String, String)> {
+        self.record_writes(f);
         let mut bindings = Vec::new();
         for (i, p) in f.list("params").into_iter().enumerate() {
             let name = p.identifier()?;
@@ -268,6 +276,10 @@ impl<'a> Scope<'a> {
                     self.hoist(other, bindings)?;
                 }
             }
+            "ForOfStatement" => {
+                self.hoist(s.get("left"), bindings)?;
+                self.hoist(s.get("body"), bindings)?;
+            }
             "ForStatement" | "WhileStatement" | "DoWhileStatement" => {
                 if let Some(init) = s.child("init") {
                     self.hoist(init, bindings)?;
@@ -287,7 +299,7 @@ impl<'a> Scope<'a> {
         for s in &items {
             if s.kind() == "VariableDeclaration" && s.declaration_kind() != "var" {
                 for d in s.list("declarations") {
-                    self.locals.push(d.get("id").identifier()?);
+                    self.bind_lexical(d)?;
                 }
             }
         }
@@ -295,7 +307,7 @@ impl<'a> Scope<'a> {
             .into_iter()
             .map(|s| self.stmt(s))
             .collect::<Result<Vec<_>>>()?;
-        self.locals.truncate(base);
+        self.truncate(base);
         Ok(sequence(&statements))
     }
 
@@ -316,21 +328,20 @@ impl<'a> Scope<'a> {
                 let mut parts = Vec::new();
                 for d in s.list("declarations") {
                     let name = d.get("id").identifier()?;
-                    let init = d
-                        .child("init")
-                        .map(|e| self.expr(e, &mut parts))
-                        .transpose()?;
                     match s.declaration_kind() {
                         "var" => {
-                            if let Some(e) = init {
+                            if let Some(init) = d.child("init") {
+                                let e = self.expr(init, &mut parts)?;
                                 parts.push(format!("(.assign \"{name}\" {e})"));
                             }
                         }
-                        "let" | "const" => parts.push(format!(
-                            "(.declare \"{name}\" {} {})",
-                            s.declaration_kind() == "let",
-                            init.as_deref().unwrap_or(UNDEFINED)
-                        )),
+                        "let" | "const" => {
+                            let init = self.init_lexical(d, &mut parts, false)?;
+                            parts.push(format!(
+                                "(.declare \"{name}\" {} {init})",
+                                s.declaration_kind() == "let",
+                            ));
+                        }
                         _ => return Err(unsupported(s)),
                     }
                 }
@@ -378,6 +389,7 @@ impl<'a> Scope<'a> {
             }
             "SwitchStatement" => self.switch(s)?,
             "ForStatement" => self.for_loop(s)?,
+            "ForOfStatement" => self.for_of(s)?,
             "ContinueStatement" if !s.has("label") => ".continueLoop".into(),
             "BreakStatement" if !s.has("label") => ".breakLoop".into(),
             _ => return Err(unsupported(s)),
@@ -395,7 +407,7 @@ impl<'a> Scope<'a> {
             Some(d) if d.kind() == "VariableDeclaration" => {
                 if d.declaration_kind() != "var" {
                     for v in d.list("declarations") {
-                        self.locals.push(v.get("id").identifier()?);
+                        self.bind_lexical(v)?;
                     }
                 }
                 self.stmt(d)?
@@ -408,7 +420,7 @@ impl<'a> Scope<'a> {
             .transpose()?
             .unwrap_or_else(|| ".skip".into());
         let body = self.loop_body(s, update)?;
-        self.locals.truncate(base);
+        self.truncate(base);
         Ok(format!("(.block (.seq {init} {body}))"))
     }
 

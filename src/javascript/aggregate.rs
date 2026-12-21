@@ -1,0 +1,382 @@
+//! Scalar replacement for fixed-shape, unaliased records and dense arrays.
+//! Each own property is a hidden mutable cell. The source binding is a
+//! separate TDZ guard initialized only after all initializers have succeeded.
+//! Any operation that can expose the object identity is rejected.
+use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
+
+struct Field<'a> {
+    key: Vec<u16>,
+    slot: String,
+    init: Node<'a>,
+}
+
+pub(super) struct Aggregate<'a> {
+    array: bool,
+    fields: Vec<Field<'a>>,
+}
+
+fn digits(n: u64) -> Vec<u16> {
+    n.to_string().encode_utf16().collect()
+}
+
+fn literal_key(key: Node, computed: bool) -> Result<Vec<u16>> {
+    Ok(match key.kind() {
+        "Identifier" if !computed => key.text().encode_utf16().collect(),
+        "number" => digits(key.constant().ok_or_else(|| unsupported(key))? as u64),
+        "bigint" => key.text().encode_utf16().collect(),
+        "string" => key.units().to_vec(),
+        _ => return Err(unsupported(key)),
+    })
+}
+
+fn key(e: Node) -> Result<Vec<u16>> {
+    literal_key(e.get("property"), e.kind() == "ComputedMember")
+}
+
+fn is(text: &[u16], name: &str) -> bool {
+    text.iter().copied().eq(name.encode_utf16())
+}
+
+impl Aggregate<'_> {
+    fn field(&self, key: &[u16]) -> Option<&str> {
+        // Duplicate data keys overwrite earlier values, whose initializers
+        // must still have run in source order.
+        self.fields
+            .iter()
+            .rev()
+            .find(|f| f.key == key)
+            .map(|f| f.slot.as_str())
+    }
+
+    fn read(&self, e: Node) -> Result<String> {
+        let k = key(e)?;
+        if let Some(slot) = self.field(&k) {
+            return Ok(format!("(.read \"{slot}\")"));
+        }
+        if self.array && is(&k, "length") {
+            return Ok(format!("(.lit (.number (.ofNat {})))", self.fields.len()));
+        }
+        // On standard unmodified prototypes numeric keys cannot resolve to
+        // an inherited method, including beyond the end of a dense array.
+        if !k.is_empty() && k.iter().all(|c| (48..=57).contains(c)) {
+            return Ok(UNDEFINED.into());
+        }
+        Err(unsupported(e))
+    }
+
+    fn initialize(&self, scope: &Scope, parts: &mut Vec<String>, reserved: bool) -> Result<()> {
+        for field in &self.fields {
+            let value = scope.expr(field.init, parts)?;
+            let slot = &field.slot;
+            parts.push(if reserved {
+                format!("(.initialize \"{slot}\" {value})")
+            } else {
+                format!("(.declare \"{slot}\" true {value})")
+            });
+        }
+        Ok(())
+    }
+
+    // A balanced selection keeps the Lean expression depth logarithmic.
+    fn select(&self, index: &str) -> String {
+        fn tree(fields: &[Field], base: usize, index: &str) -> String {
+            match fields {
+                [] => UNDEFINED.into(),
+                [field] => format!(
+                    "(.choose (.bin .eq {index} (.lit (.bigint {base}))) (.read \"{}\") {UNDEFINED})",
+                    field.slot
+                ),
+                _ => {
+                    let (left, right) = fields.split_at(fields.len() / 2);
+                    let mid = base + left.len();
+                    format!(
+                        "(.choose (.bin .lt {index} (.lit (.bigint {mid}))) {} {})",
+                        tree(left, base, index),
+                        tree(right, mid, index)
+                    )
+                }
+            }
+        }
+        tree(&self.fields, 0, index)
+    }
+}
+
+impl<'a> Scope<'a> {
+    // A computed property can name an inherited method. Accept numeric
+    // keys only when successful evaluation guarantees a Number or BigInt.
+    // Account for writes anywhere in this function, including back edges.
+    // A shadow's write may conservatively disqualify a name.
+    pub(super) fn record_writes(&mut self, e: Node<'a>) {
+        if matches!(e.kind(), "AssignmentExpression" | "ForOfStatement") {
+            let lhs = e.get("left");
+            let numeric_update = e.kind() == "AssignmentExpression"
+                && match e.operator() {
+                    "-=" | "*=" | "/=" | "%=" | "**=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+                    | ">>>=" => true,
+                    "+=" | "=" => matches!(e.get("right").kind(), "number" | "bigint"),
+                    _ => false,
+                };
+            if lhs.kind() == "Identifier" && !numeric_update {
+                self.unsafe_writes.insert(lhs.text());
+            }
+        }
+        for child in e.children() {
+            self.record_writes(child);
+        }
+    }
+
+    pub(super) fn numeric_key(&self, e: Node) -> bool {
+        match e.kind() {
+            "Identifier" => self
+                .locals
+                .iter()
+                .rposition(|n| *n == e.text())
+                .is_some_and(|index| self.numeric.contains(&index)),
+            "number" | "bigint" | "UpdateExpression" => true,
+            "UnaryExpression" => matches!(e.operator(), "+" | "-" | "~"),
+            "BinaryExpression" => match e.operator() {
+                "-" | "*" | "/" | "%" | "**" | "&" | "|" | "^" | "<<" | ">>" | ">>>" => true,
+                "+" => self.numeric_key(e.get("left")) && self.numeric_key(e.get("right")),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn layout<'b>(&self, init: Node<'b>) -> Result<Aggregate<'b>> {
+        let mut fields = Vec::new();
+        let array = init.kind() == "ArrayExpression";
+        if array {
+            for (i, element) in init.list("elements").into_iter().enumerate() {
+                fields.push(Field {
+                    key: digits(i as u64),
+                    slot: self.temp(),
+                    init: element,
+                });
+            }
+        } else {
+            for prop in init.list("properties") {
+                if prop.kind() != "Property" || prop.declaration_kind() != "init" {
+                    return Err(unsupported(prop));
+                }
+                let key = literal_key(prop.get("key"), false)?;
+                if is(&key, "__proto__") {
+                    return Err(unsupported(prop));
+                }
+                fields.push(Field {
+                    key,
+                    slot: self.temp(),
+                    init: prop.get("value"),
+                });
+            }
+        }
+        Ok(Aggregate { array, fields })
+    }
+
+    pub(super) fn aggregate(&self, name: &str) -> Option<&Aggregate<'a>> {
+        let index = self.locals.iter().rposition(|n| *n == name)?;
+        self.aggregates.get(&index)
+    }
+
+    pub(super) fn truncate(&mut self, base: usize) {
+        self.locals.truncate(base);
+        self.numeric.retain(|index| *index < base);
+        self.aggregates.retain(|&index, _| index < base);
+    }
+
+    pub(super) fn bind_lexical(&mut self, d: Node<'a>) -> Result<&'a str> {
+        let name = d.get("id").identifier()?;
+        if !self.unsafe_writes.contains(name)
+            && d.child("init")
+                .is_some_and(|e| matches!(e.kind(), "number" | "bigint"))
+        {
+            self.numeric.insert(self.locals.len());
+        }
+        if let Some(init) = d.child("init")
+            && matches!(init.kind(), "ArrayExpression" | "ObjectExpression")
+        {
+            let layout = self.layout(init)?;
+            self.aggregates.insert(self.locals.len(), layout);
+        }
+        self.locals.push(name);
+        Ok(name)
+    }
+
+    pub(super) fn reserve_fields(&self, name: &str, parts: &mut Vec<String>) {
+        if let Some(a) = self.aggregate(name) {
+            for f in &a.fields {
+                parts.push(format!("(.reserve \"{}\" true)", f.slot));
+            }
+        }
+    }
+
+    pub(super) fn init_lexical(
+        &self,
+        d: Node,
+        parts: &mut Vec<String>,
+        reserved: bool,
+    ) -> Result<String> {
+        let name = d.get("id").identifier()?;
+        if let Some(a) = self.aggregate(name) {
+            a.initialize(self, parts, reserved)?;
+            Ok(UNDEFINED.into())
+        } else {
+            d.child("init")
+                .map(|init| self.expr(init, parts))
+                .unwrap_or_else(|| Ok(UNDEFINED.into()))
+        }
+    }
+
+    pub(super) fn aggregate_member(
+        &self,
+        e: Node,
+        steps: &mut Vec<String>,
+    ) -> Result<Option<String>> {
+        let obj = e.get("object");
+        let dynamic = e.kind() == "ComputedMember"
+            && self.numeric_key(e.get("property"))
+            && e.get("property").constant().is_none()
+            && e.get("property").kind() != "bigint";
+        if obj.kind() == "Identifier"
+            && let Some(a) = self.aggregate(obj.text())
+        {
+            if a.array && dynamic {
+                steps.push(format!("(.evaluate (.read \"{}\"))", obj.text()));
+                let value = self.expr(e.get("property"), steps)?;
+                let index = self.save(steps, value);
+                return Ok(Some(a.select(&index)));
+            }
+            return Ok(Some(format!(
+                "(.comma (.read \"{}\") {})",
+                obj.text(),
+                a.read(e)?
+            )));
+        }
+        if matches!(obj.kind(), "ObjectExpression" | "ArrayExpression") {
+            let a = self.layout(obj)?;
+            a.initialize(self, steps, false)?;
+            if a.array && dynamic {
+                let value = self.expr(e.get("property"), steps)?;
+                let index = self.save(steps, value);
+                return Ok(Some(a.select(&index)));
+            }
+            return a.read(e).map(Some);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn destination(&self, target: Node, steps: &mut Vec<String>) -> Result<String> {
+        if matches!(target.kind(), "MemberExpression" | "ComputedMember") {
+            let name = target.get("object").identifier()?;
+            if let Some(a) = self.aggregate(name) {
+                let slot = a.field(&key(target)?).ok_or_else(|| unsupported(target))?;
+                // Evaluate the member base before the RHS, even for plain '='.
+                steps.push(format!("(.evaluate (.read \"{name}\"))"));
+                return Ok(slot.to_owned());
+            }
+        } else if target.kind() == "Identifier" {
+            let name = target.text();
+            if self.locals.contains(&name) && self.aggregate(name).is_none() {
+                return Ok(name.to_owned());
+            }
+        }
+        Err(unsupported(target))
+    }
+
+    // Array.prototype.at converts its index after evaluating all arguments.
+    pub(super) fn array_at(&self, e: Node, steps: &mut Vec<String>) -> Result<Option<String>> {
+        let callee = e.get("callee");
+        if callee.kind() != "MemberExpression" || callee.get("property").text() != "at" {
+            return Ok(None);
+        }
+        let obj = callee.get("object");
+        let literal;
+        let arr = if obj.kind() == "ArrayExpression" {
+            literal = self.layout(obj)?;
+            literal.initialize(self, steps, false)?;
+            &literal
+        } else if obj.kind() == "Identifier"
+            && let Some(arr) = self.aggregate(obj.text())
+        {
+            if !arr.array {
+                return Err(unsupported(e));
+            }
+            steps.push(format!("(.evaluate (.read \"{}\"))", obj.text()));
+            arr
+        } else {
+            return Ok(None);
+        };
+        let mut first = UNDEFINED.to_owned();
+        for (i, arg) in e.list("arguments").into_iter().enumerate() {
+            let value = self.expr(arg, steps)?;
+            if i == 0 {
+                first = self.save(steps, value);
+            } else {
+                steps.push(format!("(.evaluate {value})"));
+            }
+        }
+        let n = self.save(
+            steps,
+            format!("(.orElse (.unary (.math .trunc) {first}) (.lit (.number .zero)))"),
+        );
+        let len = arr.fields.len();
+        let index = self.save(steps, format!("(.choose (.bin .lt {n} (.lit (.number .zero))) (.bin .add {n} (.lit (.number (.ofNat {len})))) {n})"));
+        Ok(Some(arr.select(&index)))
+    }
+
+    // The built-in array iterator reads each slot when advancing, so a
+    // mutation of an upcoming element is visible on the next iteration.
+    pub(super) fn for_of(&mut self, s: Node<'a>) -> Result<String> {
+        let base = self.locals.len();
+        let lhs = s.get("left");
+        let rhs = s.get("right");
+        let mut parts = Vec::new();
+        let (name, lexical, mutable) = if lhs.kind() == "VariableDeclaration" {
+            let name = lhs.list("declarations")[0].get("id").identifier()?;
+            match lhs.declaration_kind() {
+                "let" | "const" => (name, true, lhs.declaration_kind() == "let"),
+                "var" => (name, false, true),
+                _ => return Err(unsupported(lhs)),
+            }
+        } else {
+            (lhs.identifier()?, false, true)
+        };
+        if lexical {
+            // The head binding shadows outer names while evaluating the RHS.
+            self.locals.push(name);
+            parts.push(format!("(.reserve \"{name}\" {mutable})"));
+        } else if !self.locals.contains(&name) || self.aggregate(name).is_some() {
+            return Err(unsupported(lhs));
+        }
+        let literal;
+        let arr = if rhs.kind() == "ArrayExpression" {
+            literal = self.layout(rhs)?;
+            literal.initialize(self, &mut parts, false)?;
+            &literal
+        } else if rhs.kind() == "Identifier"
+            && let Some(arr) = self.aggregate(rhs.text()).filter(|a| a.array)
+        {
+            parts.push(format!("(.evaluate (.read \"{}\"))", rhs.text()));
+            arr
+        } else {
+            return Err(unsupported(rhs));
+        };
+        let counter = self.temp();
+        let index = format!("(.read \"{counter}\")");
+        let guard = format!("(.bin .lt {index} (.lit (.bigint {})))", arr.fields.len());
+        let current = arr.select(&index);
+        let binding = if lexical {
+            format!("(.declare \"{name}\" {mutable} {current})")
+        } else {
+            format!("(.assign \"{name}\" {current})")
+        };
+        let body = self.stmt(s.get("body"))?;
+        let update = format!("(.assign \"{counter}\" (.unary .inc {index}))");
+        parts.push(format!("(.declare \"{counter}\" true (.lit (.bigint 0)))"));
+        parts.push(format!(
+            "(.forLoop {guard} (.seq {binding} {body}) {update})"
+        ));
+        self.truncate(base);
+        Ok(format!("(.block {})", sequence(&parts)))
+    }
+}

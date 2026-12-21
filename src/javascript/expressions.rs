@@ -9,7 +9,7 @@ impl Scope<'_> {
         format!("#{i}")
     }
 
-    fn save(&self, steps: &mut Vec<String>, value: String) -> String {
+    pub(super) fn save(&self, steps: &mut Vec<String>, value: String) -> String {
         let t = self.temp();
         steps.push(format!("(.declare \"{t}\" false {value})"));
         format!("(.read \"{t}\")")
@@ -94,10 +94,7 @@ impl Scope<'_> {
         } else {
             e.get("left")
         };
-        let name = target.identifier()?;
-        if !self.locals.contains(&name) {
-            return Err(unsupported(target));
-        }
+        let name = self.destination(target, steps)?;
         let read = format!("(.read \"{name}\")");
         let mut result = read.clone();
         let value = match e.operator() {
@@ -109,7 +106,7 @@ impl Scope<'_> {
                 format!("(.unary .{op} {read})")
             }
             "=" => self.expr(e.get("right"), steps)?,
-            "&&=" | "||=" | "??=" => return self.logical(e, steps, Some(name)),
+            "&&=" | "||=" | "??=" => return self.logical(e, steps, Some(&name)),
             op => self.binary(e, op.trim_end_matches('='), read, e.get("right"), steps)?,
         };
         steps.push(format!("(.assign \"{name}\" {value})"));
@@ -141,6 +138,9 @@ impl Scope<'_> {
                 values.join(", ")
             ));
             return Ok(format!("(.read \"{t}\")"));
+        }
+        if let Some(value) = self.array_at(e, steps)? {
+            return Ok(value);
         }
         self.intrinsic_call(e, steps)
     }
@@ -212,10 +212,17 @@ impl Scope<'_> {
     }
 
     pub(super) fn expr(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        if matches!(e.kind(), "MemberExpression" | "ComputedMember")
+            && let Some(value) = self.aggregate_member(e, steps)?
+        {
+            return Ok(value);
+        }
         Ok(match e.kind() {
             "Identifier" => {
                 let id = e.text();
-                if self.locals.contains(&id) {
+                if self.aggregate(id).is_some() {
+                    return Err(e.reject("JS_UNSUPPORTED", "A local array or record may only be used through its supported properties or iterator."));
+                } else if self.locals.contains(&id) {
                     format!("(.read \"{id}\")")
                 } else if self.globals.contains(id) {
                     return Err(unsupported(e));
@@ -235,6 +242,15 @@ impl Scope<'_> {
             "CallExpression" => self.call(e, steps)?,
             "TemplateLiteral" => self.template(e, steps)?,
             "string" => format!("(.lit (.string {:?}))", e.units()),
+            "ComputedMember"
+                if e.has("property")
+                    && self.numeric_key(e.get("property"))
+                    && e.get("property").constant().is_none() =>
+            {
+                let object = self.expr(e.get("object"), steps)?;
+                let (base, key) = self.ordered(steps, object, e.get("property"))?;
+                format!("(.numericIndex {base} {key})")
+            }
             "ComputedMember" if e.has("property") && e.get("property").kind() == "number" => {
                 let index = e.get("property").constant().ok_or_else(|| unsupported(e))? as u64;
                 format!(

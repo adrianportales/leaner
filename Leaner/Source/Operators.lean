@@ -248,6 +248,17 @@ private def addValues (l r : Value) : Except Fault Value :=
   | .string _, _ | _, .string _ => .ok (.string (l.text ++ r.text))
   | _, _ => arithmetic .add (toNumeric l) (toNumeric r)
 
+def numericIndex (l r : Value) : Except Fault Value :=
+  -- Numeric keys on primitive bases cannot resolve to inherited methods
+  -- under the unmodified intrinsics assumption. -0 denotes property "0".
+  if l.nullish then .error .typeError else
+    match r with
+    | .number n =>
+      if n.isInteger && n.truncInt ≥ 0 then unary (.index n.truncInt.toNat) l
+      else .ok .undefined
+    | .bigint i => if i ≥ 0 then unary (.index i.toNat) l else .ok .undefined
+    | _ => .error .typeError
+
 def binary (op : BinOp) (l r : Value) : Except Fault Value :=
   match op with
   | .math fn =>

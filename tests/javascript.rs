@@ -181,3 +181,33 @@ fn infix_witness_preserves_source_precedence_and_encoded_entry() {
         assert!(leaner::javascript_certificate(&invalid, &options).is_err());
     }
 }
+
+#[test]
+fn unsupported_object_semantics_never_collapse_to_primitive_bindings() {
+    for body in [
+        "const a = [1]; return a;",
+        "const a = [1]; let b = a; b[0] = 2; return a[0];",
+        "const a = [1]; a[1] = 2;",
+        "let a = [1]; a = [];",
+        "const a = [,2]; return a.length;",
+        "const a = [1]; return a[x];",
+        "const a = [1]; let i = 0; i = 'map'; return a[i];",
+        "const a = [1]; let i = 0; i += x; return a[i];",
+        "const a = [1]; let i = 0; for (i of ['map']) return a[i];",
+        "const a = [1]; let i = 0; { const i = 'map'; return a[i]; }",
+        "const a = [1]; a.length = 0;",
+        "const a = [1]; return a.map;",
+        "const a = [{x}]; return a[0].x;",
+        "const a = { get x() { return 1; } }; return a.x;",
+        "const a = { [x]: 1 }; return a.x;",
+        "const a = {__proto__: x}; return a.x;",
+        "const a = { ...x }; return a.x;",
+        "const a = { x }; return a.toString;",
+        "const a = { x }; return a === a;",
+        "for (const y of [ ...x ]) return y;",
+    ] {
+        let source = format!("export function f(x) {{ {body} }}");
+        let errors = compile_javascript(&source, &CompileOptions::default()).unwrap_err();
+        assert_eq!(errors[0].code, "JS_UNSUPPORTED", "{source}: {errors:?}");
+    }
+}

@@ -145,6 +145,10 @@ test('generated strict functions match Node returns, faults and binding rules', 
     ['for (;;) { try { return 42; } finally { break; } } return -1;'],
     ['try { 1n / 0n; } catch { throw null; }'],
   ];
+  await checkBodies(t, fixtures);
+});
+
+async function checkBodies(t, fixtures) {
   const source = fixtures.map(([body], i) => 'export function f' + i + '(x) {' + body + '}').join('\n');
   const module = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   let code = translate(source) + observer;
@@ -163,6 +167,61 @@ test('generated strict functions match Node returns, faults and binding rules', 
       ']) 200 = some ' + expected + ' := by decide +kernel\n';
   }
   verify(t, code);
+}
+
+test('dense arrays and records preserve initialization, updates and array iteration', async t => {
+  await checkBodies(t, [
+    ['const a = [x++, ++x, x]; return a[0] + a[1] + a[2];', 3],
+    ['const a = [x]; a[0] += a[0]++; return a[0];', 4n],
+    ['const a = [x]; a[0] ??= 7; return ++a[0];', null],
+    ['const a = []; return a.length + ":" + a[2];'],
+    ['const a = [1n, 2n]; return a[1n];'],
+    ['const a = [true, -0]; return a["1"];'],
+    ['const a = [1, 2, 3]; return a.at(x);', '-1.5'],
+    ['const a = [1, 2, 3]; return a.at(x);', NaN],
+    ['const a = [1, 2, 3]; return a.at(x);', -Infinity],
+    ['return [7, 9].at(0, x++);', 3],
+    ['return [].at(2n);'],
+    ['return [1].at(2n, 1n / 0n);'],
+    ['return [2, 1n / 0n][0];'],
+    ['return arr[0]; const arr = [1];'],
+    ['const arr = [3, arr[0]]; return arr[1];'],
+    ['const arr = [3, arr[0] = 1n / 0n]; return arr[1];'],
+    ['let a = [1, 2]; { const a = 42; x = a; } return a[0] + x;'],
+    ['const a = {x, y: 2n}; a.x *= a.y; return a.x;', 17n],
+    ['const r = {p: x++, p: x++, "s p": 10}; r.p += r["s p"]; return r.p + x;', 1],
+    ['return ({ 1: x, name: "ok" })[1];', true],
+    ['const a = {length: null}; a.length ||= x; return a.length;', 2n],
+    ['switch (x) { case 1: const a = [2]; case 2: return a[0]; }', 1],
+    ['switch (x) { case 1: const a = [2]; case 2: return a[0]; }', 2],
+    ['let n = 0; for (const v of [1,2,3]) n += v; return n;'],
+    ['const a = [1, 2, 3]; let n = 0; for (const v of a) { a[1] = 8; n += v; } return n;'],
+    ['let n = 0n; for (let v of [2n, 3n, 7n]) { if (v === 3n) continue; n += ++v; } return n;'],
+    ['for (var y of [x, 2, 3]) { if (y === 2) break; } return y;', -1],
+    ['let n; for (n of [1, 2]) {} return n;'],
+    ['for (const v of [1]) { v++; }'],
+    ['for (let x of [x]) return x;', 7],
+    ['for (const v of [1]) { let v = 42; return v; }'],
+    ['for (let v of [1, 1n / 0n]) return v;'],
+    ['for (let i = 0, a = [3, 4]; i < a.length; i++) x += a.at(i); return x;', 1],
+    ['for (var y of []) return y; return y;'],
+    ['const a = [3, 4, 5]; for (let i = 0; i < a.length; ++i) x += a[i]; return x;', -1],
+    ['const a = [1n, 3n]; let i = 0; return a[i++] + a[i];'],
+    ['let i = 0n; i += 1n; return [3n, 9n][i];'],
+    ['const a = [2]; return a[+x];', -0],
+    ['const a = [2]; return a[+x];', 0.25],
+    ['const a = [2]; return a[+x];', 'map'],
+    ['const a = [2]; return a[x++];', '0'],
+    ['const a = [2]; return a[-1];'],
+    ['const a = [2]; return a[+x];', 1n],
+    ['let y = ""; for (let i = 0; i < x.length; i += 1) y += x[i]; return y;', 'A🚀B'],
+    ['return x[1n];', '🚀'],
+    ['return x[-1];', 'cat'],
+    ['return x[1.5];', 'cat'],
+    ['return x[+1n];', null],
+    ['return arr[+1n]; const arr = [2];'],
+    ['const a = [2], i = 0; { let i = 3; x = a[i]; } return a[i];', 7],
+  ]);
 });
 
 test('step exhaustion preserves a resumable state, separate from completion', t => {

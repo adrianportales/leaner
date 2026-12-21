@@ -31,6 +31,9 @@ function flatten(root) {
         children[key] = value.filter(Boolean).map(n => index(n, depth + 1));
       }
     }
+    // A missing element is an array hole, distinct from undefined. The
+    // scalar layout supports dense arrays only.
+    if (node.type === 'ArrayExpression' && node.elements.includes(null)) out.kind = 'SparseArray';
     if (node.prefix) out.prefix = true;
     if (node.computed) out.kind = 'ComputedMember';
     if (node.async || node.generator) out.kind = 'AsyncOrGenerator';

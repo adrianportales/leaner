@@ -73,6 +73,17 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Traverse all children, independent of the adapter-specific key names.
+    pub fn children(self) -> impl Iterator<Item = Self> {
+        self.data.children.values().flat_map(move |c| {
+            let ids = match c {
+                Child::One(i) => std::slice::from_ref(i),
+                Child::Many(ids) => ids.as_slice(),
+            };
+            ids.iter().map(move |&i| self.at(i))
+        })
+    }
+
     pub fn kind(self) -> &'a str {
         &self.data.kind
     }

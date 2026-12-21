@@ -15,6 +15,7 @@ inductive Expr where
   | negated (e : Expr)
   | unary (op : UnaryOp) (e : Expr)
   | sameValue (left right : Expr)
+  | numericIndex (base key : Expr)
   | bin (op : BinOp) (left right : Expr)
   /-- Exponentiation restricted to a BigInt literal on the right. -/
   | powBigInt (base : Expr) (exponent : Int)
@@ -32,6 +33,10 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
   | .read name => env.read name
   | .negated e => do return .bool (!(← e.eval env).truthy)
   | .unary op e => do Leaner.Source.unary op (← e.eval env)
+  | .numericIndex l r => do
+    let base ← l.eval env
+    let key ← r.eval env
+    Leaner.Source.numericIndex base key
   | .sameValue l r => do
     let x ← l.eval env
     let y ← r.eval env
