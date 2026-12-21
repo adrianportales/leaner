@@ -156,7 +156,7 @@ private def primitives : Setup Unit := do
     unless ["Number","Boolean","String","BigInt"].contains name do
       global name (.obj (← native name name arity))
   for (name, v) in Primitive.globalConstants do value (← get).global name (.prim v) false false
-  methods "Number" (Primitive.number.filter fun row => !row.1.startsWith "parse")
+  methods "Number" (Primitive.number.filter fun row => !("parse".toList.isPrefixOf row.1.toList))
   for key in ["parseInt","parseFloat"] do alias "Number" key key
   for (key, v) in Primitive.numberConstants do value (← ref "Number") key (.prim v) false false
   methods "BigInt" Primitive.bigint

@@ -50,6 +50,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Json",
     "Source/Heap/JsonObjects",
     "Source/Heap/Machine",
+    "Source/Heap/Maps",
     "Source/Heap/Object",
     "Source/Heap/Objects",
     "Source/Heap/Primitive",

@@ -222,3 +222,26 @@ def repeated : Bool := Id.run do
 #guard observe 2000 (Generated.read []) == .returned (.prim (.bigint 0))
 `);
 });
+
+compare('heap collection identity, weak keys and live cursors match Node', [
+  "let a={},b={};let m=new Map([[a,2],[b,3],[a,7]]);return m.get(a)+m.size*10+m.get(b)",
+  "const s=new Set([NaN,NaN,-0,0,1,1n,Symbol.for(\"y\"),Symbol.for(\"y\")]);return s.size",
+  "const m=new Map([[1,\"a\"],[2,\"b\"]]);const it=m.keys();let a=it.next().value;m.delete(2);m.set(3,\"x\");return a+it.next().value",
+  "let s=new Set([1,2]);let visited=[];s.forEach(x=>{visited.push(x);if(x===1){s.delete(2);s.add(3)}});return visited.join()",
+  "let s=new Set([1,2]);let visited=[];for(const x of s){visited.push(x);if(x===1){s.clear();s.add(4)}}return visited.join()",
+  "let s=new Set([1]);let it=s.values();it.next();it.next();s.add(2);return it.next().done",
+  "let s=new Set([1,2,3]);let t=new Set([3,2]);return [...s.intersection(t)].join()",
+  "const m=Map.groupBy([1,2,3,4,5],v=>v%2);return JSON.stringify([...m])",
+  "const m=Object.groupBy([\"ab\",\"c\",\"d\"],x=>x.length);return JSON.stringify(m)",
+  "let w=new WeakMap();let obj={},sym=Symbol();w.set(obj,3);w.set(sym,7);return w.get(sym)+w.get(obj)",
+  "let w=new WeakSet();w.add(Symbol.for(\"a\"))",
+  "let o={},m=new Map();m.set(o,m);return m.get(o)===m && !m.has({})",
+  "const a=new Set([0,1]);const b=new Map([[1,9],[2,9]]);return [...a.symmetricDifference(b)].join()",
+  "let a=new Set([1,2,3]);return a.isSupersetOf(new Set([1,3])) && !a.isDisjointFrom(new Set([2]))",
+  "let m=new Map([[1,5],[2,6]]);let s=0;m.forEach((v,k)=>{s+=v;if(k===1)m.set(2,10)});return s",
+  "let a=new Set([1,2]);let b={size:1,has:x=>false,keys:()=>[2,3].values()};return JSON.stringify([...a.union(b)])",
+  "let closed=0;const source={ [Symbol.iterator](){return { next:()=>({value:1}),return(){closed++;return {}}}}};try{new Map(source)}catch{}return closed",
+  "return Set.prototype.keys===Set.prototype.values && Map.prototype.entries === Map.prototype[Symbol.iterator]",
+  "return Object.prototype.toString.call(new Map().keys())",
+  "let s=Symbol(\"k\");return new WeakMap([[s,9]]).get(s)",
+]);

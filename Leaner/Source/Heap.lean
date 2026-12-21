@@ -3,6 +3,7 @@ import Leaner.Source.Heap.Objects
 import Leaner.Source.Heap.Arrays
 import Leaner.Source.Heap.Dates
 import Leaner.Source.Heap.JsonObjects
+import Leaner.Source.Heap.Maps
 
 /-!
 Executable reference-aware ECMAScript modules. Each entry starts a fresh
@@ -32,6 +33,7 @@ private def setup : Realm.Setup Unit := do
     (.data (.obj unscopables) false false true)
   Dates.setup
   Json.setup
+  Maps.setup
 
 private def native : Native := fun name receiver args newTarget =>
   if "Object".toList.isPrefixOf name.toList || "Reflect.".toList.isPrefixOf name.toList then
@@ -40,10 +42,12 @@ private def native : Native := fun name receiver args newTarget =>
   else if "Array".toList.isPrefixOf name.toList then Arrays.run name receiver args newTarget
   else if "Date".toList.isPrefixOf name.toList then Dates.run name receiver args newTarget
   else if "JSON.".toList.isPrefixOf name.toList then Json.run name receiver args newTarget
+  else if ["Map", "Set", "Weak"].any (fun p => p.toList.isPrefixOf name.toList) then
+    Maps.run name receiver args newTarget
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 286
+private def librarySize := 333
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize

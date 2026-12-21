@@ -152,8 +152,8 @@ def coreNative : Native := fun name receiver args newTarget => do
   | _ =>
     if name == "Error" || Realm.errorTypes.contains name || name == "Error.prototype.toString" then
       return ← errorBuiltin name receiver args newTarget
-    if name == "Symbol" || name.startsWith "Symbol." then return ← symbolBuiltin name receiver args
-    if name == "%ThrowTypeError%" || name.startsWith "Function" then
+    if name == "Symbol" || "Symbol.".toList.isPrefixOf name.toList then return ← symbolBuiltin name receiver args
+    if name == "%ThrowTypeError%" || "Function".toList.isPrefixOf name.toList then
       return ← functionBuiltin name receiver args
     scalarBuiltin name receiver args newTarget
 
