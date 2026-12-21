@@ -282,17 +282,19 @@ impl Scope<'_> {
                     name == "asIntN"
                 ));
             }
-            ("Math", "pow") => return Ok(format!("(.bin (.math .pow) {x} {y})")),
+            ("Math", "pow" | "atan2" | "imul") => {
+                return Ok(format!("(.bin (.math .{name}) {x} {y})"));
+            }
             ("Object", "is") => return Ok(format!("(.sameValue {x} {y})")),
             (
                 "Math",
                 "abs" | "ceil" | "floor" | "trunc" | "sign" | "round" | "clz32" | "fround"
                 | "f16round" | "sqrt" | "exp" | "log" | "expm1" | "log1p" | "log2" | "log10"
-                | "cbrt" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh",
+                | "cbrt" | "sinh" | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "sin" | "cos"
+                | "tan" | "asin" | "acos" | "atan",
             ) => {
                 return Ok(format!("(.unary (.math .{name}) {x})"));
             }
-            ("Math", "imul") => return Ok(format!("(.bin (.math .imul) {x} {y})")),
             _ => return Err(unsupported(e)),
         };
         Ok(format!("(.unary .{op} {x})"))

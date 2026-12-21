@@ -302,9 +302,9 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
 #[test]
 fn unsupported_regular_expressions_are_rejected_before_emitting_lean() {
     for body in [
-        "return /a/i.test(x);",
-        "return /./u.test(x);",
-        "return /a/y.test(x);",
+        r"return /\p{Letter}/u.test(x);",
+        r"return /[\q{abc}]/v.test(x);",
+        "return /(?<=a)b/y.test(x);",
         "return /a(?=b)/.test(x);",
         r"return /(a)\1/.test(x);",
         "return /a{513}/.test(x);",

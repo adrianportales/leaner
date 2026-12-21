@@ -27,6 +27,7 @@ const LOCAL: &[(&str, &str)] = modules![
     "Source/Precision",
     "Source/Power",
     "Source/Elementary",
+    "Source/Trig",
     "Source/NumberText",
     "Source/StringNumeric",
     "Source/Operators",

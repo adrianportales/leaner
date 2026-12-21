@@ -3,6 +3,7 @@ import Leaner.Source.Math
 import Leaner.Source.Precision
 import Leaner.Source.Power
 import Leaner.Source.Elementary
+import Leaner.Source.Trig
 import Leaner.Source.NumberText
 import Leaner.Source.StringNumeric
 
@@ -12,6 +13,7 @@ namespace Leaner.Source
 inductive MathUnary where
   | abs | sign | trunc | ceil | floor | round | clz32 | fround | f16round | sqrt
   | exp | log | expm1 | log1p | log2 | log10 | cbrt | sinh | cosh | tanh | asinh | acosh | atanh
+  | sin | cos | tan | asin | acos | atan
   deriving Repr, DecidableEq
 
 def MathUnary.apply : MathUnary → JS.Number → JS.Number
@@ -38,9 +40,15 @@ def MathUnary.apply : MathUnary → JS.Number → JS.Number
   | .asinh => Elementary.asinh
   | .acosh => Elementary.acosh
   | .atanh => Elementary.atanh
+  | .sin => Trig.sin
+  | .cos => Trig.cos
+  | .tan => Trig.tan
+  | .asin => Trig.asin
+  | .acos => Trig.acos
+  | .atan => Trig.atan
 
 inductive MathBinary where
-  | imul | min | max | pow
+  | imul | min | max | pow | atan2
   deriving Repr, DecidableEq
 
 def MathBinary.apply : MathBinary → JS.Number → JS.Number → JS.Number
@@ -48,6 +56,7 @@ def MathBinary.apply : MathBinary → JS.Number → JS.Number → JS.Number
   | .min => Math.min
   | .max => Math.max
   | .pow => Power.pow
+  | .atan2 => Trig.atan2
 
 inductive UnaryOp where
   | math (op : MathUnary)

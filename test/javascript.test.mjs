@@ -289,6 +289,35 @@ test('elementary Math handles domains, signed zero and coercion before hypot', a
     returned(0.4597937361688819) + ' := by decide +kernel\n');
 });
 
+test('trigonometry preserves signed axes and evaluates arguments before conversion', async t => {
+  await checkBodies(t, [
+    ['return Math.sin(x);', -0],
+    ['return Math.sin(x);', Number.MAX_VALUE],
+    ['return Math.cos(x);', -Infinity],
+    ['return Math.cos(x);', '1'],
+    ['return Math.tan(Math.PI / 4);'],
+    ['return Math.asin(x);', -1],
+    ['return Math.asin(x);', 2],
+    ['return Math.acos(x);', null],
+    ['return Math.atan(x);', -Infinity],
+    ['return Math.atan2(...[x,-0]);', -0],
+    ['return Math.atan2(-0,x);', Infinity],
+    ['return Math.atan2(-Infinity,x);', -Infinity],
+    ['return Math.atan2(x,x++);', 1],
+    ['return Math.atan2(x);', 1],
+    ['return Math.atan2(x,1n/0n);', 1n],
+    ['return Math.atan2(1,x);', 1n],
+    ['return Math.cos();'],
+  ]);
+  // The approximation can differ by a binary64 step from the host libm.
+  const code = translate('export function f(){return Math.atan(Math.PI);}' +
+    'export function g(){return Math.atan2(3 * Number.MIN_VALUE,2);}');
+  verify(t, code + observer + 'example : result (Generated.f []) 20 = some ' +
+    returned(1.2626272556789118) + ' := by decide +kernel\n' +
+    'example : result (Generated.g []) 20 = some ' +
+    returned(Number.MIN_VALUE) + ' := by decide +kernel\n');
+});
+
 test('spread captures each iterable before the next element or call argument', async t => {
   await checkFunctions(t, `
     function collect(...xs) { return xs.join("|"); }
@@ -1185,6 +1214,19 @@ test('fresh regular expression literals use UTF-16, anchors, alternatives and re
     ['return /^.$/s.test(x);', '\n'],
     ['return /^.$/.test(x);', '😀'],
     ['return /^..$/.test(x);', '😀'],
+    ['return /^.$/u.test(x);', '😀'],
+    ['return /^\\ud83d\\ude00$/u.test(x);', '😀'],
+    ['return /^\\u{1f600}$/u.test(x);', '😀'],
+    ['return /^\\ud800$/v.test(x);', '\ud800'],
+    ['return /^[\\u{10000}-\\u{10ffff}]+$/u.test(x);', '𐐨🚀'],
+    ['return /^𐐀$/iu.test(x);', '𐐨'],
+    ['return /^\\w+$/iu.test(x);', 'Kſ'],
+    ['return /^\\w+$/i.test(x);', 'Kſ'],
+    ['return /^σ$/i.test(x);', 'ς'],
+    ['return /[[a-z]&&[^aeiou]]/iv.test(x);', 'Z'],
+    ['return /[[a-z]--[aeiou]]/v.test(x);', 'au'],
+    ['return /a/y.test(x);', 'ba'],
+    ['return /a/igy.test(x);', 'Aa'],
     ['return /^\\ud800$/.test(x);', '\ud800'],
     ['return /^\\d{2,3}-[A-Z]+$/.test(x);', '32-USD'],
     ['return /a(?:b|c){1,3}?d/.test(x);', 'abcbdf'],
