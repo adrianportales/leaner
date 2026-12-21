@@ -553,3 +553,50 @@ test('closed module links preserve default imports, constants, re-exports and cy
   }
   verify(t, code);
 });
+
+test('decimal formatting preserves ties, carry, exceptional values and argument evaluation', async t => {
+  await checkBodies(t, [
+    ['return x.toFixed();', -0],
+    ['return x.toFixed(2);', 1.005],
+    ['return x.toFixed(1);', -1.25],
+    ['return x.toFixed(0);', 1000000000000000128],
+    ['return x.toFixed(2);', 1e21],
+    ['return x.toExponential();', Number.MIN_VALUE],
+    ['return x.toExponential(2);', 99.99],
+    ['return x.toPrecision(3);', 0.000001234],
+    ['return x.toPrecision(2);', -0.0000001234],
+    ['return x.toPrecision("4");', 1],
+    ['return x.toPrecision(undefined);', Number.MAX_VALUE],
+    ['return x.toPrecision(0);', 9],
+    ['return x.toPrecision(0);', Infinity],
+    ['return x.toExponential(101);', NaN],
+    ['return x.toFixed(101);', Infinity],
+    ['return x.toFixed(1n);', 1],
+    ['return x.toFixed(1n, 1n / 0n);', 1],
+    ['return x.toPrecision(1n / 0n);', null],
+    ['return x.toFixed(3);', 2n],
+    ['return x.toFixed(2, x++) + x;', 3.5],
+  ]);
+});
+
+test('replacement substitutions, padding and repetition use UTF-16 units', async t => {
+  await checkBodies(t, [
+    ['return x.replace("aa", "b");', 'aaaa'],
+    ['return x.replaceAll("aa", "b");', 'aaaaa'],
+    ['return x.replaceAll("", ".");', '🚀a'],
+    ['return x.replaceAll("x", "$&-$$-$1-$<abc>");', 'xax'],
+    ['return x.replace("b", "$`/$&/$\\\'");', 'abc'],
+    ['return x.replaceAll(2n, false);', '122'],
+    ['return x.replace("a");', 'abc'],
+    ['return x.replace(null, 1n / 0n);', null],
+    ['return x.padStart(7, "ab");', 'xy'],
+    ['return x.padEnd(2, "🚀");', 'a'],
+    ['return x.padEnd(99, "");', 'x'],
+    ['return x.padStart(3);', 'x'],
+    ['return x.repeat();', '🚀'],
+    ['return x.repeat(3);', 'abc'],
+    ['return x.repeat(-1);', ''],
+    ['return x.repeat(2, x = "z") + x;', 'abc'],
+    ['return x.repeat(0, 1n / 0n);', true],
+  ]);
+});

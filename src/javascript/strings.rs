@@ -1,7 +1,18 @@
 //! Direct calls to standard primitive methods. Property lookup throws on
 //! nullish receivers before argument evaluation. For other missing methods
 //! the call fails only after evaluating every argument.
-use super::{Node, Result, Scope, UNDEFINED};
+use super::{Node, Result, Scope, UNDEFINED, unsupported};
+
+// These operations can turn one short literal into a huge allocation.
+// Bound the requested count without imposing an invented runtime exception.
+fn bounded_count(e: Node) -> bool {
+    let value = if e.kind() == "UnaryExpression" && e.operator() == "-" {
+        e.get("argument")
+    } else {
+        e
+    };
+    value.constant().is_some_and(|n| n <= 65536.0)
+}
 
 impl Scope<'_> {
     pub(super) fn primitive_method(
@@ -32,13 +43,27 @@ impl Scope<'_> {
                 | "trimEnd"
                 | "isWellFormed"
                 | "toWellFormed"
+                | "replace"
+                | "replaceAll"
+                | "padStart"
+                | "padEnd"
+                | "repeat"
                 | "concat"
+                | "toFixed"
+                | "toPrecision"
+                | "toExponential"
                 | "toString"
                 | "valueOf"
         ) {
             return Ok(None);
         }
         let args = e.list("arguments");
+        if matches!(property, "repeat" | "padStart" | "padEnd")
+            && let Some(count) = args.first()
+            && !bounded_count(*count)
+        {
+            return Err(unsupported(*count));
+        }
         if property == "toString" && !args.is_empty() {
             return Ok(None); // Number and BigInt can take a radix.
         }
@@ -54,6 +79,9 @@ impl Scope<'_> {
         Ok(Some(match property {
             "valueOf" => receiver,
             "toString" => format!("(.unary .toString {receiver})"),
+            "toFixed" | "toPrecision" | "toExponential" => {
+                format!("(.decimal .{property} {receiver} {first})")
+            }
             "concat" => {
                 let mut current = format!("(.unary .requireString {receiver})");
                 for v in values {

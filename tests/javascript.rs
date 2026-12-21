@@ -332,3 +332,15 @@ fn only_initialized_immutable_module_values_can_be_inlined() {
         );
     }
 }
+
+#[test]
+fn repetition_and_padding_require_a_bounded_literal_count() {
+    for method in ["repeat", "padStart", "padEnd"] {
+        for count in ["65537", "1e9", "x", "0.5"] {
+            let src = format!("export const f = x => 'a'.{method}({count});");
+            let errors = compile_javascript(&src, &CompileOptions::default()).unwrap_err();
+            assert_eq!(errors[0].code, "JS_UNSUPPORTED");
+        }
+        compile(&format!("export const f = x => 'a'.{method}(65536);"));
+    }
+}
