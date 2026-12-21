@@ -107,6 +107,10 @@ inductive Stmt where
   | forLoop (guard : Expr) (body update : Stmt)
   | breakLoop
   | continueLoop
+  /-- Consecutive labels directly wrap their target statement. -/
+  | label (name : String) (body : Stmt)
+  | breakTo (name : String)
+  | continueTo (name : String)
   | ret (value : Expr)
   | throwValue (value : Expr)
   | tryCatch (body handler : Stmt)
@@ -124,29 +128,42 @@ Declarations nested inside another block belong to its own frame. -/
 def Stmt.bindings : Stmt → List (String × Bool)
   | .declare n w _ | .reserve n w => [(n, w)]
   | .seq l r => l.bindings ++ r.bindings
+  | .label _ body => body.bindings
   | _ => []
 
-private def Stmt.validIn (canBreak inLoop : Bool) : Stmt → Bool
+private def Stmt.iterationTarget : Stmt → Bool
+  | .label _ body => body.iterationTarget
+  | .whileDo .. | .doWhile .. | .forLet .. | .forLoop .. => true
+  | _ => false
+
+/-- Active label names paired with whether they denote an iteration.
+Only consecutive labels on the loop itself may target it with continue. -/
+private def Stmt.validIn (canBreak inLoop : Bool) (labels : List (String × Bool)) : Stmt → Bool
   | .seq l r =>
     decide (((l.bindings ++ r.bindings).map Prod.fst).Nodup) &&
-      l.validIn canBreak inLoop && r.validIn canBreak inLoop
-  | .block b => b.validIn canBreak inLoop
+      l.validIn canBreak inLoop labels && r.validIn canBreak inLoop labels
+  | .block b => b.validIn canBreak inLoop labels
   | .branch _ y n | .tryCatch y n | .tryFinally y n =>
-    y.validIn canBreak inLoop && n.validIn canBreak inLoop
-  | .switchDo b => b.validIn true inLoop
-  | .whileDo _ b | .doWhile b _ | .forLet _ _ _ _ b => b.validIn true true
-  | .forLoop _ b u => b.validIn true true && u.validIn false false
+    y.validIn canBreak inLoop labels && n.validIn canBreak inLoop labels
+  | .switchDo b => b.validIn true inLoop labels
+  | .whileDo _ b | .doWhile b _ | .forLet _ _ _ _ b => b.validIn true true labels
+  | .forLoop _ b u => b.validIn true true labels && u.validIn false false []
   | .withFunction _ params body rest =>
     decide (params ++ body.bindings.map Prod.fst).Nodup &&
-      body.validIn false false && rest.validIn canBreak inLoop
+      body.validIn false false [] && rest.validIn canBreak inLoop labels
   | .breakLoop => canBreak
   | .continueLoop => inLoop
+  | .label name body =>
+    !labels.any (·.1 == name) &&
+      body.validIn canBreak inLoop ((name, body.iterationTarget) :: labels)
+  | .breakTo name => labels.any (·.1 == name)
+  | .continueTo name => labels.contains (name, true)
   | _ => true
 
 /-- Check early errors even in unreachable statements. Names in the tree
 are assumed to be syntactically valid strict identifiers. A switch provides
 a break target, while continue still needs an enclosing loop. -/
-def Stmt.valid (inLoop : Bool) (s : Stmt) : Bool := s.validIn inLoop inLoop
+def Stmt.valid (inLoop : Bool) (s : Stmt) : Bool := s.validIn inLoop inLoop []
 
 inductive Completion where
   | normal
@@ -155,6 +172,8 @@ inductive Completion where
   | thrownValue (v : Value)
   | breaking
   | continuing
+  | breakingTo (name : String)
+  | continuingTo (name : String)
   deriving Repr, DecidableEq
 
 inductive Event where
@@ -170,6 +189,7 @@ inductive Kont where
   | next (rest : Stmt) (k : Kont)
   | scope (k : Kont)
   | switchExit (k : Kont)
+  | labelled (name : String) (k : Kont)
   | iteration (guard : Expr) (body : Stmt) (update : Update) (k : Kont)
   | forIteration (guard : Expr) (body update : Stmt) (k : Kont)
   | handle (handler : Stmt) (k : Kont)
@@ -185,8 +205,22 @@ def Kont.lookup (name : String) : Kont → Option (List String × Stmt)
   | .halt => none
   | .definition key params body k =>
     if name = key then some (params, body) else k.lookup name
-  | .scope k | .switchExit k | .next _ k | .iteration _ _ _ k | .forIteration _ _ _ k
+  | .scope k | .switchExit k | .labelled _ k | .next _ k | .iteration _ _ _ k | .forIteration _ _ _ k
   | .handle _ k | .cleanup _ k | .resume _ k | .callReturn _ _ k => k.lookup name
+
+private def Kont.hasLabel (name : String) : Kont → Bool
+  | .labelled key k => key == name || k.hasLabel name
+  | _ => false
+
+/-- ECMA-262 §14.7.1.1. An outer loop's label is invisible to an inner
+iteration. The for-let header adds exactly one frame before its labels. -/
+def Kont.loopContinues (k : Kont) (update : Update) : Completion → Bool
+  | .normal | .continuing => true
+  | .continuingTo name =>
+    match update, k with
+    | some _, .scope outer => outer.hasLabel name
+    | _, _ => k.hasLabel name
+  | _ => false
 
 /-- Simple parameters in strict mode are writable, and missing arguments
 bind undefined. Extra arguments have already been evaluated. -/
@@ -255,6 +289,9 @@ private def execute (env : Env) (k : Kont) : Stmt → State
       else .unwind env .normal k
   | .breakLoop => .unwind env .breaking k
   | .continueLoop => .unwind env .continuing k
+  | .label name body => .exec env body (.labelled name k)
+  | .breakTo name => .unwind env (.breakingTo name) k
+  | .continueTo name => .unwind env (.continuingTo name) k
   | .ret e =>
     match e.eval env with
     | .ok v => .unwind env (.returned v) k
@@ -297,23 +334,28 @@ def step : State → Option (List Event × State)
   | .unwind env c (.scope k) => silent (.unwind env.leave c k)
   | .unwind env .breaking (.switchExit k) => silent (.unwind env .normal k)
   | .unwind env c (.switchExit k) => silent (.unwind env c k)
+  | .unwind env (.breakingTo name) (.labelled target k) =>
+    silent (.unwind env (if name = target then .normal else .breakingTo name) k)
+  | .unwind env c (.labelled _ k) => silent (.unwind env c k)
   | .unwind env .normal (.next rest k) => silent (.exec env rest k)
   | .unwind env c (.next _ k) => silent (.unwind env c k)
   | .unwind env c (.iteration g body update k) =>
-    match c with
-    | .normal | .continuing =>
+    if k.loopContinues update c then
       match advance env update with
       | .ok frame => silent (.guard frame g body update k)
       | .error f => silent (.unwind env (.thrown f) k)
-    | .breaking => silent (.unwind env .normal k)
-    | .returned _ | .thrown _ | .thrownValue _ => silent (.unwind env c k)
+    else
+      match c with
+      | .breaking => silent (.unwind env .normal k)
+      | _ => silent (.unwind env c k)
   | .unwind env c (.forIteration g body update k) =>
     -- §14.7.4.3. Only normal completion and continue reach the update.
     -- A throwing update bypasses the next guard through the .next rule.
-    match c with
-    | .normal | .continuing => silent (enter env update (.next (.forLoop g body update) k))
-    | .breaking => silent (.unwind env .normal k)
-    | .returned _ | .thrown _ | .thrownValue _ => silent (.unwind env c k)
+    if k.loopContinues none c then silent (enter env update (.next (.forLoop g body update) k))
+    else
+      match c with
+      | .breaking => silent (.unwind env .normal k)
+      | _ => silent (.unwind env c k)
   | .unwind env c (.handle handler k) =>
     -- §14.15.3. A binding-free catch handles both kinds of throw.
     match c with
@@ -330,12 +372,12 @@ def step : State → Option (List Event × State)
     | .thrown _ | .thrownValue _ => silent (.unwind caller c k)
     -- No loop-control edge may cross a function boundary, even in a
     -- manually constructed state that bypasses Stmt.valid.
-    | .breaking | .continuing => none
+    | .breaking | .continuing | .breakingTo _ | .continuingTo _ => none
   | .unwind _ .normal .halt => some ([.returned .undefined], .done)
   | .unwind _ (.returned v) .halt => some ([.returned v], .done)
   | .unwind _ (.thrown f) .halt => some ([.threw f], .done)
   | .unwind _ (.thrownValue v) .halt => some ([.threwValue v], .done)
-  | .unwind _ .breaking .halt | .unwind _ .continuing .halt | .done => none
+  | .unwind _ _ .halt | .done => none
 
 def machine : Machine State Event := ⟨step, .done, rfl⟩
 
