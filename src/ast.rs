@@ -18,6 +18,7 @@ pub(crate) struct Syntax {
     start: usize,
     end: usize,
     source_start: Option<usize>,
+    fragment_split: usize,
     pub depth: usize,
     children: HashMap<String, Child>,
     text: String,
@@ -159,6 +160,10 @@ impl<'a> Node<'a> {
 
     pub fn units(self) -> &'a [u16] {
         &self.data.units
+    }
+
+    pub fn fragment_split(self) -> usize {
+        self.data.fragment_split
     }
 
     pub fn template_part(self) -> (Option<&'a [u16]>, &'a [u16]) {

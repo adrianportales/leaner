@@ -49,7 +49,13 @@ function flatten(root) {
     if (node.optional) out.optional = true;
     if (node.method) out.method = true;
     if (node.static) out.static_member = true;
-    if (node.static && node.type === 'MethodDefinition') out.source_start = afterStatic.get(node.start);
+    if (node.static && node.type === 'MethodDefinition') {
+      out.source_start = definitionStarts.get(node) ?? afterStatic.get(node.start);
+    }
+    if (node.type === 'DynamicFunction') {
+      out.units = units(node.code);
+      out.fragment_split = node.split;
+    }
     if (node.shorthand) out.shorthand = true;
     if (node.computed || node.generator || node.async) out.original = node.type;
     if (node.computed) out.computed = true;
@@ -99,8 +105,9 @@ function flatten(root) {
 
 const source = fs.readFileSync(0, 'utf8');
 try {
-  const sourceType = process.argv[3] === 'script' ? 'script' : 'module';
+  const sourceType = process.argv[3] === 'heap-script' ? 'script' : 'module';
   const root = acorn.parse(source, { ecmaVersion: 2025, sourceType, onToken: token });
+  if (process.argv[3]?.startsWith('heap-')) collectFragments(root);
   process.stdout.write(JSON.stringify(flatten(root)));
 } catch (error) {
   if (error instanceof RangeError) {

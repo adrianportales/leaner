@@ -234,7 +234,7 @@ fn discover<'a>(
             // Lean JSON grammar constructs the default export from its bytes.
             vec![Syntax::default()]
         } else {
-            match check::javascript(source) {
+            match check::javascript_goal(source, false, heap) {
                 Ok(tree) => tree,
                 Err(errors) if !eager && errors.iter().all(|e| e.code == "JS_SYNTAX") => {
                     load_error = Some("syntaxError");

@@ -198,6 +198,7 @@ test('heap observation separates throws, blocked execution, absence of time and 
     export function clock() { return Date.now() + Math.random(); }
     export function loop() { while (true) {} }
     export function dynamic(x) { try { return eval(x); } catch { return false; } }
+    export function unknown(x) { try { return Function(x)(); } catch { return false; } }
     export function thrown() { throw 7n; }
     export function caught() { try { null.x; } catch (e) { return e instanceof TypeError; } }
     export function date() {
@@ -218,6 +219,7 @@ open Leaner.Source.Heap
 #guard observe 2000 (Generated.loop []) == .exhausted
 #guard observe 2000 (Generated.dynamic [.string [49]]) == .blocked "dynamic eval"
 #guard observe 2000 (Generated.dynamic [.bigint 2]) == .returned (.prim (.bigint 2))
+#guard observe 4000 (Generated.unknown [.string [49]]) == .blocked "dynamic function source outside compiled inventory"
 #guard observe 2000 (Generated.thrown []) == .threw (.prim (.bigint 7)) none
 #guard observe 2000 (Generated.caught []) == .returned (.bool true)
 -- ECMA-262 2025 §21.4.4.33 snapshots the time before coercing month.
@@ -1586,4 +1588,99 @@ checkHeap('heap asynchronous disposal awaits each resource and records competing
   ["const p=AsyncDisposableStack.prototype.disposeAsync.call({});return p instanceof Promise&&await p.catch(e=>e instanceof TypeError)", true],
   ["const x=new AsyncDisposableStack();x.use({[Symbol.asyncDispose]:1,[Symbol.dispose](){}})", {"throws":"TypeError"}],
   ["const x=new AsyncDisposableStack();x.adopt('a',n=>({then(resolve,reject){reject(n)}}));return await x.disposeAsync().catch(e=>e)", "a"],
+], true);
+
+compareScripts('heap script dynamic functions use the realm global lexical environment', [
+  "let x=7;function a(){const x=1;return Function(\"return x\")()}a()",
+  "\"use strict\";const f=Function(\"return this\");f()===globalThis",
+  "let x=9;const f=Function(\"return ++x\");[f(),f(),x].join()",
+  "let f=Function(\"return x\");f();let x=1",
+  "var x=4;Function(\"x+=1\")();x",
+  "function f(){return Function(\"return typeof f\")()}f()",
+  "let f=Function(\"return (a)=>a+1\")(); f(2)",
+  "function F(){var z=1;with({z:2}){return Function(\"return typeof z\")()}}F()",
+  "Function(\"leaked = 7\")();delete leaked",
+  "Function(\"return this===globalThis\").call(null)",
+  "class A {#a=2; f(){return Function(\"return this.#a\")()}}new A().f()",
+  "(function*(){}).constructor(\"yield x\")().next().value;var x=9",
+]);
+
+compare('heap Function constructor creates fresh global closures and preserves source', [
+  "return Function(\"a1,a2,a3\", \"this.shifted=a1+a2+a3;\").apply({},\"abc\".split(\"\"))",
+  "const o={};Function(\"a1,a2,a3\", \"this.shifted=a1+a2+a3;\").apply(o,[1,2,3]);return o.shifted",
+  "return new Function(\"a\",\"b=1\",\"return a+b\")(2)",
+  "return Function(\"return this===globalThis\")()",
+  "const x=\"module\";return Function(\"return typeof x\")()",
+  "const f=Function(\"return typeof anonymous\");return f()+\":\"+f.name+\":\"+f.length",
+  "return Function(\"return typeof run0\")()",
+  "return Function(\"a\",\"a\",\"a++;return arguments[0]*10+arguments[1]\")(3,7)",
+  "return Function(\"return new.target\")()",
+  "const C=Function(\"n\",\"this.x=n\");return (new C(4)).x",
+  "return Function(\"a\", \"/* 😀 */return a + 1//ok\").toString()",
+  "return Function(\"return class C {static /*a*/ m(){ return 1 }}\")().m.toString()",
+  "return Function(\"x\",\"return function z(a){return x+a}\")(\"π\").toString()",
+  "const f=Function(\"a/* c */\",\"b\",\"'use strict';return a/b\");return f(5n,3n)",
+  "return Function(\"a=1\",\"'use strict'\")()",
+]);
+
+compare('heap Function constructor separates syntax and coercion effects', [
+  "return Function(\"a\",\"a\",\"'use strict';return a\")()",
+  "return Function(\"/*\",\"*/) {\")()",
+  "return Function(\"a) { throw 8; } function bad(\", \"return 1\")()",
+  "return Function(\"} function oops(){\")()",
+  "return Function(\"return )\")()",
+  "return Function(\"return 4; //\")()",
+  "return Function(\"return \\\"\\ud800\\\"\")().charCodeAt(0)",
+  "let log=\"\";try{Function({toString(){log+=\"p\";return \"x\"}},{toString(){log+=\"b\";return \"return x\"}})(4)}catch(e){log+=e.name}return log",
+  "let log=\"\";try{Function({toString(){log+=\"p\";throw 7}},{toString(){log+=\"b\";return \"return x\"}})}catch(e){log+=e}return log",
+  "return Function(Symbol())",
+  "const F=Function;return F(\"return \"+ \"6\")()",
+  "return globalThis[\"Function\"](\"return 7\")()",
+  "return (()=>{}).constructor(\"return 8\")()",
+  "return Reflect.construct(Function,[\"a\",\"return a*2\"])(7)",
+  "class X extends Function{};const f=new X(\"return 2\");return f()===2&&f instanceof X",
+  "function ALT(){}const f=Reflect.construct(Function,[\"return 4\"],ALT);return Object.getPrototypeOf(f)===ALT.prototype&&f()===4",
+]);
+
+compare('heap Function constructor handles aliases, generators, nesting and late errors', [
+  "return Function.call(null, \"return 'hi'\")()",
+  "const args=[\"a\",\"return a*2\"];return Function.apply(null, args)(3)",
+  "return Function(...[\"x\", \"y\", \"return x-y\"])(4,6)",
+  "return Function(`a, b`,`return a ** ${\"b\"}`)(3,4)",
+  "return Function(\"return Function('x','return x*3')(4)\")()",
+  "return Function(\"const o={n:23};with(o){return n}\")()",
+  "return Function(\"x\",\"return ()=>x+1\")(1)()",
+  "return Function()()",
+  "const first=Function(\"return 0\"),second=Function(\"return 0\");return first!==second&&first.prototype!==second.prototype",
+  "const F=(function*(){}).constructor;return [...F(\"a\", \"yield a;yield a+1\")(5)].join()",
+  "return (function*(){}).constructor(\"return 5\")().next().value",
+  "return (function*(){}).constructor(\"yield\",\"yield yield\")()",
+  "const Function=x=>x;return Function(\"return )\")",
+  "let count=0;const target=new Proxy(function(){},{get(t,k){if(k===\"prototype\")count++;return t[k]}});try{Reflect.construct(Function,[\"return )\"],target)}catch{}return count",
+  "return Function(\"return arguments.callee.name\")()",
+]);
+
+compareAsync('heap Function constructor supports async and generator sources', [
+  "const A=(async()=>{}).constructor;return await A(\"x\",\"return await x + 1\")(Promise.resolve(8))",
+  "return await (async function(){}).constructor(\"return this===globalThis\")()",
+  "const F=(async function*(){}).constructor;const it=F(\"a\",\"yield a;return 4\")(Promise.resolve(3));return (await it.next()).value+\":\"+(await it.next()).value",
+  "return (async()=>{}).constructor(\"await\", \"return await 0\")",
+  "return (async function*(){}).constructor(\"yield 1\").toString()",
+  "const A=(async()=>{}).constructor;const f=A(\"return 7\");return !(\"prototype\" in f)&&await f()===7",
+  "const f=Function(\"return async function(){return 7}\")();return await f()",
+  "const A=(async()=>{}).constructor;return A(\"return await Promise.resolve(13)\")()",
+]);
+
+compareModules('heap Function constructor imports are relative to the originating module', [
+  {
+    "main.mjs": "import {load} from './sub/f.mjs';export async function read(){return (await load()).n}",
+    "sub/f.mjs": "export const load=Function(\"return import('./value.mjs')\");",
+    "sub/value.mjs": "export const n=7n;",
+    "value.mjs": "export const n=2n;",
+  },
+  {
+    "main.mjs": "import {make} from './sub/f.mjs';export async function read(){return (await make()()).n}",
+    "sub/f.mjs": "export const make=Function(\"return ()=>import('./value.mjs')\");",
+    "sub/value.mjs": "export let n='ok';",
+  },
 ], true);

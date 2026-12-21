@@ -215,7 +215,11 @@ fn translate(
     validate_options(mode, options)?;
     let namespace = options.namespace.as_str();
     let nodes = if mode != Mode::TypeScript {
-        check::javascript_goal(source, mode == Mode::Script)?
+        check::javascript_goal(
+            source,
+            mode == Mode::Script,
+            matches!(mode, Mode::Heap | Mode::HeapCertificate),
+        )?
     } else {
         check::check(source)?
     };

@@ -118,17 +118,26 @@ pub(crate) fn check(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
     checked_tree(analysis)
 }
 
-pub(crate) fn javascript(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
-    javascript_goal(source, false)
-}
-
-pub(crate) fn javascript_goal(source: &str, script: bool) -> Result<Vec<Syntax>, Vec<Rejection>> {
+pub(crate) fn javascript_goal(
+    source: &str,
+    script: bool,
+    heap: bool,
+) -> Result<Vec<Syntax>, Vec<Rejection>> {
+    let goal = match (script, heap) {
+        (true, _) => "heap-script",
+        (false, true) => "heap-module",
+        (false, false) => "module",
+    };
     let analysis = analyze(
         source,
-        include_str!("javascript.cjs"),
+        concat!(
+            include_str!("javascript/fragments.cjs"),
+            "\n",
+            include_str!("javascript.cjs")
+        ),
         "LEANER_ACORN",
         "acorn",
-        if script { "script" } else { "module" },
+        goal,
     )
     .map_err(|e| {
         vec![Rejection::at_start(

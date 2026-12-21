@@ -54,6 +54,7 @@ inductive Instr where
   | read (name : String)
   | typeName (name : String)
   | globals (lexical functions variables : List String)
+  | scriptScope
   | openWith
   | methodName (name : String)
   | eraseName (name : String)
@@ -157,7 +158,8 @@ structure Function where
   arity : Nat
   selfName : Option String := none
   strict : Bool := true
-  /-- Module number, UTF-16 offset and length of the original definition. -/
+  /-- Source index, UTF-16 offset and length of the original definition.
+  Fragment indices immediately follow module indices. -/
   source : Option (Nat × Nat × Nat) := none
   body : Array Instr
   deriving Repr
@@ -177,6 +179,16 @@ structure ModulePlan where
   exports : List (String × Nat × String) := []
   deriving Repr
 
+/-- Source text admitted for dynamic compilation. Keep the parameter
+boundary even if two different argument lists spell the same function.
+A missing entry records a catchable parse failure. -/
+structure Fragment where
+  owner : Nat
+  source : Units
+  split : Nat
+  entry : Option Nat
+  deriving Repr
+
 structure Program where
   /-- Entry zero instantiates and evaluates the source module. -/
   code : Array Function
@@ -189,6 +201,7 @@ structure Program where
   asyncMain : Bool := false
   /-- Script goal with global bindings and statement completion values. -/
   script : Bool := false
+  fragments : Array Fragment := #[]
   deriving Repr
 
 end Leaner.Source.Heap

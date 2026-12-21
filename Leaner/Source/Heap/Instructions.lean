@@ -200,6 +200,9 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .read name => push (← readName name)
   | .typeName name => push (← unaryValue .typeOf (← readName name true))
   | .globals lexical functions variables => Environments.globals lexical functions variables
+  | .scriptScope =>
+    let scope := (← frame).scope
+    editWorld fun w => { w with moduleScope := scope }
   | .openWith => reserve "*with*" false (some (.obj (← toObject (← pop))))
   | .methodName name =>
     let base ← Environments.resolve name

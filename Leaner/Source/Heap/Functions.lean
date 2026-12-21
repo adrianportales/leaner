@@ -22,7 +22,9 @@ def reserve (name : String) (writable : Bool) (initial : Option Val := none) : E
   editFrame fun f => { f with scope }
 
 def readName (name : String) (optional : Bool := false) : Eval Val := do
-  if (← program).script then return ← Environments.load (← Environments.resolve name) name optional
+  let p ← program
+  if p.script || !p.fragments.isEmpty then
+    return ← Environments.load (← Environments.resolve name) name optional
   let scope := (← frame).scope
   if let some b := scope.resolve name then return ← checked ((← world).cells.readAt b)
   let global := (← world).global
@@ -31,7 +33,8 @@ def readName (name : String) (optional : Bool := false) : Eval Val := do
   fault .referenceError
 
 def writeName (name : String) (v : Val) (initial : Bool := false) : Eval Unit := do
-  if !initial && (← program).script then
+  let p ← program
+  if !initial && (p.script || !p.fragments.isEmpty) then
     return ← Environments.store (← Environments.resolve name) name v
   let scope := (← frame).scope
   if let some b := scope.resolve name then
@@ -65,13 +68,9 @@ def namedFunction (fn : Callable) (proto : Option Nat) (name : Units) (len : JS.
     (.length, .data (.prim (.number len)) false false true),
     (.name "name", .data (.string name) false false true)] } (some (.function fn))
 
-def closure (index : Nat) : Eval Nat := do
-  let fn ← functionAt index
-  let scope := (← frame).scope
-  let kind := if fn.form.asynchronous then "AsyncFunction"
-    else if fn.form == .asyncGenerator then "AsyncGeneratorFunction"
-    else if fn.form == .generator then "GeneratorFunction" else "Function"
-  let id ← namedFunction (.closure index scope) ((← world).proto kind)
+private def closureIn (index : Nat) (fn : Function) (scope : Lexical)
+    (parent : Option Nat) : Eval Nat := do
+  let id ← namedFunction (.closure index scope) parent
     (utf16 fn.name) (.ofNat fn.arity)
   if let some selfName := fn.selfName then
     let named ← bindValue scope selfName false (some (.obj id))
@@ -88,6 +87,59 @@ def closure (index : Nat) : Eval Nat := do
   if fn.form == .asyncGenerator then
     defineValue id "prototype" (.obj (← make "AsyncGenerator")) true false
   return id
+
+def closure (index : Nat) : Eval Nat := do
+  let fn ← functionAt index
+  let kind := if fn.form.asynchronous then "AsyncFunction"
+    else if fn.form == .asyncGenerator then "AsyncGeneratorFunction"
+    else if fn.form == .generator then "GeneratorFunction" else "Function"
+  closureIn index fn (← frame).scope ((← world).proto kind)
+
+def Program.sourceUnits (p : Program) (file : Nat) : Option Units := do
+  if let some text := p.sources[file]? then return utf16 text
+  return (← p.fragments[file - p.sources.size]?).source
+
+def Program.owner (p : Program) (index : Nat) : Nat := Id.run do
+  let some fn := p.code[index]? | return 0
+  let some (file, _, _) := fn.source | return if index < p.sources.size then index else 0
+  if file < p.sources.size then return file
+  return (p.fragments[file - p.sources.size]?.map (·.owner)).getD 0
+
+def dynamicText (kind : String) (parts : List Units) : Nat × Units :=
+  let pre := match kind with
+    | "AsyncFunction" => "async function"
+    | "GeneratorFunction" => "function*"
+    | "AsyncGeneratorFunction" => "async function*"
+    | _ => "function"
+  let params := List.intercalate (utf16 ",") parts.dropLast
+  let body := parts.getLast?.getD []
+  (params.length, utf16 (pre ++ " anonymous(") ++ params ++ utf16 "\n) {\n" ++ body ++ utf16 "\n}")
+
+def Program.functionFragment (p : Program) (owner split : Nat) (text : Units) : Option Fragment :=
+  p.fragments.find? fun f => f.owner == owner && f.split == split && f.source == text
+
+/-- A syntactic candidate cannot redirect a constructor to another
+source, module, or parameter/body split, even when hints are ambiguous. -/
+theorem Program.functionFragment_exact {p : Program} {owner split : Nat} {text : Units} {f : Fragment}
+    (h : p.functionFragment owner split text = some f) :
+    f ∈ p.fragments ∧ f.owner = owner ∧ f.split = split ∧ f.source = text := by
+  unfold functionFragment at h
+  refine ⟨Array.mem_of_find?_eq_some h, ?_⟩
+  simpa [and_assoc] using Array.find?_some h
+
+/-- CreateDynamicFunction. User conversions and their abrupt completions
+precede syntax checks. The prototype getter runs only for valid input. -/
+def dynamicFunction (name : String) (args : List Val) (newTarget : Option Val) : Eval Val := do
+  let (split, text) := dynamicText name (← args.mapM toUnits)
+  let p ← program
+  let owner := p.owner (← frame).index
+  let some fragment := p.functionFragment owner split text
+    | block "dynamic function source outside compiled inventory"
+  let some i := fragment.entry | fault .syntaxError
+  let proto ← constructorProto (newTarget.getD (.obj (← getIntrinsic name))) name
+  let w ← world
+  let scope := if p.script then w.moduleScope else []
+  return .obj (← closureIn i (← functionAt i) scope proto)
 
 /-- Only methods and accessors acquire a [[HomeObject]]. -/
 def setHome (id home : Nat) (k : Key) (mode : Define) : Eval Unit := do
@@ -191,8 +243,8 @@ private def functionText (self : Val) : Eval Val := do
   let id ← requireCallable self
   if let some (.function (.closure i ..)) ← getSlot id then
     if let some (file, offset, count) := (← functionAt i).source then
-      let some source := (← program).sources[file]? | block "missing module text"
-      return .string (((utf16 source).drop offset).take count)
+      let some source := (← program).sourceUnits file | block "missing function source text"
+      return .string ((source.drop offset).take count)
   -- Built-in source text uses the initial name. Bound and proxy functions
   -- use the anonymous native syntax, even after their name is redefined.
   let name := ((← world).nativeNames.lookup id).getD ""

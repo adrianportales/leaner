@@ -67,7 +67,6 @@ def delegated : Eval Val := do
   return inner
 
 def run : Native := fun name self args newTarget => do
-  if name == "AsyncGeneratorFunction" then block "dynamic async generator compilation"
   if newTarget.isSome then fault .typeError
   let kind ← match name with
     | "AsyncGenerator.prototype.next" => pure ResumeKind.next

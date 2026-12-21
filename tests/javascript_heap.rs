@@ -439,3 +439,49 @@ fn script_cli_accepts_an_explicit_goal_and_keeps_certificate_requirements() {
         assert!(result.stdout.is_empty());
     }
 }
+
+#[test]
+fn constructor_inventory_preserves_boundaries_and_never_runs_the_source() {
+    let src = r#"
+        const fn = Function("x", "return x * 2");
+        Function("x", "return x * 2");
+        Function("/*", "*/) {");
+        Function("process.exit(99)")();
+        const f = function Function(s) {return s};
+        f("return 0");
+    "#;
+    let code = heap(src);
+    assert_eq!(code.matches("owner := 0").count(), 3);
+    assert_eq!(code.matches("split := 1, entry := some").count(), 1);
+    assert_eq!(code.matches("split := 2, entry := none").count(), 1);
+    assert!(code.contains("function anonymous(x\\n) {\\nreturn x * 2\\n}"));
+    // The same text with different splits cannot reuse a parse result.
+    let alt = heap(r#"Function("", "/*\n) {\n*/return 1");Function("\n) {\n/*", "*/return 1");"#);
+    assert!(alt.contains("split := 0, entry := some"));
+    assert!(alt.contains("split := 7, entry := none"));
+    assert!(!heap("export function f(x){return Function(x)}").contains("fragments :="));
+    let bomb = format!("const a = [{}]; Function(...a)", "0,".repeat(4097));
+    assert!(!heap(&bomb).contains("fragments :="));
+    assert!(!heap("const a=b,b=a;Function(a)").contains("fragments :="));
+}
+
+#[test]
+fn imports_in_constructor_bodies_use_the_defining_logical_module() {
+    use leaner::compile_javascript_heap_modules as link;
+    let opts = CompileOptions::default();
+    let files = [
+        ("main.js", "export {f} from './nested/a.js'"),
+        (
+            "nested/a.js",
+            r#"export const f=Function("return import('./b.js')")"#,
+        ),
+        ("nested/b.js", "export const x=7;"),
+        ("b.js", "not used"),
+    ];
+    let bundle = link("main.js", &files, &opts).unwrap();
+    assert_eq!(bundle.modules.len(), 3);
+    assert!(bundle.code.contains("owner := 1"));
+    assert!(bundle.code.contains(".dynamicImport 1"));
+    assert!(bundle.code.contains("source := some (3, 0,"));
+    assert_eq!(bundle.requests.len(), 1);
+}

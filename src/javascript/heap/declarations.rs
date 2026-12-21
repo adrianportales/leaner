@@ -337,6 +337,9 @@ impl<'a> Builder<'a, '_> {
             )?;
         }
         self.predeclare(&items, true)?;
+        if module && self.script && job.node.has("fragments") {
+            self.emit(".scriptScope");
+        }
         if job.form == "generator" {
             self.emit(".startGenerator");
         } else if self.async_generator {

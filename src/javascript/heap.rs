@@ -4,6 +4,7 @@
 mod certificate;
 mod classes;
 pub(super) mod declarations;
+mod dynamic;
 mod expressions;
 mod patterns;
 mod statements;
@@ -51,6 +52,7 @@ struct Control<'a> {
 struct Builder<'a, 'b> {
     jobs: &'b mut Vec<Job<'a>>,
     file: usize,
+    source_file: usize,
     script: bool,
     strict: bool,
     completion: bool,
@@ -187,6 +189,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         Self {
             jobs,
             file,
+            source_file: file,
             script: false,
             strict: true,
             completion: false,
@@ -301,7 +304,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             .map_or_else(|| "none".into(), |s| format!("some {}", quote(s)));
         let span = job.source.map_or_else(String::new, |n| {
             let (offset, count) = n.span();
-            format!("source := some ({}, {offset}, {count}), ", self.file)
+            format!("source := some ({}, {offset}, {count}), ", self.source_file)
         });
         let mode = if job.strict { "" } else { "strict := false, " };
         format!(
@@ -379,19 +382,26 @@ pub(crate) fn emit(
     }
     let goal = if script { "script" } else { "module" };
     let identity = format!("-- ECMAScript {goal} SHA-256: {:x}", Sha256::digest(source));
+    let mut plan = if script {
+        ", script := true"
+    } else if async_main {
+        ", asyncMain := true"
+    } else {
+        ""
+    }
+    .to_owned();
+    plan.push_str(&dynamic::catalog(
+        std::iter::once(root),
+        &mut jobs,
+        &mut bodies,
+    ));
     Ok(assemble(
         namespace,
         &identity,
         &bodies,
         &exports,
         &source_literal(source),
-        if script {
-            ", script := true"
-        } else if async_main {
-            ", asyncMain := true"
-        } else {
-            ""
-        },
+        &plan,
         proof.as_deref(),
     ))
 }
@@ -494,10 +504,15 @@ pub(super) fn linked(
         .map(|m| source_literal(m.source))
         .collect::<Vec<_>>()
         .join(", ");
-    let plan = format!(
+    let mut plan = format!(
         ",\n    modules := #[{}], order := {order:?}",
         records.join(",\n      ")
     );
+    plan.push_str(&dynamic::catalog(
+        inputs.iter().map(|m| m.root),
+        &mut jobs,
+        &mut bodies,
+    ));
     Ok(assemble(
         namespace, &identity, &bodies, exports, &sources, &plan, None,
     ))

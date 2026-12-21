@@ -73,11 +73,13 @@ private def native : Native := fun name receiver args newTarget =>
   else if "RegExp".toList.isPrefixOf name.toList then RegexObjects.run name receiver args newTarget
   else if "Proxy".toList.isPrefixOf name.toList then Proxies.run name receiver args newTarget
   else if Strings.handles name then Strings.run name receiver args newTarget
+  else if name == "Function" || name == "AsyncFunction" ||
+      name == "GeneratorFunction" || name == "AsyncGeneratorFunction" then
+    dynamicFunction name args newTarget
   else if "Generator".toList.isPrefixOf name.toList then Generators.run name receiver args newTarget
   else if Disposal.handles name then Disposal.run name receiver args newTarget
   else if IteratorHelpers.handles name then IteratorHelpers.run name receiver args newTarget
   else if Promises.handles name then Promises.run name receiver args newTarget
-  else if name == "AsyncFunction" then block "dynamic async function compilation"
   else if "AsyncGenerator".toList.isPrefixOf name.toList then
     AsyncGenerators.run name receiver args newTarget
   else if "Async".toList.isPrefixOf name.toList then AsyncIterators.run name receiver args newTarget

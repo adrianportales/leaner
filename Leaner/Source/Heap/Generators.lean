@@ -100,7 +100,6 @@ def resume (self : Val) (sent : Sent) : Eval Val := do
     iteratorResult v true
 
 def run : Native := fun name self args newTarget => do
-  if name == "GeneratorFunction" then block "dynamic generator compilation"
   if newTarget.isSome then fault .typeError
   let kind ← match name with
     | "Generator.prototype.next" => pure ResumeKind.next
