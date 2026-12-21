@@ -732,3 +732,68 @@ test('URI operations preserve reserved escapes, multibyte characters and URIErro
     ['try {return decodeURIComponent(x);} catch {return null;}', '%E0%80'],
   ]);
 });
+
+test('array searches, joins and own properties observe the evaluated arguments', async t => {
+  await checkBodies(t, [
+    ['return [NaN, x].includes(NaN);', 1],
+    ['return [NaN, x].indexOf(NaN);', 1],
+    ['return [undefined, x].includes();', false],
+    ['return [x, -0, false].indexOf(+0, -2.99);', 0],
+    ['return [x, 5n, x].lastIndexOf(x);', 4n],
+    ['return [x, 5n, x].lastIndexOf(x, undefined);', 4n],
+    ['return [x, 5n, x].lastIndexOf(x, -Infinity);', 4n],
+    ['return [x, x, x].lastIndexOf(x, -1.9);', '\uD800'],
+    ['return [2, 3].indexOf(2, 0n);'],
+    ['return [].indexOf(2, 0n);'],
+    ['return [].lastIndexOf(2, 0n);'],
+    ['return [].includes(2, 0n);'],
+    ['return [1, 2].includes(2, 0n, 1n / 0n);'],
+    ['const a=[1,2]; return a.indexOf(a[0], a[0]=0, a[1]=1);'],
+    ['const a=[1,2]; return a.at(-1,a[1]=9);'],
+    ['const a=[null, undefined, x, -0, NaN]; return a.join("|");', 7n],
+    ['const a=[x,2]; return a.toString(a[0]=4);', 0],
+    ['const a=[1,2]; return a.join(null,a[0]=3);'],
+    ['return Array.isArray([x]);', undefined],
+    ['return Array.isArray({x});', true],
+    ['return Array?.isArray?.([x]);', null],
+    ['return [x,2]?.includes?.(x);', NaN],
+    ['return Array.isArray(1n / 0n);'],
+    ['return Array.isArray(x,x++) || x;', 5],
+    ['return Array.isArray(a,1n/0n); const a=[];'],
+    ['return Object.hasOwn([undefined], -0);'],
+    ['return Object.hasOwn([], "length");'],
+    ['return Object.hasOwn([x], "includes");'],
+    ['const a = { x, undefined: 1 }; return Object.hasOwn(a);'],
+    ['return Object.hasOwn({toString:undefined},x);', 'toString'],
+    ['return Object.hasOwn({}, x);', 'constructor'],
+    ['return Object.hasOwn("💡", x);', 1],
+    ['return Object.hasOwn("💡", x);', -0],
+    ['return Object.hasOwn("💡", x);', '-0'],
+    ['return Object.hasOwn("💡", x);', '01'],
+    ['return Object.hasOwn("💡", x);', 2],
+    ['return Object.hasOwn("", "length");'],
+    ['return Object.hasOwn(null, 1n / 0n);'],
+    ['return Object.hasOwn(undefined);'],
+    ['return Object.hasOwn(5n,"toString");'],
+  ]);
+});
+
+test('flat JSON serialization orders keys, resolves duplicates and handles lone surrogates', async t => {
+  await checkBodies(t, [
+    ['return JSON.stringify();'],
+    ['return JSON.stringify(x);', undefined],
+    ['return JSON.stringify(x);', '\ud800\n\u0000\ud83d\ude00\udc00'],
+    ['return JSON.stringify(x);', -0],
+    ['return JSON?.stringify?.(x);', 15],
+    ['return JSON.stringify(x);', 1n],
+    ['const a=[x,undefined,NaN,Infinity,false,""]; return JSON.stringify(a);', null],
+    ['return JSON.stringify([x,1n / 0n]);', 1n],
+    ['const a = {z: 1n, q:x, z:2, a:undefined}; return JSON.stringify(a);', -Infinity],
+    ['return JSON.stringify({b:x++,2:x++,a:x++,1:x++,b:x++});', 3],
+    ['return JSON.stringify({"4294967295":1,"01":2,"4294967294":3,0:4,"":5,"1":6});'],
+    ['const a={"\\ud800":x}; a["\\ud800"]++; return JSON.stringify(a);', 40],
+    ['const a={toJSON:42, x}; return JSON.stringify(a);', 'hello'],
+    ['return JSON.stringify({x, y:undefined});', 2n],
+    ['return JSON.stringify(a); const a = {};'],
+  ]);
+});

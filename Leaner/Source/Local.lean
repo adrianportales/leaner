@@ -6,6 +6,8 @@ import Leaner.Source.ParsePrefix
 import Leaner.Source.Decimal
 import Leaner.Source.Radix
 import Leaner.Source.Uri
+import Leaner.Source.ArrayOps
+import Leaner.Source.Json
 
 /-!
 Strict function bodies with primitive locals only. Expressions have no writes,
@@ -26,6 +28,12 @@ inductive Expr where
   | decimal (op : Decimal.Op) (receiver first : Expr)
   | toRadix (receiver first : Expr)
   | uriOp (op : Uri.Op) (value : Expr)
+  | arrayOp (op : ArrayOp) (slots : List String) (first second : Expr) (secondSupplied : Bool)
+  | jsonValue (value : Expr)
+  | jsonArray (slots : List String)
+  | jsonRecord (fields : List (List UInt16 × String))
+  | ownKey (keys : List (List UInt16)) (key : Expr)
+  | primitiveOwn (base key : Expr)
   | stringOp (op : StringOp) (receiver first second : Expr)
   | bin (op : BinOp) (left right : Expr)
   /-- Exponentiation restricted to a BigInt literal on the right. -/
@@ -58,6 +66,29 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     let arg ← first.eval env
     Radix.apply value arg
   | .uriOp op value => do Uri.apply op (← value.eval env)
+  | .arrayOp op slots first second supplied => do
+    let a ← first.eval env
+    let b ← second.eval env
+    let values ← slots.mapM env.read
+    op.apply values a b supplied
+  | .jsonValue value => do Json.stringify (← value.eval env)
+  | .jsonArray slots => do Json.array (← slots.mapM env.read)
+  | .jsonRecord fields => do
+    let values ← fields.mapM fun (key, slot) => do return (key, ← env.read slot)
+    Json.record values
+  | .ownKey keys key => do return .bool (keys.contains (← key.eval env).text)
+  | .primitiveOwn base key => do
+    let v ← base.eval env
+    let name := (← key.eval env).text
+    if v.nullish then throw .typeError
+    let .string units := v | return .bool false
+    if name == [108,101,110,103,116,104] then return .bool true -- length
+    -- Canonical nonnegative decimal indices only. The Number -0 key has
+    -- already become "0", whereas the string "-0" remains distinct.
+    if name.isEmpty || (name.head? == some 48 && name.length > 1) ||
+        name.any (fun u => u < 48 || u > 57) then return .bool false
+    let index := name.foldl (fun n u => 10 * n + (u.toNat - 48)) 0
+    return .bool (decide (index < units.length))
   | .stringOp op receiver first second => do
     let value ← receiver.eval env
     let a ← first.eval env

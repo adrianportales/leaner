@@ -211,6 +211,13 @@ fn unsupported_object_semantics_never_collapse_to_primitive_bindings() {
         "const a = { ...x }; return a.x;",
         "const a = { x }; return a.toString;",
         "const a = { x }; return a === a;",
+        "const a = {join: x}; return a.join();",
+        "const a = [1]; return JSON.stringify(a, null, 2);",
+        "const a = [1]; const JSON = 1; return JSON.stringify(a);",
+        "return JSON.stringify({toJSON(){return 0;}});",
+        "return JSON.stringify({a:{b:1}});",
+        "const Array = 3; return Array.isArray([]);",
+        "const Object = {}; return Object.hasOwn({},x);",
         "for (const y of [ ...x ]) return y;",
     ] {
         let source = format!("export function f(x) {{ {body} }}");

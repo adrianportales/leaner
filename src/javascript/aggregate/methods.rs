@@ -1,0 +1,147 @@
+//! Intrinsics that can inspect a fixed layout without exposing its identity.
+use super::{Aggregate, Field, Node, Result, Scope, UNDEFINED, unsupported};
+use std::collections::HashMap;
+
+// OrdinaryOwnPropertyKeys puts canonical array indices first, then
+// non-index strings in creation order. 2^32-1 is not an array index.
+fn index(key: &[u16]) -> u32 {
+    if key.is_empty() || key.len() > 10 || (key.len() > 1 && key[0] == 48) {
+        return u32::MAX;
+    }
+    key.iter()
+        .try_fold(0u32, |acc, &unit| {
+            let digit = unit.checked_sub(48).filter(|n| *n < 10)?;
+            acc.checked_mul(10)?.checked_add(u32::from(digit))
+        })
+        .unwrap_or(u32::MAX)
+}
+
+impl Aggregate<'_> {
+    fn slots(&self) -> String {
+        let names: Vec<_> = self.fields.iter().map(|field| &field.slot).collect();
+        format!("{names:?}")
+    }
+
+    fn enumerable(&self) -> Vec<&Field<'_>> {
+        let mut fields = Vec::new();
+        let mut positions = HashMap::new();
+        for field in &self.fields {
+            let index = *positions.entry(&field.key).or_insert_with(|| {
+                fields.push(field);
+                fields.len() - 1
+            });
+            fields[index] = field;
+        }
+        fields.sort_by_key(|f| index(&f.key));
+        fields
+    }
+
+    fn json(&self) -> String {
+        if self.array {
+            return format!("(.jsonArray {})", self.slots());
+        }
+        let entries = self
+            .enumerable()
+            .into_iter()
+            .map(|f| format!("({:?}, \"{}\")", f.key, f.slot))
+            .collect::<Vec<_>>();
+        format!("(.jsonRecord [{}])", entries.join(", "))
+    }
+}
+
+impl Scope<'_> {
+    pub(in crate::javascript) fn data_call(
+        &self,
+        e: Node,
+        steps: &mut Vec<String>,
+    ) -> Result<Option<String>> {
+        let callee = e.get("callee");
+        if callee.kind() != "MemberExpression" {
+            return Ok(None);
+        }
+        let obj = callee.get("object");
+        let name = callee.get("property").identifier()?;
+        let args = e.list("arguments");
+        if obj.kind() == "Identifier" && self.intrinsic(obj.text()) {
+            match (obj.text(), name) {
+                ("JSON", "stringify") if args.len() <= 1 => {
+                    let Some(&arg) = args.first() else {
+                        return Ok(Some(UNDEFINED.into()));
+                    };
+                    if let Some(layout) = self.data(arg, steps)? {
+                        return Ok(Some(layout.json()));
+                    }
+                    return Ok(Some(format!("(.jsonValue {})", self.expr(arg, steps)?)));
+                }
+                ("Array", "isArray") | ("Object", "hasOwn") => {
+                    let data = match args.first() {
+                        Some(&arg) => self.data(arg, steps)?,
+                        None => None,
+                    };
+                    let mut base = UNDEFINED.to_owned();
+                    if data.is_none()
+                        && let Some(&arg) = args.first()
+                    {
+                        let value = self.expr(arg, steps)?;
+                        base = self.save(steps, value);
+                    }
+                    let mut key = UNDEFINED.to_owned();
+                    for (i, &arg) in args.iter().enumerate().skip(1) {
+                        let value = self.expr(arg, steps)?;
+                        if i == 1 && name == "hasOwn" {
+                            key = self.save(steps, value);
+                        } else {
+                            steps.push(format!("(.evaluate {value})"));
+                        }
+                    }
+                    if name == "isArray" {
+                        return Ok(Some(format!(
+                            "(.lit (.bool {}))",
+                            data.is_some_and(|a| a.array)
+                        )));
+                    }
+                    if let Some(a) = data {
+                        let mut keys: Vec<_> = a.fields.iter().map(|f| f.key.as_slice()).collect();
+                        if a.array {
+                            keys.push(&[108, 101, 110, 103, 116, 104]);
+                        }
+                        return Ok(Some(format!("(.ownKey {keys:?} {key})")));
+                    }
+                    return Ok(Some(format!("(.primitiveOwn {base} {key})")));
+                }
+                _ => (),
+            }
+        }
+        if !matches!(
+            name,
+            "join" | "toString" | "includes" | "indexOf" | "lastIndexOf" | "at"
+        ) {
+            return Ok(None);
+        }
+        let Some(a) = self.data(obj, steps)? else {
+            return Ok(None);
+        };
+        if !a.array {
+            return Err(unsupported(e));
+        }
+        // Array.prototype.toString calls join with no arguments. Ignored
+        // extra arguments may mutate a slot or throw before the call.
+        let op = if name == "toString" { "join" } else { name };
+        let mut values = [UNDEFINED.to_owned(), UNDEFINED.to_owned()];
+        for (i, &arg) in args.iter().enumerate() {
+            let value = self.expr(arg, steps)?;
+            if i < 2 && name != "toString" {
+                values[i] = self.save(steps, value);
+            } else {
+                steps.push(format!("(.evaluate {value})"));
+            }
+        }
+        Ok(Some(format!(
+            "(.arrayOp .{op} {} {} {} {})",
+            a.slots(),
+            values[0],
+            values[1],
+            args.len() >= 2
+        )))
+    }
+}

@@ -79,19 +79,8 @@ impl Scope<'_> {
     ) -> Result<()> {
         let pattern = d.get("id");
         let source = d.child("init").ok_or_else(|| unsupported(d))?;
-        let literal;
-        let aggregate = if matches!(source.kind(), "ArrayExpression" | "ObjectExpression") {
-            literal = self.layout(source)?;
-            literal.initialize(self, steps, false)?;
-            Some(&literal)
-        } else if source.kind() == "Identifier"
-            && let Some(a) = self.aggregate(source.text())
-        {
-            steps.push(format!("(.evaluate (.read \"{}\"))", source.text()));
-            Some(a)
-        } else {
-            None
-        };
+        let data = self.data(source, steps)?;
+        let aggregate = data.as_deref();
         let array = pattern.kind() == "ArrayPattern";
         if array && aggregate.is_some_and(|a| !a.array) {
             return Err(unsupported(source));

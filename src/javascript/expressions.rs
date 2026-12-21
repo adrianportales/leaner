@@ -158,7 +158,7 @@ impl Scope<'_> {
             ));
             return Ok(format!("(.read \"{t}\")"));
         }
-        if let Some(value) = self.array_at(e, steps)? {
+        if let Some(value) = self.data_call(e, steps)? {
             return Ok(value);
         }
         if let Some(value) = self.primitive_method(e, None, steps)? {

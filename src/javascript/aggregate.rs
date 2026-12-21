@@ -3,15 +3,19 @@
 //! separate TDZ guard initialized only after all initializers have succeeded.
 //! Any operation that can expose the object identity is rejected.
 use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
+mod methods;
 mod pattern;
 pub(super) use pattern::bound_names;
+use std::borrow::Cow;
 
+#[derive(Clone)]
 struct Field<'a> {
     key: Vec<u16>,
     slot: String,
     init: Node<'a>,
 }
 
+#[derive(Clone)]
 pub(super) struct Aggregate<'a> {
     array: bool,
     fields: Vec<Field<'a>>,
@@ -315,45 +319,28 @@ impl<'a> Scope<'a> {
         Err(unsupported(target))
     }
 
-    // Array.prototype.at converts its index after evaluating all arguments.
-    pub(super) fn array_at(&self, e: Node, steps: &mut Vec<String>) -> Result<Option<String>> {
-        let callee = e.get("callee");
-        if callee.kind() != "MemberExpression" || callee.get("property").text() != "at" {
-            return Ok(None);
-        }
-        let obj = callee.get("object");
-        let literal;
-        let arr = if obj.kind() == "ArrayExpression" {
-            literal = self.layout(obj)?;
-            literal.initialize(self, steps, false)?;
-            &literal
-        } else if obj.kind() == "Identifier"
-            && let Some(arr) = self.aggregate(obj.text())
-        {
-            if !arr.array {
-                return Err(unsupported(e));
+    // Evaluate the base before any arguments, including the lexical TDZ
+    // check. Defer reading individual fields until the operation needs them.
+    fn data<'b>(
+        &'b self,
+        e: Node<'b>,
+        steps: &mut Vec<String>,
+    ) -> Result<Option<Cow<'b, Aggregate<'b>>>> {
+        match e.kind() {
+            "ArrayExpression" | "ObjectExpression" => {
+                let layout = self.layout(e)?;
+                layout.initialize(self, steps, false)?;
+                Ok(Some(Cow::Owned(layout)))
             }
-            steps.push(format!("(.evaluate (.read \"{}\"))", obj.text()));
-            arr
-        } else {
-            return Ok(None);
-        };
-        let mut first = UNDEFINED.to_owned();
-        for (i, arg) in e.list("arguments").into_iter().enumerate() {
-            let value = self.expr(arg, steps)?;
-            if i == 0 {
-                first = self.save(steps, value);
-            } else {
-                steps.push(format!("(.evaluate {value})"));
+            "Identifier" => {
+                let Some(a) = self.aggregate(e.text()) else {
+                    return Ok(None);
+                };
+                steps.push(format!("(.evaluate (.read \"{}\"))", e.text()));
+                Ok(Some(Cow::Borrowed(a)))
             }
+            _ => Ok(None),
         }
-        let n = self.save(
-            steps,
-            format!("(.orElse (.unary (.math .trunc) {first}) (.lit (.number .zero)))"),
-        );
-        let len = arr.fields.len();
-        let index = self.save(steps, format!("(.choose (.bin .lt {n} (.lit (.number .zero))) (.bin .add {n} (.lit (.number (.ofNat {len})))) {n})"));
-        Ok(Some(arr.select(&index)))
     }
 
     // The built-in array iterator reads each slot when advancing, so a
@@ -380,19 +367,8 @@ impl<'a> Scope<'a> {
         } else if !self.locals.contains(&name) || self.aggregate(name).is_some() {
             return Err(unsupported(lhs));
         }
-        let literal;
-        let arr = if rhs.kind() == "ArrayExpression" {
-            literal = self.layout(rhs)?;
-            literal.initialize(self, &mut parts, false)?;
-            Some(&literal)
-        } else if rhs.kind() == "Identifier"
-            && let Some(arr) = self.aggregate(rhs.text()).filter(|a| a.array)
-        {
-            parts.push(format!("(.evaluate (.read \"{}\"))", rhs.text()));
-            Some(arr)
-        } else {
-            None
-        };
+        let data = self.data(rhs, &mut parts)?;
+        let arr = data.as_deref().filter(|a| a.array);
         let counter = self.temp();
         let index = format!("(.read \"{counter}\")");
         let (guard, current, next) = if let Some(arr) = arr {

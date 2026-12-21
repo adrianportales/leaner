@@ -48,7 +48,7 @@ impl Scope<'_> {
                 && (self.aggregate(base.text()).is_some()
                     || (matches!(
                         base.text(),
-                        "Number" | "Math" | "String" | "Object" | "BigInt"
+                        "Number" | "Math" | "String" | "Object" | "BigInt" | "Array" | "JSON"
                     ) && self.intrinsic(base.text()))))
         {
             base = rest[0].node();
