@@ -126,6 +126,7 @@ impl Callable {
     }
 }
 
+#[derive(Clone)]
 struct Scope<'a> {
     globals: &'a HashMap<&'a str, Callable>,
     constants: &'a HashMap<&'a str, String>,
@@ -134,6 +135,7 @@ struct Scope<'a> {
     numeric: HashSet<usize>,
     unsafe_writes: HashSet<&'a str>,
     resized: HashSet<&'a str>,
+    callback_result: Option<String>,
     fresh: Cell<usize>,
     called: &'a RefCell<HashSet<String>>,
 }
@@ -271,14 +273,18 @@ impl<'a> Scope<'a> {
                 sequence(&parts)
             }
             "ExpressionStatement" => self.effect(s.get("expression"))?,
-            "ReturnStatement" => format!(
-                "(.ret {})",
-                s.child("argument")
+            "ReturnStatement" => {
+                let value = s
+                    .child("argument")
                     .map(|e| self.expr(e, &mut steps))
                     .transpose()?
-                    .as_deref()
-                    .unwrap_or(UNDEFINED)
-            ),
+                    .unwrap_or_else(|| UNDEFINED.into());
+                if let Some(slot) = &self.callback_result {
+                    format!("(.seq (.assign \"{slot}\" {value}) (.breakTo \"{slot}\"))")
+                } else {
+                    format!("(.ret {value})")
+                }
+            }
             "IfStatement" => format!(
                 "(.branch {} {} {})",
                 self.expr(s.get("test"), &mut steps)?,

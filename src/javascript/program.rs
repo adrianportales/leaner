@@ -34,6 +34,7 @@ impl Program {
             numeric: HashSet::new(),
             unsafe_writes: HashSet::new(),
             resized: HashSet::new(),
+            callback_result: None,
             fresh: Cell::new(0),
             called: &self.called,
         };

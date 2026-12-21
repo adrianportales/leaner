@@ -48,6 +48,7 @@ impl Scope<'_> {
             return false;
         };
         match op {
+            "map" | "filter" => true,
             "split" | "toReversed" | "toSorted" | "toSpliced" | "with" | "splice" => true,
             "keys" | "values" => obj.kind() == "Identifier" && obj.text() == "Object",
             "of" | "from" => obj.kind() == "Identifier" && obj.text() == "Array",
@@ -236,6 +237,10 @@ impl Scope<'_> {
         let (obj, op) = method(e).ok_or_else(|| unsupported(e))?;
         let args = e.list("arguments");
         let builder = match op {
+            "map" | "filter" => {
+                self.iterate_method(e, Some(dest), steps)?;
+                return Ok(());
+            }
             "splice" => {
                 let a = self.resizable(obj, steps)?;
                 let args = self.vector_args(&args, steps)?;

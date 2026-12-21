@@ -3,6 +3,7 @@
 //! separate TDZ guard initialized only after all initializers have succeeded.
 //! Any operation that can expose the object identity is rejected.
 use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
+mod callbacks;
 mod methods;
 mod pattern;
 mod typed;

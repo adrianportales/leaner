@@ -186,6 +186,7 @@ inductive Stmt where
   | continueTo (name : String)
   | ret (value : Expr)
   | throwValue (value : Expr)
+  | raise (fault : Fault)
   | tryCatch (body handler : Stmt)
   | tryFinally (body cleanup : Stmt)
   /-- Module definitions wrap the entry together, enabling mutual recursion.
@@ -378,6 +379,7 @@ private def execute (env : Env) (k : Kont) : Stmt → State
     match e.eval env with
     | .ok v => .unwind env (.thrownValue v) k
     | .error f => .unwind env (.thrown f) k
+  | .raise fault => .unwind env (.thrown fault) k
   | .tryCatch body handler => enter env body (.handle handler k)
   | .tryFinally body cleanup => enter env body (.cleanup cleanup k)
   | .withFunction name params body rest => enter env rest (.definition name params body k)

@@ -148,12 +148,12 @@ test('generated strict functions match Node returns, faults and binding rules', 
   await checkBodies(t, fixtures);
 });
 
-async function checkBodies(t, fixtures) {
+async function checkBodies(t, fixtures, fuel = 200) {
   const source = fixtures.map(([body], i) => 'export function f' + i + '(x) {' + body + '}').join('\n');
-  await checkFunctions(t, source, fixtures.map(([, ...args], i) => ['f' + i, args]));
+  await checkFunctions(t, source, fixtures.map(([, ...args], i) => ['f' + i, args]), fuel);
 }
 
-async function checkFunctions(t, source, calls) {
+async function checkFunctions(t, source, calls, fuel = 200) {
   const module = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   let code = translate(source) + observer;
   for (const [f, args] of calls) {
@@ -169,7 +169,7 @@ async function checkFunctions(t, source, calls) {
       }
     }
     code += 'example : result (Generated.«' + f + '» [' + args.map(value) +
-      ']) 200 = some ' + expected + ' := by decide +kernel\n';
+      ']) ' + fuel + ' = some ' + expected + ' := by decide +kernel\n';
   }
   verify(t, code);
 }
@@ -308,6 +308,54 @@ test('resizing dense arrays preserves removed elements, order, length and live i
     ['return [3,1,2].pop();'],
     ['const a=[1,2]; a.unshift(...x); return a.join();', '😊'],
   ]);
+});
+
+test('array folds and searches preserve callback scope, early exits and fault paths', async t => {
+  await checkBodies(t, [
+    ['return [1,2,3].reduce((acc,v)=>acc+v, x);', 4],
+    ['return [1n,3n,8n].reduceRight((a,b)=>a-b);'],
+    ['return ["a","b"].reduce((s,v,i,a)=>s+v+i+a.length,"");'],
+    ['return [].reduce((a,b)=>a+b);'],
+    ['return [].reduce((a,b)=>a+b,undefined);'],
+    ['return [1].reduce((a,b)=>a+b,undefined);'],
+    ['return [1].reduceRight(()=>1n/0n);'],
+    ['return [].some(()=>1n/0n);'],
+    ['return [].every(()=>1n/0n);'],
+    ['return [1,2,3].some(v=>v===1 || 1n/0n);'],
+    ['return [1,2,3].every(v=>v!==1 && 1n/0n);'],
+    ['return [1,2,3].find((v,i,a)=>v===a[i] && i===1);'],
+    ['return [1,2,3].findLast(v=>v<3);'],
+    ['return [1,2,3].findLastIndex(v=>v<3);'],
+    ['return [1,2,3].findIndex(v=>v===0);'],
+    ['return [1,2].findLast(()=>false);'],
+    ['return [1,2].some(()=>{throw 7;});'],
+    ['const a=[1,2];return a.find((v,i)=>{ a[0]=9; return true; });'],
+    ['return new Int8Array([255,3]).reduce((a,b)=>a+b);'],
+    ['return [1,2].some(v=>true, 1n/0n);'],
+  ], 600);
+});
+
+test('callbacks capture outer bindings and visit live elements below the initial length', async t => {
+  await checkBodies(t, [
+    ['const a=[x,2,3]; return a.map((v,i)=>v+i).join();', 5],
+    ['return [1,2,3].filter(v=>v%2).map(v=>v*2).reduce((a,b)=>a+b,0);'],
+    ['let t=0; [1,2].forEach(v=>{t+=v;}); return t;'],
+    ['let t=0;const a=[2,3];a.forEach((v,i)=>{if(!i)a.push(9);t+=v;});return t+a.length;'],
+    ['const a=[1,2,3];let t=0;a.forEach(v=>{a.pop();t+=v;});return t;'],
+    ['const a=[1,2,3]; return a.findIndex(v=>{a.pop();return v===undefined;});'],
+    ['const a=[1,2,3]; return a.filter(v=>{a.pop();return true;}).join();'],
+    ['const a=[1,2]; return a.map((v,i,self)=>{self[1]=7;return v;}).join();'],
+    ['const a=[1,2]; return a.map((v,i)=>{let x=v;try{return x++;}finally{x=9;}}).join();'],
+    ['return [1,2].map(v=>{try{return v;}finally{if(v===1)return 7;}}).join();'],
+    ['return [1,2].map(function(v){return v+1;}).join();'],
+    ['const a=[1,2];let b=[];a.forEach(x=>b.push(x+1));return b.join();'],
+    ['let n=2;const a=[1,2].map(n=>n++);return a.join()+n;'],
+    ['return [1,2].map(i=>[3,4].reduce((a,b)=>a+b,i)).join();'],
+    ['return x.split("").filter(v=>v!=="a").join();','abc'],
+    ['const a=[1,2]; return a.map(x=>arguments[0]+x).join();', 9],
+    ['let t=0; try{[1,2].forEach(v=>{t+=v;throw v;});}catch{}return t;'],
+    ['return [].map(x=>x).length;'],
+  ], 900);
 });
 
 test('own keys and values use enumeration order and string indices are code units', async t => {
