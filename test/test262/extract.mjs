@@ -1,5 +1,4 @@
-// Only the four W03 division files, checked by digest. Never evaluate cached
-// text here. Keep the expression spelling, including unary signs and grouping.
+// Read only pinned W03 inputs as data. Preserve signs, grouping and row IDs.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -48,12 +47,43 @@ for (const c of division) {
   }
 }
 assert.equal(rows.length, 32);
-const notice = '// Copyright 2009 the Sputnik authors.  All rights reserved.\n\n' +
+// This is a harness data table. Read its three pinned columns without
+// executing the file or deriving any expected result from a conversion.
+const table = cases.find(c => c.original.path === 'harness/byteConversionValues.js');
+const lines = get(table.original).split('\n');
+const { rows: count, firstLine } = table.expected;
+function column(name) {
+  const start = firstLine[name] - 1;
+  assert.equal(lines[start - 1].trim(), name + ': [');
+  assert.equal(lines[start + count].trim(), '],');
+  return lines.slice(start, start + count).map((line, index) => {
+    const literal = line.split('//')[0].trim().replace(/,$/, '');
+    if (name === 'values') {
+      assert.match(literal, /^(?:undefined|NaN|-?Infinity|-?\d+(?:\.\d+)?(?:e-\d+)?)$/);
+      return literal;
+    }
+    assert.match(literal, /^-?\d+$/);
+    const value = Number(literal);
+    const min = name === 'Int32' ? -(2 ** 31) : 0;
+    assert.ok(value >= min && value < min + 2 ** 32, name + ' row ' + index);
+    return value;
+  });
+}
+const signed = column('Int32');
+const unsigned = column('Uint32');
+const conversions = column('values').map((token, index) => {
+  assert.equal(token === 'undefined', index === table.deferred.index);
+  return [index, token, signed[index], unsigned[index]];
+});
+assert.equal((conversions.length - 1) * 2, 110);
+const notice = '// Copyright 2009 the Sputnik authors.  All rights reserved.\n' + lines[0] + '\n\n' +
   get(division[0].license).replace(/[ \t]+$/gm, '').trimEnd() + '\n';
-const data = '[\n' + rows.map(r => '  ' + JSON.stringify(r)).join(',\n') + '\n]\n';
-for (const [name, text] of [['division.json', data], ['NOTICE.txt', notice]]) {
+const json = values => '[\n' + values.map(r => '  ' + JSON.stringify(r)).join(',\n') + '\n]\n';
+for (const [name, text] of [
+  ['division.json', json(rows)], ['conversions.json', json(conversions)], ['NOTICE.txt', notice],
+]) {
   const file = new URL(name, import.meta.url);
   if (mode === '--write') writeFileSync(file, text);
   else assert.equal(readFileSync(file, 'utf8'), text, 'stale Test262 fixture ' + name);
 }
-console.log(`${mode ? 'Extracted' : 'Verified'} 23 checks (32 expressions) from ${division[0].repository}@${division[0].revision}`);
+console.log(`${mode ? 'Extracted' : 'Verified'} 23 division checks (32 expressions) and 110 numeric conversions from ${division[0].repository}@${division[0].revision}`);
