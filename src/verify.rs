@@ -60,6 +60,7 @@ const EQUALITY: &[(&str, &str)] = modules!["Source/Local/Equality"];
 const UNARY: &[(&str, &str)] = modules!["Source/Local/Unary"];
 const BRANCH: &[(&str, &str)] = modules!["Source/Local/Branch"];
 const COMPOSE: &[(&str, &str)] = modules!["Source/Local/Compose"];
+const ARITHMETIC: &[(&str, &str)] = modules!["Theorems/Number", "Source/Local/Arithmetic"];
 // Each checker in this list uses the ones above it.
 const FORMULAS: &[(&str, &str)] = modules![
     "Source/Local/Formula",
@@ -104,10 +105,16 @@ pub fn check(code: &str) -> Result<(), Error> {
         let extra = if local { LOCAL } else { &[] };
         let proofs = if certified { CERTIFIED } else { &[] };
         let empty = &FORMULAS[..0];
+        let arithmetic = if code.lines().nth(1) == Some("import Leaner.Source.Local.Arithmetic") {
+            ARITHMETIC
+        } else {
+            empty
+        };
         let (checker, extension) = match code.lines().next() {
             Some("import Leaner.Source.Local.Certified") => (EXACT, empty),
             Some("import Leaner.Source.Local.Formula") => (&FORMULAS[..1], empty),
-            Some("import Leaner.Source.Local.Infix") => (&FORMULAS[..2], empty),
+            Some("import Leaner.Source.Local.Infix") => (&FORMULAS[..2], arithmetic),
+            Some("import Leaner.Source.Local.Arithmetic") => (&FORMULAS[..2], ARITHMETIC),
             Some("import Leaner.Source.Local.BooleanExpr") => (&FORMULAS[..2], BOOLEAN),
             Some("import Leaner.Source.Local.Binding") => (&FORMULAS[..2], BINDING),
             Some("import Leaner.Source.Local.Equality") => (&FORMULAS[..2], EQUALITY),
@@ -115,7 +122,7 @@ pub fn check(code: &str) -> Result<(), Error> {
             Some("import Leaner.Source.Local.Branch") => (FORMULAS, BRANCH),
             Some("import Leaner.Source.Local.Compose") => (FORMULAS, COMPOSE),
             Some("import Leaner.Source.Local.Predicate") => (&FORMULAS[..3], empty),
-            Some("import Leaner.Source.Local.Named") => (FORMULAS, empty),
+            Some("import Leaner.Source.Local.Named") => (FORMULAS, arithmetic),
             _ => (empty, empty),
         };
         for (module, text) in RUNTIME

@@ -6,7 +6,7 @@ use crate::names::safe_name;
 const GRANT: &str = "export function grant(available, requested) {\n    if (available <= 0n || requested <= 0n)\n        return 0n;\n    return requested <= available ? requested : available;\n}\n";
 
 pub(super) struct Witness {
-    pub module: &'static str,
+    pub modules: Vec<&'static str>,
     pub theorem: String,
 }
 
@@ -286,6 +286,24 @@ fn unary(text: &str, e: Node, entry: &str, param: &str) -> Option<&'static str> 
     (arg.identifier().ok()? == param).then_some(op)
 }
 
+// A Number leaf records the parser's proposed binary64 word. The Lean
+// checker independently converts the full decimal integer from the bytes.
+fn primitive_arithmetic(e: Node, x: &str, y: Option<&str>) -> Option<String> {
+    match e.kind() {
+        "Identifier" if e.text() == x => Some(".first".into()),
+        "Identifier" if Some(e.text()) == y => Some(".second".into()),
+        "number" if !e.non_decimal() => Some(format!("(.number 0x{})", e.text())),
+        "bigint" if !e.non_decimal() => Some(format!("(.bigint {})", e.text())),
+        "BinaryExpression" => {
+            let op = operator(e.operator())?;
+            let l = primitive_arithmetic(e.get("left"), x, y)?;
+            let r = primitive_arithmetic(e.get("right"), x, y)?;
+            Some(format!("(.binary .{op} {l} {r})"))
+        }
+        _ => None,
+    }
+}
+
 fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration" {
         return None;
@@ -382,11 +400,33 @@ fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
             "Equality.certify (by decide) rfl",
         ));
     }
-    // Preserve the BigInt certificate for an ambiguous two-input projection.
-    if let Some(second) = b
-        && let Some(result) = infix(source, name, expression, a, second)
-    {
-        return Some(result);
+    // Keep existing BigInt theorems usable by their original names, e.g.
+    // for compositional proofs about a separately compiled helper.
+    let bigint = b.and_then(|second| infix(source, name, expression, a, second));
+    if let Some(term) = primitive_arithmetic(expression, a, b) {
+        let y = b.map_or_else(|| "none".to_owned(), |s| format!("(some \"{s}\")"));
+        let mut arithmetic = named_witness(
+            "Arithmetic",
+            source,
+            name,
+            "Arithmetic.Correct",
+            &format!(" \"{a}\" {y} {term}"),
+            "Arithmetic.certify (by decide +kernel) rfl",
+            if bigint.is_some() {
+                "arithmetic_correct"
+            } else {
+                "correct"
+            },
+        );
+        if let Some(mut primary) = bigint {
+            primary.modules.append(&mut arithmetic.modules);
+            primary.theorem.push_str(&arithmetic.theorem);
+            return Some(primary);
+        }
+        return Some(arithmetic);
+    }
+    if bigint.is_some() {
+        return bigint;
     }
     let parameters = match b {
         Some(b) => format!("(.two \"{a}\" \"{b}\")"),
@@ -507,6 +547,18 @@ fn witness(
     term: &str,
     proof: &str,
 ) -> Witness {
+    named_witness(module, source, name, predicate, term, proof, "correct")
+}
+
+fn named_witness(
+    module: &'static str,
+    source: &str,
+    name: &str,
+    predicate: &str,
+    term: &str,
+    proof: &str,
+    suffix: &str,
+) -> Witness {
     let bytes = source
         .as_bytes()
         .chunks(16)
@@ -523,11 +575,14 @@ fn witness(
         "
 open Leaner.Source Leaner.Source.Local in
 set_option maxRecDepth 4096 in
-theorem {target}_correct :
+theorem {target}_{suffix} :
     {predicate}
       [{bytes}] \"{name}\"{term} «{target}» :=
   {proof}
 "
     );
-    Witness { module, theorem }
+    Witness {
+        modules: vec![module],
+        theorem,
+    }
 }

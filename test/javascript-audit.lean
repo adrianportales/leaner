@@ -11,6 +11,18 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Addition.add_correct, `Addition.add),
+    (`Addition.add_arithmetic_correct, `Addition.add),
+    (`Difference.difference_correct, `Difference.difference),
+    (`Product.product_arithmetic_correct, `Product.product),
+    (`Pricing.total_arithmetic_correct, `Pricing.total),
+    (`JavaScriptProofs.add_source, `Addition.add),
+    (`JavaScriptProofs.add_numbers_commute, `Addition.add),
+    (`JavaScriptProofs.add_string, `Addition.add),
+    (`JavaScriptProofs.add_mixed, `Addition.add),
+    (`JavaScriptProofs.difference_number, `Difference.difference),
+    (`JavaScriptProofs.difference_safe, `Difference.difference),
+    (`JavaScriptProofs.difference_at_max_safe, `Difference.difference),
     (`Product.product_correct, `Product.product),
     (`Invoice.invoice_correct, `Invoice.invoice),
     (`JavaScriptProofs.invoice_call, `Invoice.invoice),
@@ -58,6 +70,41 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+set_option maxRecDepth 4096 in
+example (args : List Value) (r : Except Fault Value) :
+    Local.Arithmetic.ByteTrace
+      "export function add(left, right) {\n    return left + right;\n}\n".toUTF8.data.toList
+      "add" args [.initialized, .resolved "add", Local.Arithmetic.outcome r] ↔
+    Local.Observes (Addition.add args) [Local.Arithmetic.event r] :=
+  JavaScriptProofs.add_source args r
+
+example (x y : JS.Number) (ys : List Local.Event) :
+    Local.Observes (Addition.add [.number x, .number y]) ys ↔
+    Local.Observes (Addition.add [.number y, .number x]) ys :=
+  JavaScriptProofs.add_numbers_commute x y ys
+
+example (s : List UInt16) (v : Value) (ys : List Local.Event) :
+    Local.Observes (Addition.add [.string s, v]) ys ↔
+      ys = [.returned (.string (s ++ v.text))] := JavaScriptProofs.add_string s v ys
+
+example (n : JS.Number) (i : Int) (ys : List Local.Event) :
+    (Local.Observes (Addition.add [.number n, .bigint i]) ys ↔ ys = [.threw .typeError]) ∧
+    (Local.Observes (Addition.add [.bigint i, .number n]) ys ↔ ys = [.threw .typeError]) :=
+  JavaScriptProofs.add_mixed n i ys
+
+example (n : JS.Number) (ys : List Local.Event) :
+    Local.Observes (Difference.difference [.number n]) ys ↔
+      ys = [.returned (.number (Numbers.difference n))] :=
+  JavaScriptProofs.difference_number n ys
+
+example (x : Int) (hx : JS.Number.Safe x) (hs : JS.Number.Safe (x+2)) (ys : List Local.Event) :
+    Local.Observes (Difference.difference [.number (.ofInt x)]) ys ↔
+      ys = [.returned (.number (.ofInt 2))] := JavaScriptProofs.difference_safe x hx hs ys
+
+example (ys : List Local.Event) :
+    Local.Observes (Difference.difference [.number (.ofInt 9007199254740991)]) ys ↔
+      ys = [.returned (.number (.ofInt 1))] := JavaScriptProofs.difference_at_max_safe ys
 
 example (q p : Int) (ys : List Local.Event) :
     Local.Observes (Invoice.invoice [.bigint q, .bigint p]) ys ↔

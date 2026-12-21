@@ -59,6 +59,7 @@ function flatten(root) {
         out.units = units(value);
       } else if (typeof value === 'number') {
         if (Number.isSafeInteger(value) && value >= 0) out.constant = value;
+        if (!/^(0|[1-9][0-9]*)$/.test(node.raw)) out.non_decimal = true;
         const bytes = Buffer.alloc(8);
         bytes.writeDoubleBE(value);
         out.text = bytes.toString('hex');

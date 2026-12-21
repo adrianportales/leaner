@@ -1,5 +1,17 @@
 {
   "roots": [
+    "Addition.add_correct",
+    "Addition.add_arithmetic_correct",
+    "Difference.difference_correct",
+    "Product.product_arithmetic_correct",
+    "Pricing.total_arithmetic_correct",
+    "JavaScriptProofs.add_source",
+    "JavaScriptProofs.add_numbers_commute",
+    "JavaScriptProofs.add_string",
+    "JavaScriptProofs.add_mixed",
+    "JavaScriptProofs.difference_number",
+    "JavaScriptProofs.difference_safe",
+    "JavaScriptProofs.difference_at_max_safe",
     "Product.product_correct",
     "Invoice.invoice_correct",
     "JavaScriptProofs.invoice_call",

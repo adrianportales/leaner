@@ -112,6 +112,8 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("safeDivide", "SafeDivide"),
         ("product", "Product"),
         ("invoice", "Invoice"),
+        ("add", "Addition"),
+        ("difference", "Difference"),
         ("strict", "Strict"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
@@ -183,7 +185,7 @@ fn infix_witness_preserves_source_precedence_and_encoded_entry() {
     for invalid in [
         src.replace("return ", "return\n"),
         src.replace("2n", "0x2n"),
-        src.replace("2n", "2"),
+        src.replace("2n", "2.5"),
         src.replace("3n", "3_0n"),
         src.replace("; }", " }"),
         src.replace("return ", "return /* noop */ "),
@@ -449,10 +451,36 @@ fn certificate_binders_keep_names_separate_from_literal_suffixes() {
         let result = leaner::javascript_certificate(&src, &opts).unwrap();
         assert!(result.contains(expected));
     }
-    for body in ["x + a", "x + 0x10n", "y - 1_000n", "x - 2", "z + y"] {
+    for body in ["x + a", "x + 0x10n", "y - 1_000n", "x - 2.5", "z + y"] {
         let src = format!("export function bill(x,y) {{ return {body}; }}");
         let error = leaner::javascript_certificate(&src, &opts).unwrap_err();
         assert_eq!(error[0].code, "JS_CERTIFICATE");
+    }
+}
+
+#[test]
+fn arithmetic_certificates_distinguish_decimal_numbers_bigints_and_encoded_bits() {
+    let options = CompileOptions::default();
+    for (args, body, expected) in [
+        ("x", "x - x", "none (.binary .sub .first .first)"),
+        ("x,y", "x+9007199254740993", "(.number 0x4340000000000000)"),
+        ("x,y", "x/0n + (y-1)", "(.binary .div .first (.bigint 0))"),
+        ("x,y", "x + y", "theorem f_arithmetic_correct"),
+        ("x", "42n", "none (.bigint 42)"),
+    ] {
+        let src = format!("export function f({args}){{return {body};}}");
+        let code = leaner::javascript_certificate(&src, &options).unwrap();
+        assert!(
+            code.contains("Arithmetic.Correct") && code.contains(expected),
+            "{code}"
+        );
+    }
+    for body in [
+        "0x10", "0b11", "0o7", "1_000", "2e5", "1.", "-1", "+x", "y/2",
+    ] {
+        let src = format!("export function f(x){{return {body};}}");
+        let err = leaner::javascript_certificate(&src, &options).unwrap_err();
+        assert_eq!(err[0].code, "JS_CERTIFICATE", "{body}");
     }
 }
 

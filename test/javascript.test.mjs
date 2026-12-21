@@ -273,7 +273,10 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const early = readFileSync(new URL('../examples/javascript/SafeDivide.lean', import.meta.url), 'utf8');
   const product = readFileSync(new URL('../examples/javascript/Product.lean', import.meta.url), 'utf8');
   const invoice = readFileSync(new URL('../examples/javascript/Invoice.lean', import.meta.url), 'utf8');
+  const add = readFileSync(new URL('../examples/javascript/Addition.lean', import.meta.url), 'utf8');
+  const difference = readFileSync(new URL('../examples/javascript/Difference.lean', import.meta.url), 'utf8');
   for (const original of [
+    add, difference,
     formula, grant, negate, price, safe, budget, access, revenue, same, strict, integer, early, product, invoice,
   ]) {
     if (verify(t, original) === null) return;
@@ -317,6 +320,10 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     [invoice, '.call "#2" "product"', '.call "#2" "other"'],
     [invoice, '[(.read "#0"), (.read "#1")]', '[(.read "#1"), (.read "#0")]'],
     [invoice, '.binary .add', '.binary .sub'],
+    [add, '(some "right")', '(some "left")'],
+    [difference, '50, 41, 32, 45', '51, 41, 32, 45'],
+    [difference, '.ofBits 0x4000000000000000', '.ofBits 0x4000000000000001'],
+    [difference, '(.number 0x4000000000000000)', '(.bigint 2)'],
     [revenue, '.bin .mul', '.bin .add'],
     [revenue, '"count" "total"', '"total" "count"'],
   ]) {

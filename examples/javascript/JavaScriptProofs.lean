@@ -15,12 +15,59 @@ import SafeInteger
 import SafeDivide
 import Product
 import Invoice
+import Addition
+import Difference
+import NumberProofs
 
 /-! Properties of the actual compiled functions. The certificates in the
 imports also classify source traces for the exact-byte examples. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+set_option maxRecDepth 4096 in
+/-- The caller can pass any list of primitive values, including absent or
+surplus arguments. The source relation fixes the exact module bytes. -/
+theorem add_source (args : List Value) (r : Except Fault Value) :
+    Local.Arithmetic.ByteTrace
+      "export function add(left, right) {\n    return left + right;\n}\n".toUTF8.data.toList
+      "add" args [.initialized, .resolved "add", Local.Arithmetic.outcome r] ↔
+    Local.Observes (Addition.add args) [Local.Arithmetic.event r] :=
+  Addition.add_arithmetic_correct.call args r
+
+theorem add_numbers_commute (x y : JS.Number) (ys : List Local.Event) :
+    Local.Observes (Addition.add [.number x, .number y]) ys ↔
+    Local.Observes (Addition.add [.number y, .number x]) ys := by
+  rw [Addition.add_arithmetic_correct.numbers, Addition.add_arithmetic_correct.numbers]
+  simp only [Local.Arithmetic.numberOp, JS.Number.add_comm x y]
+
+theorem add_string (s : List UInt16) (v : Value) (ys : List Local.Event) :
+    Local.Observes (Addition.add [.string s, v]) ys ↔
+      ys = [.returned (.string (s ++ v.text))] :=
+  Addition.add_arithmetic_correct.concat_left s v ys
+
+theorem add_mixed (n : JS.Number) (i : Int) (ys : List Local.Event) :
+    (Local.Observes (Addition.add [.number n, .bigint i]) ys ↔ ys = [.threw .typeError]) ∧
+    (Local.Observes (Addition.add [.bigint i, .number n]) ys ↔ ys = [.threw .typeError]) :=
+  Addition.add_arithmetic_correct.mixed n i ys
+
+/-- Compare the two separately generated functions on their shared Number
+domain. This lets the checked JS export reuse the existing safe range proof. -/
+theorem difference_number (x : JS.Number) (ys : List Local.Event) :
+    Local.Observes (Difference.difference [.number x]) ys ↔
+      ys = [.returned (.number (Numbers.difference x))] :=
+  Difference.difference_correct.difference x ys
+
+theorem difference_safe (x : Int) (hx : JS.Number.Safe x) (hs : JS.Number.Safe (x + 2))
+    (ys : List Local.Event) :
+    Local.Observes (Difference.difference [.number (.ofInt x)]) ys ↔
+      ys = [.returned (.number (.ofInt 2))] := by
+  rw [difference_number, Numbers.difference_safe x hx hs]
+
+theorem difference_at_max_safe (ys : List Local.Event) :
+    Local.Observes (Difference.difference [.number (.ofInt 9007199254740991)]) ys ↔
+      ys = [.returned (.number (.ofInt 1))] := by
+  rw [difference_number, Numbers.difference_at_max_safe]
 
 /-- A separately certified export and a private helper have the same
 execution when the latter receives the two evaluated arguments. -/

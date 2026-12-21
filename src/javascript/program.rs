@@ -55,11 +55,15 @@ impl Program {
         internal: bool,
         certificate: Option<certificate::Witness>,
     ) -> String {
-        let module = certificate
-            .as_ref()
-            .map_or_else(|| "Local".to_owned(), |c| format!("Local.{}", c.module));
-        let mut out =
-            format!("import Leaner.Source.{module}\n\n{identity}\nnamespace {namespace}\n");
+        let mut out = String::new();
+        if let Some(c) = &certificate {
+            for module in &c.modules {
+                writeln!(out, "import Leaner.Source.Local.{module}").unwrap();
+            }
+        } else {
+            out.push_str("import Leaner.Source.Local\n");
+        }
+        writeln!(out, "\n{identity}\nnamespace {namespace}").unwrap();
         if internal {
             out.push_str(
                 "\n-- Internal verification entry points. This module declares no exports.\n",
