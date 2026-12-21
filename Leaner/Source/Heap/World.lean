@@ -13,7 +13,7 @@ namespace Leaner.Source.Heap
 inductive Callable where
   | closure (index : Nat) (captured : Lexical) (home : Option Nat := none)
   | native (name : String) (constructable : Bool := false)
-  | bound (target receiver : Val) (args : List Val)
+  | bound (target receiver : Val) (args : List Val) (constructable : Bool)
 
 inductive IterKind where
   | keys | values | entries
@@ -45,6 +45,8 @@ structure World where
   intrinsics : List (String × Nat) := []
   global : Nat := 0
   moduleScope : Lexical := []
+  /-- Arrays currently being converted to strings, for cyclic join. -/
+  joining : List Nat := []
 
 namespace World
 
