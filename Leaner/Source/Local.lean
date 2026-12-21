@@ -101,6 +101,12 @@ inductive Stmt where
   | throwValue (value : Expr)
   | tryCatch (body handler : Stmt)
   | tryFinally (body cleanup : Stmt)
+  /-- Module definitions wrap the entry together, enabling mutual recursion.
+  The body may refer to direct module names but captures no local cells. -/
+  | withFunction (name : String) (params : List String) (body rest : Stmt)
+  /-- The lowerer resolves the callee statically and supplies a fresh,
+  initialized, writable temporary for the result. -/
+  | call (dest name : String) (args : List Expr)
   deriving Repr, DecidableEq
 
 /-- Instantiate the whole lexical scope before its first statement.
@@ -120,6 +126,9 @@ def Stmt.valid (inLoop : Bool) : Stmt → Bool
   | .branch _ y n | .tryCatch y n | .tryFinally y n => y.valid inLoop && n.valid inLoop
   | .whileDo _ b | .doWhile b _ | .forLet _ _ _ _ b => b.valid true
   | .forLoop _ b u => b.valid true && u.valid false
+  | .withFunction _ params body rest =>
+    decide (params ++ body.bindings.map Prod.fst).Nodup &&
+      body.valid false && rest.valid inLoop
   | .breakLoop | .continueLoop => inLoop
   | _ => true
 
@@ -149,7 +158,25 @@ inductive Kont where
   | handle (handler : Stmt) (k : Kont)
   | cleanup (body : Stmt) (k : Kont)
   | resume (pending : Completion) (k : Kont)
+  | definition (name : String) (params : List String) (body : Stmt) (k : Kont)
+  | callReturn (caller : Env) (dest : String) (k : Kont)
   deriving Repr, DecidableEq
+
+/-- Only module definitions are shared across calls. A caller's locals,
+including its own parameters, cannot be read by a callee. -/
+def Kont.lookup (name : String) : Kont → Option (List String × Stmt)
+  | .halt => none
+  | .definition key params body k =>
+    if name = key then some (params, body) else k.lookup name
+  | .scope k | .next _ k | .iteration _ _ _ k | .forIteration _ _ _ k
+  | .handle _ k | .cleanup _ k | .resume _ k | .callReturn _ _ k => k.lookup name
+
+/-- Simple parameters in strict mode are writable, and missing arguments
+bind undefined. Extra arguments have already been evaluated. -/
+def bindParams : List String → List Value → Env
+  | [], _ => .empty
+  | param :: params, vs =>
+    .bind param true (some (vs.head?.getD .undefined)) (bindParams params vs.tail)
 
 inductive State where
   | exec (env : Env) (s : Stmt) (k : Kont)
@@ -208,6 +235,15 @@ private def execute (env : Env) (k : Kont) : Stmt → State
     | .error f => .unwind env (.thrown f) k
   | .tryCatch body handler => enter env body (.handle handler k)
   | .tryFinally body cleanup => enter env body (.cleanup cleanup k)
+  | .withFunction name params body rest => enter env rest (.definition name params body k)
+  | .call dest name args =>
+    -- §13.3.6. Resolve the callee before evaluating all arguments, in order.
+    match k.lookup name with
+    | none => .unwind env (.thrown .referenceError) k
+    | some (params, body) =>
+      match args.mapM (Expr.eval env) with
+      | .error f => .unwind env (.thrown f) k
+      | .ok vs => enter (bindParams params vs) body (.callReturn env dest k)
 
 /-- Refresh the loop cell before the update. The body frame has already
 been removed, so updates see the header variable and surviving outer writes. -/
@@ -254,6 +290,15 @@ def step : State → Option (List Event × State)
   | .unwind env c (.cleanup body k) => silent (enter env body (.resume c k))
   | .unwind env .normal (.resume pending k) => silent (.unwind env pending k)
   | .unwind env c (.resume _ k) => silent (.unwind env c k)
+  | .unwind env c (.definition _ _ _ k) => silent (.unwind env c k)
+  | .unwind _ c (.callReturn caller dest k) =>
+    match c with
+    | .normal => silent (change caller k (caller.write dest .undefined))
+    | .returned v => silent (change caller k (caller.write dest v))
+    | .thrown _ | .thrownValue _ => silent (.unwind caller c k)
+    -- No loop-control edge may cross a function boundary, even in a
+    -- manually constructed state that bypasses Stmt.valid.
+    | .breaking | .continuing => none
   | .unwind _ .normal .halt => some ([.returned .undefined], .done)
   | .unwind _ (.returned v) .halt => some ([.returned v], .done)
   | .unwind _ (.thrown f) .halt => some ([.threw f], .done)
@@ -261,6 +306,16 @@ def step : State → Option (List Event × State)
   | .unwind _ .breaking .halt | .unwind _ .continuing .halt | .done => none
 
 def machine : Machine State Event := ⟨step, .done, rfl⟩
+
+/-- Calls are ordinary machine transitions. The caller is saved before
+the callee starts, and recursive calls consume the same shared budget. -/
+theorem call_enter {k : Kont} {env : Env} {name : String} {params : List String}
+    {body : Stmt} {args : List Expr} {vs : List Value} (dest : String)
+    (resolved : k.lookup name = some (params, body))
+    (evaluated : args.mapM (Expr.eval env) = .ok vs) :
+    machine.step (.exec env (.call dest name args) k) =
+      some ([], enter (bindParams params vs) body (.callReturn env dest k)) := by
+  simp [machine, step, execute, silent, resolved, evaluated]
 
 /-- Rejection by static checks is distinct from every runtime completion. -/
 def Observes (s : Stmt) (xs : List Event) : Prop :=
