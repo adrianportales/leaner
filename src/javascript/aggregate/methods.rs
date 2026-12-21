@@ -32,6 +32,9 @@ impl Aggregate<'_> {
     }
 
     fn json(&self) -> String {
+        if let Some(internal) = &self.internal {
+            return internal.json();
+        }
         if self.array && self.typed.is_none() {
             return format!("(.jsonArray {})", self.reference());
         }
@@ -57,6 +60,9 @@ impl Scope<'_> {
         let obj = callee.get("object");
         let name = callee.get("property").identifier()?;
         let args = e.list("arguments");
+        if let Some(value) = self.special_call(obj, name, &args, steps)? {
+            return Ok(Some(value));
+        }
         if matches!(
             name,
             "reduce"

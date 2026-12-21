@@ -27,6 +27,7 @@ const BUNDLED: &[Module] = modules![
     "Source/BigInt/Proofs",
     "Source/Casing",
     "Source/Check",
+    "Source/Date",
     "Source/Decimal",
     "Source/Dense",
     "Source/Elementary",

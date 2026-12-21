@@ -11,6 +11,7 @@ import Leaner.Source.Vector
 import Leaner.Source.Json
 import Leaner.Source.TypedArray
 import Leaner.Source.Regexp
+import Leaner.Source.Date
 
 /-!
 Strict function bodies with primitive locals only. Expressions have no writes,
@@ -46,6 +47,11 @@ inductive Expr where
   | primitiveOwn (base key : Expr)
   | typed (kind : TypedArray.Kind) (value : Expr)
   | regexTest (pattern : Regexp.Pattern) (input : Expr)
+  | dateNew (args : ArrayRef)
+  | dateUTC (args : ArrayRef)
+  | dateParse (text : Expr)
+  | dateGet (op : Date.Get) (time : Expr)
+  | dateSet (op : Date.Set) (time : Expr) (args : ArrayRef)
   | stringOp (op : StringOp) (receiver first second : Expr)
   | bin (op : BinOp) (left right : Expr)
   /-- Exponentiation restricted to a BigInt literal on the right. -/
@@ -103,6 +109,11 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
   | .ownKey keys key => do return .bool (keys.contains (← key.eval env).text)
   | .typed kind value => do TypedArray.convert kind (← value.eval env)
   | .regexTest pattern input => do Regexp.test pattern (← input.eval env)
+  | .dateNew args => do Date.construct (← args.read env)
+  | .dateUTC args => do Date.utc (← args.read env)
+  | .dateParse text => do Date.parse (← text.eval env)
+  | .dateGet op time => do Date.get op (← time.eval env)
+  | .dateSet op time args => do Date.set op (← time.eval env) (← args.read env)
   | .primitiveOwn base key => do
     let v ← base.eval env
     let name := (← key.eval env).text

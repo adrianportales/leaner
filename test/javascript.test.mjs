@@ -289,6 +289,49 @@ test('elementary Math handles domains, signed zero and coercion before hypot', a
     returned(0.4597937361688819) + ' := by decide +kernel\n');
 });
 
+test('UTC dates clip, normalize, parse and update the private time slot', async t => {
+  await checkBodies(t, [
+    ['return Date.UTC();'],
+    ['return Date.UTC(96, 1, 29, 23, 59, 59, 999);'],
+    ['return Date.UTC(0);'],
+    ['return Date.UTC(2000, 12, 0, -1);'],
+    ['return Date.UTC(...[2000, 1, 29]);'],
+    ['return Date.UTC(1n, 1n/0n);'],
+    ['return Date.parse("2000-03-01T00:30:45.125+01:00");'],
+    ['return Date.parse("+010000-01-01T00:00Z");'],
+    ['return Date.parse("not a date");'],
+    ['return Date.parse("1970-01-01",1n/0n);'],
+    ['return new Date(-0.9).getTime();'],
+    ['return new Date(-1).toUTCString();'],
+    ['return new Date(8640000000000000).toISOString();'],
+    ['return new Date(-8640000000000000).toISOString();'],
+    ['return new Date(8640000000000001).toISOString();'],
+    ['return new Date(x).toJSON();', undefined],
+    ['return JSON.stringify(new Date(x));', null],
+    ['return JSON.stringify(new Date(x));', Infinity],
+    ['return new Date(x).valueOf();', '2024-02-29'],
+    ['return +new Date(12.7);'],
+    ['return new Date(0n).getUTCFullYear();'],
+    ['const d = new Date(0); d.setUTCHours(25, -1, 61); return d.toISOString();'],
+    ['const d = new Date(0); return d.getTime(d.setTime(2000));'],
+    ['const d = new Date(0); const e=new Date(d); d.setTime(1234); return +e;'],
+    ['const d = new Date(NaN); return d.setUTCFullYear(1999,1,29);'],
+    ['const d = new Date(-1); return d.setUTCMonth(1);'],
+    ['const d = new Date(0); try { d.setTime(1n); } catch {} return d.getTime();'],
+    ['const d = new Date(0); return d.setUTCSeconds(d.setTime(100),x);', 1500],
+    ['return d.getTime(1n/0n); const d = new Date(0);'],
+    ['switch (x) { case 1: const d = new Date(0); case 2: return d.getUTCDay(); }', 1],
+    ['switch (x) { case 1: const d = new Date(0); case 2: return d.getUTCDay(); }', 2],
+  ]);
+  // The local time zone is explicitly UTC. ECMA-262 §21.4.4.33
+  // converts the supplied day before testing whether the time is NaN.
+  const code = translate('export function local(){return new Date(2020,1,29).toISOString();}' +
+    'export function invalid(){return new Date(NaN).setUTCMonth(1,2n);}');
+  verify(t, code + observer + 'example : result (Generated.local []) 60 = some ' +
+    returned('2020-02-29T00:00:00.000Z') + ' := by decide +kernel\n' +
+    'example : result (Generated.invalid []) 60 = some (.threw .typeError) := by decide +kernel\n');
+});
+
 test('trigonometry preserves signed axes and evaluates arguments before conversion', async t => {
   await checkBodies(t, [
     ['return Math.sin(x);', -0],

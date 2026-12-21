@@ -97,6 +97,7 @@ impl Scope<'_> {
             array: true,
             fields,
             typed: Some(kind),
+            internal: None,
             vector: None,
             arguments: false,
         })

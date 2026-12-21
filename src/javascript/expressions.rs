@@ -219,6 +219,9 @@ impl Scope<'_> {
             _ => return Err(unsupported(e)),
         };
         let args = e.list("arguments");
+        if (base, name) == ("Date", "UTC") {
+            return Ok(format!("(.dateUTC {})", self.vector_args(&args, steps)?));
+        }
         if matches!(
             (base, name),
             ("Math", "min" | "max" | "hypot") | ("String", "fromCharCode" | "fromCodePoint")
@@ -262,6 +265,7 @@ impl Scope<'_> {
             ("", "Boolean") => "boolean",
             ("", "Number") => "number",
             ("", "BigInt") => "bigint",
+            ("Date", "parse") => return Ok(format!("(.dateParse {x})")),
             ("", "encodeURI" | "decodeURI" | "encodeURIComponent" | "decodeURIComponent") => {
                 return Ok(format!("(.uriOp .{name} {x})"));
             }
@@ -418,6 +422,17 @@ impl Scope<'_> {
             "ConditionalExpression" => self.conditional(e, steps)?,
             "AssignmentExpression" | "UpdateExpression" => self.assignment(e, steps)?,
             "UnaryExpression" => {
+                let arg = e.get("argument");
+                if matches!(e.operator(), "+" | "-" | "~")
+                    && let Some(slot) = self.date_slot(arg, steps)?
+                {
+                    let read = format!("(.read \"{slot}\")");
+                    return Ok(match e.operator() {
+                        "+" => read,
+                        "-" => format!("(.unary .minus {read})"),
+                        _ => format!("(.unary .bitNot {read})"),
+                    });
+                }
                 let op = match e.operator() {
                     "!" => "negated",
                     "+" => "unary .plus",

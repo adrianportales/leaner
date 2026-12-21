@@ -317,6 +317,25 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
 }
 
 #[test]
+fn dates_require_a_deterministic_constructor_and_an_unshadowed_intrinsic() {
+    for body in [
+        "return Date.now();",
+        "return Date(0);",
+        "return new Date().getTime();",
+        "return new Date(...x).getTime();",
+        "const d = new Date(0); return d.toLocaleString();",
+        "const d = new Date(0); let Date; return d.getTime();",
+        "const Date = 3; return Date.UTC(2000,0,1);",
+    ] {
+        let source = format!("export function f(x){{{body}}}");
+        assert!(
+            compile_javascript(&source, &CompileOptions::default()).is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn unsupported_regular_expressions_are_rejected_before_emitting_lean() {
     for body in [
         r"return /\p{Letter}/u.test(x);",

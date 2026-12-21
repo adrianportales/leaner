@@ -6,6 +6,7 @@ use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
 mod callbacks;
 mod methods;
 mod pattern;
+mod special;
 mod typed;
 mod vectors;
 pub(super) use pattern::bound_names;
@@ -22,6 +23,7 @@ struct Field<'a> {
 pub(super) struct Aggregate<'a> {
     array: bool,
     typed: Option<typed::Kind<'a>>,
+    internal: Option<special::Internal<'a>>,
     fields: Vec<Field<'a>>,
     vector: Option<String>,
     arguments: bool,
@@ -54,6 +56,7 @@ impl Aggregate<'_> {
         Self {
             array: true,
             typed: None,
+            internal: None,
             fields: Vec::new(),
             vector: Some(name),
             arguments,
@@ -91,6 +94,9 @@ impl Aggregate<'_> {
     }
 
     fn read_key(&self, e: Node, k: &[u16]) -> Result<String> {
+        if self.internal.is_some() {
+            return Err(unsupported(e));
+        }
         if let Some(slot) = self.field(k) {
             return Ok(format!("(.read \"{slot}\")"));
         }
@@ -139,6 +145,9 @@ impl Aggregate<'_> {
     }
 
     fn initialize(&self, scope: &Scope, parts: &mut Vec<String>, reserved: bool) -> Result<()> {
+        if let Some(internal) = &self.internal {
+            return internal.initialize(scope, parts, reserved);
+        }
         // Check after lexical declaration collection, including later TDZ shadows.
         if let Some(kind) = self.typed {
             kind.require_intrinsic(scope)?;
@@ -254,6 +263,9 @@ impl<'a> Scope<'a> {
 
     fn layout<'b>(&self, init: Node<'b>) -> Result<Aggregate<'b>> {
         if init.kind() == "NewExpression" {
+            if let Some(layout) = self.special_layout(init) {
+                return Ok(layout);
+            }
             return self.typed_layout(init);
         }
         let mut fields = Vec::new();
@@ -286,6 +298,7 @@ impl<'a> Scope<'a> {
             array,
             fields,
             typed: None,
+            internal: None,
             vector: None,
             arguments: false,
         })
@@ -342,6 +355,9 @@ impl<'a> Scope<'a> {
 
     pub(super) fn reserve_fields(&self, name: &str, parts: &mut Vec<String>) {
         if let Some(a) = self.aggregate(name) {
+            if let Some(internal) = &a.internal {
+                parts.push(format!("(.reserve \"{}\" true)", internal.slot));
+            }
             if let Some(slot) = &a.vector {
                 parts.push(format!("(.reserve \"{slot}\" false)"));
             }
