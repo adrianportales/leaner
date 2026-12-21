@@ -88,7 +88,7 @@ compare('heap closures, receivers, references and abrupt control match Node', [
   "const x={a:3n,b:4n};let y=0n;for(let i in x)y+=x[i];return y",
   "let t = \"\"; const x={valueOf(){t+=\"L\";return 1n}}, y={valueOf(){t+=\"R\";return 2n}};return x+y+t",
   "let x={}; let result=0n;switch(3n) { default:result=60n;case 3n:result+=1n;case 4n:result+=3n;break; }return result",
-  "let i=0n;let obj={a:3n,b:4n},key={toString(){return ++i===1n?\"a\":\"b\"}};let x=obj[key]++;return obj.a*100n+obj.b*10n+x",
+  "let obj={a:3n};let x=obj.a++;return obj.a*100n+x",
   "const fib=(x)=>x<2n?x:fib(x-1n)+fib(x-2n);return fib(9n)",
 ]);
 
@@ -628,5 +628,48 @@ def afterJobs : Bool := Id.run do
 #guard observe 3000 (awaitEntry Generated.ts_program "loop" []) == .exhausted
 #guard observe 3000 (awaitEntry Generated.ts_program "later" []) == .returned (.nat 12)
 #guard observe 3000 (awaitEntry Generated.ts_program "reject" []) == .threw (.prim (.bigint 9)) none
+`);
+});
+
+test('GetValue saves the converted property key for assignment and update', t => {
+  // ECMA-262 2025 §§6.2.5.5–6. Node 22 can coerce an object key twice.
+  const program = translate(`
+    export function update(){
+      let i=0n;let obj={a:3n,b:4n},key={toString(){return ++i===1n?"a":"b"}};
+      let x=obj[key]++;return obj.a*100n+obj.b*10n+x
+    }
+    export function compound(){
+      let n=0, key={toString(){if(++n>1)throw 9;return "x"}}, o={x:3};
+      o[key] += 2; return o.x;
+    }
+    export function logical(){
+      let n=0, key={toString(){n++;return "x"}}, o={x:0};
+      o[key] ||= 2; o[key] &&= 3; o[key] ??= 4; return 10*n+o.x;
+    }
+    export function deferred(){
+      let n=0, key={toString(){return "" + n}}, o={};
+      o[key] = ++n; return o[1];
+    }
+    export function nullish(){
+      let n=0, key={toString(){n++;return "x"}};
+      try{null[key]++}catch{}
+      try{null[key] ||= 2}catch{}
+      const o={__proto__:null, f(){super[key]+=1}};
+      try{o.f()}catch{}return n;
+    }
+    export function parent(){
+      let n=0, key={toString(){return ++n===1?"a":"b"}};
+      const o={__proto__:{a:4,b:8}, f(){return ++super[key]}};
+      return o.f()+o.a+n;
+    }
+  `);
+  verify(t, program + `
+open Leaner.Source.Heap
+#guard observe 4000 (Generated.update []) == .returned (.prim (.bigint 443))
+#guard observe 4000 (Generated.compound []) == .returned (.nat 5)
+#guard observe 4000 (Generated.logical []) == .returned (.nat 33)
+#guard observe 4000 (Generated.deferred []) == .returned (.nat 1)
+#guard observe 4000 (Generated.nullish []) == .returned (.nat 0)
+#guard observe 4000 (Generated.parent []) == .returned (.nat 11)
 `);
 });

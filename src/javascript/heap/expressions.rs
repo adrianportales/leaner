@@ -266,9 +266,7 @@ impl<'a> Builder<'a, '_> {
         }
         if !op.is_empty() {
             if member {
-                self.emit(".dup 1");
-                self.emit(".dup 1");
-                self.emit(".get");
+                self.emit(".getKeep");
             } else {
                 self.expression(lhs)?;
             }

@@ -100,9 +100,10 @@ inductive Instr where
   | collect
   /-- Object, key, value to object. Used by literal properties and class elements. -/
   | define (mode : Define) (enumerable : Bool)
-  /-- Receiver, referenced name to value. The conversion of a computed
-  key belongs to each access, after evaluating the right side for '='. -/
+  /-- Simple assignment delays key conversion until after the RHS.
+  For read-modify-write, GetValue saves the key in the reference. -/
   | get
+  | getKeep
   | put
   | erase
   /-- Receiver, raw key to previous or updated numeric value. -/

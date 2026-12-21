@@ -119,14 +119,15 @@ private def defineElement (mode : Define) (enumerable : Bool) : Eval Unit := do
   | .data => ensure (← define id k { Descriptor.data v with enumerable := some enumerable })
   | _ => Classes.publicMethod id k (← requireCallable v) mode enumerable
 
-private def readRef (base raw : Val) : Eval Val := do
+private def readRef (base raw : Val) : Eval (Key × Val) := do
   if base.nullish then fault .typeError
   if let some (parent, receiver) ← Classes.superParts base then
     let p ← requireObject parent
-    return ← getKey p (← toKey raw) (some receiver)
+    let k ← toKey raw
+    return (k, ← getKey p k (some receiver))
   let k ← toKey raw
-  if let some i ← Elements.token k then return ← Elements.read (← requireObject base) i
-  readKey base k
+  if let some i ← Elements.token k then return (k, ← Elements.read (← requireObject base) i)
+  return (k, ← readKey base k)
 
 private def writeRef (base raw v : Val) : Eval Unit := do
   if base.nullish then fault .typeError
@@ -140,9 +141,10 @@ private def writeRef (base raw v : Val) : Eval Unit := do
 private def updateRef (increment prefixForm : Bool) : Eval Unit := do
   let raw ← pop
   let base ← pop
-  let old ← toNumeric (← readRef base raw)
+  let (key, current) ← readRef base raw
+  let old ← toNumeric current
   let v := Val.prim (← checked (unary (if increment then .inc else .dec) old))
-  writeRef base raw v
+  writeRef base key.value v
   push (if prefixForm then v else .prim old)
 
 private def callArgs (constructing : Bool) (count : Option Nat) : Eval Unit := do
@@ -278,7 +280,12 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .define mode enumerable => defineElement mode enumerable
   | .get =>
     let k ← pop
-    push (← readRef (← pop) k)
+    push (← readRef (← pop) k).2
+  | .getKeep =>
+    let raw ← pop
+    let (key, v) ← readRef (← peek) raw
+    push key.value
+    push v
   | .put =>
     let v ← pop
     let k ← pop
