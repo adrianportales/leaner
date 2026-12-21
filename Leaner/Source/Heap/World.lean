@@ -46,6 +46,10 @@ structure ClassData where
 
 inductive Slot where
   | function (fn : Callable)
+  /-- Target and handler are cleared together. The internal call and
+  construct methods are fixed at creation, including after revocation. -/
+  | proxy (objects : Option (Nat × Nat)) (canCall canConstruct : Bool)
+  | revoker (proxy : Option Nat)
   | box (primitive : Val)
   | date (time : JS.Number)
   | error (name : String)
@@ -109,6 +113,8 @@ def update (w : World) (id : Nat) (slot : Slot) : World :=
 def callable (w : World) : Val → Option Callable
   | .obj id => match w.slot id with
     | some (.function fn) => some fn
+    | some (.proxy _ true ctor) => some (.native "%Proxy%" ctor)
+    | some (.revoker _) => some (.native "%ProxyRevoker%")
     | _ => none
   | _ => none
 

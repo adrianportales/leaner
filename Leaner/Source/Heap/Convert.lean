@@ -1,4 +1,4 @@
-import Leaner.Source.Heap.Action
+import Leaner.Source.Heap.Steps
 
 /-!
 Conversions and operator evaluation on arbitrary references. Each conversion
@@ -119,8 +119,30 @@ def newArray (len : Nat := 0) : Eval Nat := do
   if len > 4294967295 then fault .rangeError
   alloc (.array ((← world).proto "Array") len)
 
+/-- Both IsArray and GetFunctionRealm follow proxy targets without invoking
+traps. Only the latter follows bound functions. The target was allocated
+before its wrapper, so a whole chain fits in the current slot array. -/
+def resolveProxyChain (id : Nat) (followBound : Bool) : Eval Nat := do
+  let w ← world
+  let mut current := id
+  for _ in steps (w.slots.size + 1) do
+    match w.slot current with
+    | some (.proxy none ..) => fault .typeError
+    | some (.proxy (some (target, _)) ..) => current := target
+    | some (.function (.bound (.obj target) ..)) =>
+      if !followBound then return current
+      current := target
+    | _ => return current
+  block "cyclic proxy or bound function chain"
+
+/-- GetFunctionRealm still checks revocation in a single realm. -/
+def checkFunctionRealm (fn : Val) : Eval Unit := do
+  discard <| resolveProxyChain (← requireObject fn) true
+
 def constructorProto (newTarget : Val) (fallback : String) : Eval (Option Nat) := do
-  let .obj id ← readKey newTarget (.name "prototype") | return (← world).proto fallback
+  let .obj id ← readKey newTarget (.name "prototype") | do
+    checkFunctionRealm newTarget
+    return (← world).proto fallback
   return some id
 
 def makeFrom (newTarget : Val) (fallback : String) (slot : Option Slot := none) : Eval Nat := do
