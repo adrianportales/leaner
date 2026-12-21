@@ -208,6 +208,15 @@ impl<'a> Builder<'a, '_> {
 
     fn access(&mut self, n: Node<'a>, chain: Option<Chain>, usage: Use) -> Result<()> {
         match n.js_kind() {
+            "Identifier" if self.script && usage != Use::Value => {
+                let op = if usage == Use::Delete {
+                    ".eraseName"
+                } else {
+                    ".methodName"
+                };
+                self.emit(format!("{op} {}", quote(n.identifier()?)));
+                return Ok(());
+            }
             "ChainExpression" => {
                 let end = self.label();
                 self.access(n.get("expression"), Some(Chain { end, usage }), usage)?;
@@ -261,12 +270,17 @@ impl<'a> Builder<'a, '_> {
             .strip_suffix('=')
             .ok_or_else(|| unsupported(n))?;
         let member = lhs.js_kind() == "MemberExpression";
+        let binding = self.script && lhs.js_kind() == "Identifier";
         if member {
             self.reference(lhs)?;
+        } else if binding {
+            self.emit(format!(".resolveName {}", quote(lhs.identifier()?)));
         }
         if !op.is_empty() {
             if member {
                 self.emit(".getKeep");
+            } else if binding {
+                self.emit(format!(".loadName {}", quote(lhs.identifier()?)));
             } else {
                 self.expression(lhs)?;
             }
@@ -287,6 +301,8 @@ impl<'a> Builder<'a, '_> {
         }
         if member {
             self.emit(".put");
+        } else if binding {
+            self.emit(format!(".storeName {}", quote(lhs.identifier()?)));
         } else {
             self.emit(".dup 0");
             self.pattern(lhs, false)?;
@@ -297,6 +313,8 @@ impl<'a> Builder<'a, '_> {
             self.mark(stay);
             if member {
                 self.emit(".keep 2");
+            } else if binding {
+                self.emit(".keep 1");
             }
             self.mark(done);
         }
@@ -309,6 +327,12 @@ impl<'a> Builder<'a, '_> {
         if lhs.js_kind() == "MemberExpression" {
             self.reference(lhs)?;
             self.emit(format!(".update {inc} {}", n.prefix()));
+        } else if self.script {
+            self.emit(format!(
+                ".stepName {} {inc} {}",
+                quote(lhs.identifier()?),
+                n.prefix()
+            ));
         } else {
             self.expression(lhs)?;
             self.emit(".unary .numeric");

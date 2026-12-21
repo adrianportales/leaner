@@ -1,4 +1,4 @@
-use super::{Builder, HashSet, Job, Node, Result, UNDEFINED, quote, unsupported};
+use super::{Builder, HashSet, Job, Node, Result, UNDEFINED, quote, strings, unsupported};
 
 pub(in crate::javascript) fn function_name(n: Node<'_>) -> Result<&str> {
     Ok(n.child("id")
@@ -74,7 +74,7 @@ fn variables<'a>(s: Node<'a>, out: &mut Vec<&'a str>) -> Result<()> {
             }
         }
         "ForStatement" | "ForOfStatement" | "ForInStatement" | "WhileStatement"
-        | "DoWhileStatement" | "LabeledStatement" => {
+        | "DoWhileStatement" | "LabeledStatement" | "WithStatement" => {
             if let Some(start) = s.child("init").or_else(|| s.child("left")) {
                 variables(start, out)?;
             }
@@ -87,7 +87,7 @@ fn variables<'a>(s: Node<'a>, out: &mut Vec<&'a str>) -> Result<()> {
 
 fn uses_arguments(n: Node) -> bool {
     match n.js_kind() {
-        "Identifier" => n.text() == "arguments",
+        "Identifier" => matches!(n.text(), "arguments" | "eval"),
         "FunctionDeclaration" | "FunctionExpression" => false,
         _ => n.children().any(uses_arguments),
     }
@@ -114,26 +114,75 @@ impl<'a> Builder<'a, '_> {
         let mut seen = HashSet::new();
         for &param in &params {
             for name in names(param)? {
-                seen.insert(name);
-                self.reserve(name, true);
+                if seen.insert(name) {
+                    self.reserve(name, true);
+                }
             }
         }
-        if !matches!(job.form, "arrow" | "asyncArrow") && job.node.children().any(uses_arguments) {
+        let actuals = !seen.contains("arguments")
+            && !matches!(job.form, "arrow" | "asyncArrow")
+            && job.node.children().any(uses_arguments);
+        let mapped = actuals && !self.strict && params.iter().all(|p| p.js_kind() == "Identifier");
+        if actuals {
             seen.insert("arguments");
             self.reserve("arguments", true);
-            self.emit(".actuals");
-            self.emit(".init \"arguments\"");
+            if !mapped {
+                self.emit(".actuals");
+                self.emit(".init \"arguments\"");
+            }
         }
+        let mut initialized = HashSet::new();
         for (i, &param) in params.iter().enumerate() {
             if param.js_kind() == "RestElement" {
                 self.emit(format!(".rest {i}"));
                 self.pattern(param.get("argument"), true)?;
             } else {
                 self.emit(format!(".param {i}"));
-                self.pattern(param, true)?;
+                // Only simple non-strict formals permit duplicate names.
+                let first = param.js_kind() != "Identifier" || initialized.insert(param.text());
+                self.pattern(param, first)?;
             }
         }
+        if mapped {
+            let formal = params.into_iter().map(Node::text).collect::<Vec<_>>();
+            self.emit(format!(".mapped {}", strings(&formal)));
+            self.emit(".init \"arguments\"");
+        }
         Ok(seen)
+    }
+
+    fn globals(&mut self, items: &[Node<'a>]) -> Result<()> {
+        let mut lexical = Vec::new();
+        let mut functions = Vec::new();
+        let mut vars = Vec::new();
+        let mut seen = HashSet::new();
+        for &s in items.iter().rev() {
+            if s.js_kind() == "FunctionDeclaration" {
+                let name = function_name(s)?;
+                if seen.insert(name) {
+                    functions.push(name)
+                }
+            }
+        }
+        functions.reverse();
+        for &s in items {
+            if s.js_kind() == "ClassDeclaration"
+                || (s.js_kind() == "VariableDeclaration" && s.declaration_kind() != "var")
+            {
+                lexical.extend(names(s)?);
+            }
+            variables(s, &mut vars)?;
+        }
+        vars.retain(|name| seen.insert(*name));
+        if !lexical.is_empty() || !functions.is_empty() || !vars.is_empty() {
+            self.emit(format!(
+                ".globals {} {} {}",
+                strings(&lexical),
+                strings(&functions),
+                strings(&vars)
+            ));
+        }
+        Ok(())
     }
 
     // Hoist var through control flow, stopping at nested functions and
@@ -278,11 +327,15 @@ impl<'a> Builder<'a, '_> {
             return Ok(());
         }
         let items = body.list("body");
-        self.vars(
-            &items,
-            &params,
-            job.node.list("params").into_iter().any(parameter_effects),
-        )?;
+        if module && self.script {
+            self.globals(&items)?;
+        } else {
+            self.vars(
+                &items,
+                &params,
+                job.node.list("params").into_iter().any(parameter_effects),
+            )?;
+        }
         self.predeclare(&items, true)?;
         if job.form == "generator" {
             self.emit(".startGenerator");
@@ -305,6 +358,16 @@ impl<'a> Builder<'a, '_> {
         let lexical = n.declaration_kind() != "var";
         for d in n.list("declarations") {
             let target = d.get("id");
+            if !lexical && self.script && target.js_kind() == "Identifier" {
+                if let Some(value) = d.child("init") {
+                    let name = target.identifier()?;
+                    self.emit(format!(".resolveName {}", quote(name)));
+                    self.named(value, name)?;
+                    self.emit(format!(".storeName {}", quote(name)));
+                    self.emit(".pop");
+                }
+                continue;
+            }
             if let Some(value) = d.child("init") {
                 self.named(value, target.text())?;
             } else if lexical {

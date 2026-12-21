@@ -16,6 +16,9 @@ impl<'a> Builder<'a, '_> {
         if !initial && lhs.js_kind() == "MemberExpression" {
             self.reference(lhs)?;
             Ok(2)
+        } else if !initial && self.script && lhs.js_kind() == "Identifier" {
+            self.emit(format!(".resolveName {}", quote(lhs.identifier()?)));
+            Ok(1)
         } else {
             Ok(0)
         }
@@ -34,7 +37,11 @@ impl<'a> Builder<'a, '_> {
         if width == 0 {
             self.pattern(lhs, initial)
         } else {
-            self.emit(".put");
+            if width == 1 {
+                self.emit(format!(".storeName {}", quote(lhs.identifier()?)));
+            } else {
+                self.emit(".put");
+            }
             self.emit(".pop");
             Ok(())
         }

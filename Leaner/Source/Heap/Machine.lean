@@ -102,18 +102,22 @@ private def unwind (ctx : Context) (a : Abrupt) (callers : List Caller) : Tick :
     return .advance (.running { c with frame.scope := scope } (.unwind next) [] callers)
   | .catchAt pc scope stack =>
     if let .thrown v := a then
-      let f := { c.frame with pc, scope, stack := v :: stack }
+      let f := { c.frame with pc, scope, stack := v :: stack, completion := .undefined }
       return .advance (.running { c with frame := f } .fetch [] callers)
   | .finallyAt pc scope stack =>
-    let f := { c.frame with pc, scope, stack, handlers := .restore next :: rest }
+    let f := { c.frame with
+      pc, scope, stack, completion := .undefined
+      handlers := .restore next c.frame.completion :: rest }
     return .advance (.running { c with frame := f } .fetch [] callers)
   | .iterator (some it) =>
     return progress (it.closeAbrupt (.abrupt next) c) [] callers
   | .asyncIterator it pc false =>
-    let f := { c.frame with pc, stack := .obj it.id :: c.frame.stack, handlers := .restore next :: rest }
+    let f := { c.frame with
+      pc, stack := .obj it.id :: c.frame.stack
+      handlers := .restore next c.frame.completion :: rest }
     return .advance (.running { c with frame := f } .fetch [] callers)
   | .asyncIterator _ _ true => pure ()
-  | .restore _ | .iterator none | .enumerate _ => pure ()
+  | .restore .. | .iterator none | .enumerate _ => pure ()
   return .advance (.running c (.unwind next) [] callers)
 
 def Runtime.perform (rt : Runtime) (q : Request) : Eval Reply := do
@@ -213,12 +217,15 @@ def start (p : Program) (w : World) (action : Eval Val) : State :=
 
 def initializeModule : Eval Val := do
   if !(← program).modules.isEmpty then return ← Modules.instantiate
-  let scope ← bindValue [] "*this*" false (some .undefined)
+  let global := (← world).global
+  let receiver := if (← program).script then Val.obj global else .undefined
+  let scope ← bindValue [] "*this*" false (some receiver)
   if (← program).asyncMain then return ← AsyncTasks.settle (← AsyncTasks.start { scope })
   askValue (.enterUser { scope })
 
 def exported (p : Program) (name : String) : Eval Val := do
   let some localName := p.exports.lookup name | block ("unknown export " ++ name)
+  if p.script then return ← getName (← world).global localName
   checked ((← world).cells.read (← world).moduleScope localName)
 
 def Runtime.instantiate (rt : Runtime) (p : Program) : State := start p rt.initial initializeModule

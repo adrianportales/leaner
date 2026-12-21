@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { constants, runInNewContext } from 'node:vm';
 import { cli, translateJavaScript, verify } from './support.mjs';
 
 function translate(source) {
@@ -1298,5 +1298,161 @@ test('heap Array.fromAsync distinguishes producer failure and consumer cleanup',
     '#eval checkCase ' + i + ' (awaitEntry Generated.ts_program "run' + i + '" []) (.ok ' +
     scalar(want) + ')\n').join('');
   const log = verify(t, translate(source) + harness + checks);
+  if (log != null) assert.equal(log.trim(), '');
+});
+
+// DONT_CONTEXTIFY uses the realm's ordinary global object. A contextified
+// sandbox reports different descriptors for top-level var declarations.
+function compareScripts(label, sources) {
+  test(label, t => {
+    let programs = '', checks = '';
+    for (const [i, source] of sources.entries()) {
+      const ns = 'Script' + i;
+      const code = translateJavaScript(source, ['--script', '--namespace', ns]);
+      programs += code.replace(/^import Leaner\.Source\.Heap\n/, '') + '\n';
+      let want;
+      try {
+        const value = runInNewContext(source, constants.DONT_CONTEXTIFY, { timeout: 2000 });
+        want = '(.ok ' + scalar(value) + ')';
+      } catch (error) {
+        assert.match(error.name, /^(Type|Syntax|URI|Reference|Range)?Error$/);
+        want = '(.error "' + error.name + '")';
+      }
+      checks += '#eval checkCase ' + i + ' ' + ns + '.ts_init ' + want + '\n';
+    }
+    const log = verify(t, 'import Leaner.Source.Heap\n' + programs + harness + checks);
+    if (log != null) assert.equal(log.trim(), '', log + '\n' + sources.join('\n'));
+  });
+}
+
+compareScripts('heap script globals, object declarations and strict directives match Node', [
+  "this===globalThis && this.Reflect===Reflect",
+  "'use strict';this===globalThis && (function(){return this})()===undefined",
+  "var x=1;let y=3;const z=4;class C{};this.x+=5;[x,y,z,'y' in this,'z' in this,'C' in this].join()",
+  "var a=4;function f(){return a};const d=Object.getOwnPropertyDescriptor(globalThis,'a');[d.value,d.writable,d.configurable,d.enumerable,delete a,delete this.a,f===globalThis.f].join()",
+  "var n=3;function n(){return 8} typeof n+'-'+this.n",
+  "typeof x+':'+typeof f;var x;function f(){return 2}",
+  "function f(){return 1}function f(){return 2}f()",
+  "var Object; var undefined=1;var NaN=3;[Object.is(undefined,void 0),Number.isNaN(NaN)].join()",
+  "let undefined=3;undefined",
+  "sloppy=7;var out=Object.getOwnPropertyDescriptor(this,'sloppy');out.configurable&&delete sloppy&&typeof sloppy==='undefined'",
+  "'use strict'; missing=3",
+  "var x=1;[delete x,delete y, delete undefined].join()",
+  "var foo=2n; this.foo=8n; (function(){return foo})()",
+  "const get=()=>this;get()===this",
+  "var x=1;let y=2;Object.keys(globalThis).includes('x')&&!Object.keys(globalThis).includes('y')",
+]);
+
+test('heap script global declaration failure uses the specified error kind', t => {
+  // GlobalDeclarationInstantiation (ES2025 §16.1.7).
+  // Node 22 vm reports SyntaxError for this declaration.
+  const code = translateJavaScript('function Infinity(){}; Infinity', ['--script']);
+  const log = verify(t, code + harness + '#eval checkCase 0 Generated.ts_init (.error "TypeError")\n');
+  if (log != null) assert.equal(log.trim(), '');
+});
+
+compareScripts('heap script this conversion and sloppy property writes match Node', [
+  "function f(){return this} f()===globalThis && f.call(null)===globalThis",
+  "function f(){'use strict';return this} f()===undefined&&f.call(null)===null&&f.call(3)===3",
+  "function f(){return Object.prototype.toString.call(this)} [f.call(1), f.call(''),f.call(false),f.call(5n),f.call(Symbol())].join()",
+  "function f(){return (()=>this)()} f.call(3) instanceof Number",
+  "function f(){'foo';'use strict';return (()=>this)()} f.call(5)===5",
+  "function f(){'use\\x20strict';return this} f()===globalThis",
+  "function f(){var x=0;'use strict';return this} f()===globalThis",
+  "var m=({f(){return this}}).f;m()===globalThis",
+  "class C{m(){return this} static {this.s= function(){return this}}}var m=C.prototype.m;var s=C.s;m()===undefined&&s()===undefined",
+  "const f=function me(){me=2;return me===f};f()",
+  "const f=function me(){'use strict';me=2;return me===f};f()",
+  "var x={};Object.freeze(x);[x.a=2,x.a,delete x.a].join()",
+  "var x={a:1};Object.freeze(x);[x.a+=2,x.a,delete x.a].join()",
+  "var x=Object.freeze({a:1});function strict(){'use strict';x.a=2}strict()",
+  "var y='abc';y.a=2;delete y[0]",
+  "var o=new Proxy({},{set(){return false},deleteProperty(){return false}});[o.x=5,delete o.y].join()",
+  "var o={set x(v){throw new RangeError()}};o.x=5",
+  "const x=3;x=2",
+]);
+
+compareScripts('heap script mapped arguments, duplicate parameters and escaped scopes match Node', [
+  "function f(a,b){a=5;arguments[1]=6;return a+arguments[0]+b} f(1,2)",
+  "function f(a,b){'use strict';a=5;arguments[1]=6;return a+arguments[0]+b} f(1,2)",
+  "function f(a=0,b){a=5;arguments[1]=6;return a+arguments[0]+b} f(1,2)",
+  "function f({a}){a=2;return arguments[0].a}f({a:4})",
+  "function f(a,a){a=4;return arguments[0]+arguments[1]}f(2,3)",
+  "function f(a,a){a=4;return arguments[0]}f(2)",
+  "function f(a,a){return a}f(2)",
+  "function f(a){const g=()=>a;return [arguments,g]};const [x,g]=f(1);x[0]=6;g()",
+  "function f(a){return [...arguments,arguments.callee===f,Object.prototype.toString.call(arguments)].join()}f(1,2,3)",
+  "function f(a){delete arguments[0];a+=3;arguments[0]=9;return a} f(1)",
+  "function f(a){Object.defineProperty(arguments,'0',{value:4,writable:false});a=10;return arguments[0]+a}f(2)",
+  "function f(a){arguments[0]=4;return Object.getOwnPropertyDescriptor(arguments,'0').value===a} f(2)",
+  "function f(arguments){return arguments} f(5)",
+  "function f(a){return (()=>arguments[0])()}f(8)",
+  "function f(a){'use strict';return arguments.callee}f(9)",
+  "function f(a){return new Proxy(arguments,{})[0]}f(3)",
+  "function f(a){var arguments;return arguments[0]} f(6)",
+  "function f(...rest){return arguments.callee}f(0)",
+]);
+
+compareScripts('heap script with environments resolve properties and receivers across effects', [
+  "let x=1,o={x:5};with(o){x+=2};x+':'+o.x",
+  "var x=1,o={x:5,[Symbol.unscopables]:{x:true}};with(o){x+=2};x+':'+o.x",
+  "var x=1,f;const o={x:7};with(o){f=()=>x}o.x=9;f()",
+  "var x=1;var o={x:2};with(o){var x=3};x+':'+o.x",
+  "var x=1,o={x:3,f(){return this.x}};with(o){f()}",
+  "var o={x:3,f(){'use strict';return this.x}};with(o){f?.()}",
+  "var o={x:3,t(){return this.x}};with(o){t`hi`}",
+  "var x=2,o={x:1};with(o){[x++,++x,x&&=8,x??=10,delete x,x].join()}",
+  "var x=2,o={x:8};with(o){let x=6; x++};[x,o.x].join()",
+  "with(null){}",
+  "var x=2,o={x:1};with(o){[x=5]=[undefined]};x+':'+o.x",
+  "var x=1,o={x:4};with(o){({a:x}={a:9})};x+':'+o.x",
+  "var values=40;with([]){values+2}",
+  "var o={get [Symbol.unscopables](){throw new Error('sentinel')},x:2};with(o){x}",
+  "var o={x:3},f;with(o){f=function(){'use strict';return x}}f()",
+]);
+
+compareScripts('heap script statement completion survives loops, finally and abrupt exits', [
+  "12;var n;",
+  "'unrelated';'use strict';",
+  "4;{}",
+  "4;if(false){3}",
+  "4;if(true){}",
+  "var x=2;{x+=3;x*2}",
+  "4;while(false){}",
+  "for(var i=0;i<3;i++)i+4;",
+  "4;try{5}finally{6}",
+  "try{3;throw 2}catch(e){e+5}finally{9}",
+  "try{4;throw 5}catch(e){}",
+  "5;switch(0){case 1:3;break;}",
+  "switch(1){case 1:9;case 2:break;}",
+  "4;with({}){}",
+  "var x=1; for(var i=(x=3) in {}){};x",
+  "let log='';outer:for(let i of [1,2]){try{log+=i;continue outer}finally{log+='f'}}log",
+]);
+
+// ECMA-262 §§13.15.2 and 9.1.1.2.5. Save the LHS reference before
+// evaluating the RHS, then run SetMutableBinding on that same environment.
+// Node 22 and Duktape 2.7 repeat name resolution in the first three cases.
+test('heap script assignments retain the binding base and observable HasProperty', t => {
+  const cases = [
+    ["var x=1,o={x:2};with(o){x=(delete o.x,3)} x+':'+o.x", '1:3'],
+    ["var x=1,o={};with(o){x=(o.x=4,2)}x+':'+o.x", '2:4'],
+    ["var x=2,o={x:3};with(o){x+=(delete o.x,5)}x+':'+o.x", '2:8'],
+    ["var x=1,o={x:2};with(o){(function(){'use strict';try{x=(delete o.x,3)}catch(e){return e.name}})()}", 'ReferenceError'],
+    ["const o={x:2,get [Symbol.unscopables](){delete this.x;return null}};with(o){x=8}o.x", 8],
+    [`var log='',env=new Proxy({x:0},{
+        has(t,k){log+='h';return Reflect.has(t,k)},
+        get(t,k,r){log+=typeof k==='symbol'?'u':'g';return Reflect.get(t,k,r)},
+        set(t,k,v,r){log+='s';return Reflect.set(t,k,v,r)}
+      });with(env){x+=1}log`, 'huhghs'],
+  ];
+  let programs = '', checks = '';
+  for (const [i, [source, value]] of cases.entries()) {
+    const ns = 'Scope' + i;
+    const code = translateJavaScript(source, ['--script', '--namespace', ns]);
+    programs += code.replace(/^import Leaner\.Source\.Heap\n/, '') + '\n';
+    checks += '#eval checkCase ' + i + ' ' + ns + '.ts_init (.ok ' + scalar(value) + ')\n';
+  }
+  const log = verify(t, 'import Leaner.Source.Heap\n' + programs + harness + checks);
   if (log != null) assert.equal(log.trim(), '');
 });

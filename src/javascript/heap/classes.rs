@@ -22,6 +22,7 @@ impl<'a> Builder<'a, '_> {
             name: name.into(),
             form,
             self_name: None,
+            strict: true,
         });
         i
     }
@@ -30,6 +31,12 @@ impl<'a> Builder<'a, '_> {
         let id = n.child("id").map(Node::identifier).transpose()?;
         let elements = n.get("body").list("body");
         self.enter();
+        let outer = self.strict;
+        if !outer {
+            // Heritage and computed property names execute in this frame.
+            self.reserve("*strict*", false);
+            self.strict = true;
+        }
         if let Some(name) = id {
             self.reserve(name, false);
         }
@@ -94,6 +101,7 @@ impl<'a> Builder<'a, '_> {
         }
         self.emit(".classFinish");
         self.leave();
+        self.strict = outer;
         Ok(())
     }
 

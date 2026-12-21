@@ -1,4 +1,4 @@
-//! Translate strict JavaScript functions or a closed, pure TypeScript module into Lean 4.
+//! Translate ECMAScript scripts and modules or a closed, pure TypeScript module into Lean 4.
 
 mod ast;
 mod body;
@@ -106,6 +106,16 @@ pub fn compile_javascript_heap(
     compile_module(source, options, Mode::Heap)
 }
 
+/// Parse with the ECMAScript Script goal and lower to the shared Lean heap.
+/// A fresh realm supplies the global object. Script and function directive
+/// prologues determine strictness. Top-level functions have entry wrappers.
+pub fn compile_javascript_script(
+    source: &str,
+    options: &CompileOptions,
+) -> std::result::Result<String, Vec<Diagnostic>> {
+    compile_module(source, options, Mode::Script)
+}
+
 /// Emit a candidate exact-source proof for selected heap programs. The
 /// returned text includes the actual heap translation. Check the module
 /// in Lean to establish the generated theorem and its input conditions.
@@ -131,6 +141,7 @@ enum Mode {
     TypeScript,
     JavaScript,
     Heap,
+    Script,
     HeapCertificate,
     Certificate,
 }
@@ -204,17 +215,18 @@ fn translate(
     validate_options(mode, options)?;
     let namespace = options.namespace.as_str();
     let nodes = if mode != Mode::TypeScript {
-        check::javascript(source)?
+        check::javascript_goal(source, mode == Mode::Script)?
     } else {
         check::check(source)?
     };
     compiler_stack(|| {
-        if matches!(mode, Mode::Heap | Mode::HeapCertificate) {
+        if matches!(mode, Mode::Heap | Mode::HeapCertificate | Mode::Script) {
             return javascript::heap::emit(
                 ast::Node::root(&nodes),
                 source,
                 namespace,
                 mode == Mode::HeapCertificate,
+                mode == Mode::Script,
             );
         }
         if mode != Mode::TypeScript {

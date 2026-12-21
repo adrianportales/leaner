@@ -1,8 +1,9 @@
 import Leaner.Source.Heap.Elements
 import Leaner.Source.Heap.AsyncTasks
+import Leaner.Source.Heap.Environments
 
 /-!
-Strict functions retain addresses for captured names. A normal call makes
+Functions retain addresses for captured names. A normal call makes
 fresh parameter and local bindings. An arrow captures this and new.target.
 The continuation of construction implements the constructor return rules.
 -/
@@ -21,6 +22,7 @@ def reserve (name : String) (writable : Bool) (initial : Option Val := none) : E
   editFrame fun f => { f with scope }
 
 def readName (name : String) (optional : Bool := false) : Eval Val := do
+  if (← program).script then return ← Environments.load (← Environments.resolve name) name optional
   let scope := (← frame).scope
   if let some b := scope.resolve name then return ← checked ((← world).cells.readAt b)
   let global := (← world).global
@@ -29,6 +31,8 @@ def readName (name : String) (optional : Bool := false) : Eval Val := do
   fault .referenceError
 
 def writeName (name : String) (v : Val) (initial : Bool := false) : Eval Unit := do
+  if !initial && (← program).script then
+    return ← Environments.store (← Environments.resolve name) name v
   let scope := (← frame).scope
   if let some b := scope.resolve name then
     let cells ← checked ((← world).cells.updateAt b v initial)
@@ -71,6 +75,9 @@ def closure (index : Nat) : Eval Nat := do
     (utf16 fn.name) (.ofNat fn.arity)
   if let some selfName := fn.selfName then
     let named ← bindValue scope selfName false (some (.obj id))
+    let named := match named with
+      | (n, b) :: rest => (n, { b with readOnly := true }) :: rest
+      | [] => []
     putSlot id (.function (.closure index named))
   if fn.form.constructable then
     let proto ← make
@@ -114,6 +121,9 @@ private def userCall (id index : Nat) (captured : Lexical) (home : Option Nat)
     if let some ctor := newTarget then
       if derived then self := none
       else self := some (.obj (← makeFrom ctor "Object"))
+    else if !fn.strict then
+      if receiver.nullish then self := some (.obj (← world).global)
+      else self := some (.obj (← toObject receiver))
     scope ← bindValue scope "*this*" false self
     scope ← bindValue scope "*new.target*" false (some (newTarget.getD .undefined))
     scope ← bindValue scope "*callee*" false (some (.obj id))

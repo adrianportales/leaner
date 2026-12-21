@@ -21,6 +21,7 @@ fn analyze(
     adapter: &str,
     package_var: &str,
     dependency: &str,
+    goal: &str,
 ) -> io::Result<Analysis> {
     // Resolve the dependency against the compiler installation, never a user's
     // input directory. The adapter is constant, even for untrusted source.
@@ -46,6 +47,7 @@ fn analyze(
         .args(["--input-type=commonjs", "-e", adapter])
         .arg(package)
         .arg(MAX_DEPTH.to_string())
+        .arg(goal)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -99,7 +101,7 @@ fn directive((offset, text): &(usize, String)) -> Option<usize> {
 }
 
 pub(crate) fn check(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
-    let analysis = analyze(source, include_str!("typescript.cjs"), "LEANER_TYPESCRIPT", "typescript").map_err(|e| vec![Rejection::at_start(
+    let analysis = analyze(source, include_str!("typescript.cjs"), "LEANER_TYPESCRIPT", "typescript", "module").map_err(|e| vec![Rejection::at_start(
         "CLI_TYPESCRIPT",
         format!("Could not run the TypeScript checker. Install Node.js and run npm ci in the Leaner checkout. {e}"),
     )])?;
@@ -117,11 +119,16 @@ pub(crate) fn check(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
 }
 
 pub(crate) fn javascript(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
+    javascript_goal(source, false)
+}
+
+pub(crate) fn javascript_goal(source: &str, script: bool) -> Result<Vec<Syntax>, Vec<Rejection>> {
     let analysis = analyze(
         source,
         include_str!("javascript.cjs"),
         "LEANER_ACORN",
         "acorn",
+        if script { "script" } else { "module" },
     )
     .map_err(|e| {
         vec![Rejection::at_start(

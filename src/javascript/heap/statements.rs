@@ -96,6 +96,9 @@ impl<'a> Builder<'a, '_> {
         if lexical {
             self.enter();
             self.lexical(lhs)?;
+        } else if decl && n.js_kind() == "ForInStatement" && self.script {
+            // Annex B allows an initializer on var in non-strict for-in.
+            self.declaration(lhs)?;
         }
         self.expression(n.get("right"))?;
         if lexical {
@@ -242,6 +245,22 @@ impl<'a> Builder<'a, '_> {
             labels.push(n.get("label").identifier()?);
             n = n.get("body");
         }
+        if self.completion
+            && matches!(
+                n.js_kind(),
+                "ForStatement"
+                    | "ForInStatement"
+                    | "ForOfStatement"
+                    | "WhileStatement"
+                    | "DoWhileStatement"
+                    | "IfStatement"
+                    | "TryStatement"
+                    | "SwitchStatement"
+                    | "WithStatement"
+            )
+        {
+            self.emit(".resetResult");
+        }
         match n.js_kind() {
             "ForStatement" | "DoWhileStatement" | "WhileStatement" => self.while_loop(n, labels)?,
             "ForOfStatement" | "ForInStatement" => self.for_each(n, labels)?,
@@ -258,7 +277,18 @@ impl<'a> Builder<'a, '_> {
                 self.controls.pop();
                 self.mark(exit);
             }
+            "Directive" if self.completion => {
+                self.expression(n.get("expression"))?;
+                self.emit(".expressionResult");
+            }
             "Directive" | "EmptyStatement" | "DebuggerStatement" | "FunctionDeclaration" => {}
+            "WithStatement" => {
+                self.expression(n.get("object"))?;
+                self.enter();
+                self.emit(".openWith");
+                self.statement(n.get("body"))?;
+                self.leave();
+            }
             "ClassDeclaration" => {
                 self.class(n, "default", false)?;
                 let binding = declarations::function_name(n)?;
@@ -289,7 +319,11 @@ impl<'a> Builder<'a, '_> {
             }
             "ExpressionStatement" => {
                 self.expression(n.get("expression"))?;
-                self.emit(".pop");
+                self.emit(if self.completion {
+                    ".expressionResult"
+                } else {
+                    ".pop"
+                });
             }
             "VariableDeclaration" => self.declaration(n)?,
             "ReturnStatement" | "ThrowStatement" => {

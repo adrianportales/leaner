@@ -344,3 +344,77 @@ fn only_the_heap_linker_accepts_explicit_json_dependencies() {
         );
     }
 }
+
+#[test]
+fn scripts_are_explicit_and_preserve_the_module_apis() {
+    use leaner::compile_javascript_script as script;
+    let opts = CompileOptions::default();
+    let sloppy = "function f(x,x){with(this){return arguments[1]+x}}";
+    let lean = script(sloppy, &opts).unwrap();
+    assert!(lean.contains("script := true"));
+    assert!(lean.contains(".mapped [\"x\", \"x\"]"));
+    assert!(lean.contains(".openWith"));
+    assert_eq!(lean.matches("strict := false").count(), 2);
+    assert!(lean.contains("def «f»"));
+    assert_eq!(
+        compile_javascript_heap(sloppy, &opts).unwrap_err()[0].code,
+        "JS_SYNTAX"
+    );
+    assert_eq!(
+        compile_javascript(sloppy, &opts).unwrap_err()[0].code,
+        "JS_SYNTAX"
+    );
+    let nested = "function f(x){'use strict';return ()=>arguments[0]}";
+    let strict = script(nested, &opts).unwrap();
+    assert_eq!(strict.matches("strict := false").count(), 1);
+    assert!(strict.contains(".actuals"));
+    assert!(!strict.contains(".mapped"));
+    for invalid in [
+        "'use strict';with({}){}",
+        "function f(){'use strict';delete x}",
+        "function f(x,x){'use strict'}",
+        "var x; let x;",
+        "await 0",
+        "import.meta",
+        "export const a=3",
+    ] {
+        assert_eq!(script(invalid, &opts).unwrap_err()[0].code, "JS_SYNTAX");
+    }
+    let duplicate = script("function f(){} function f(){}", &opts).unwrap();
+    assert_eq!(duplicate.matches("def «f»").count(), 1);
+    let mut no_js = opts;
+    no_js.numbers = NumberMode::Reject;
+    assert_eq!(script("1", &no_js).unwrap_err()[0].code, "JS_NUMBERS");
+}
+
+#[test]
+fn script_cli_accepts_an_explicit_goal_and_keeps_certificate_requirements() {
+    use leaner::compile_javascript_script as script;
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("input.js");
+    let js = "var x=1;function f(){return this.x};f()";
+    fs::write(&file, js).unwrap();
+    let expected = script(js, &Default::default()).unwrap();
+    for args in [&["--script"][..], &["--script", "--heap"]] {
+        let result = Command::new(env!("CARGO_BIN_EXE_leaner"))
+            .args(args)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(result.stdout, expected.as_bytes());
+    }
+    for flag in ["--certify", "--module=x.js=missing.js"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_leaner"))
+            .args(["--script", flag])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+    }
+}

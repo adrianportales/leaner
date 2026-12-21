@@ -2,6 +2,7 @@ import Leaner.Source.Heap.Classes
 import Leaner.Source.Heap.AsyncGenerators
 import Leaner.Source.Heap.Modules
 import Leaner.Source.Heap.RegexObjects
+import Leaner.Source.Heap.Arguments
 
 /-!
 One source instruction starts an action. The frame's program counter
@@ -133,10 +134,10 @@ private def writeRef (base raw v : Val) : Eval Unit := do
   if base.nullish then fault .typeError
   if let some (parent, receiver) ← Classes.superParts base then
     let p ← requireObject parent
-    return ← setKey p (← toKey raw) v (some receiver)
+    return ← assignKey p (← toKey raw) v (some receiver)
   let k ← toKey raw
   if let some i ← Elements.token k then return ← Elements.write (← requireObject base) i v
-  setKey (← toObject base) k v (some base)
+  assignKey (← toObject base) k v (some base)
 
 private def updateRef (increment prefixForm : Bool) : Eval Unit := do
   let raw ← pop
@@ -198,12 +199,34 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .pop => discard pop
   | .read name => push (← readName name)
   | .typeName name => push (← unaryValue .typeOf (← readName name true))
+  | .globals lexical functions variables => Environments.globals lexical functions variables
+  | .openWith => reserve "*with*" false (some (.obj (← toObject (← pop))))
+  | .methodName name =>
+    let base ← Environments.resolve name
+    push (← Environments.load base name)
+    push (if base.isObject then base else .undefined)
+  | .eraseName name => push (.bool (← Environments.erase name))
+  | .resolveName name => push (← Environments.resolve name)
+  | .loadName name => push (← Environments.load (← peek) name)
+  | .storeName name =>
+    let value ← pop
+    Environments.store (← pop) name value
+    push value
+  | .stepName name inc pre =>
+    let base ← Environments.resolve name
+    let old ← toNumeric (← Environments.load base name)
+    let v := Val.prim (← checked (unary (if inc then .inc else .dec) old))
+    Environments.store base name v
+    push (if pre then v else .prim old)
   | .reserve name writable => reserve name writable
   | .init name => writeName name (← pop) true
   | .write name => writeName name (← pop)
   | .param i => push (arg (← frame).args i)
   | .rest i => push (.obj (← arrayOf ((← frame).args.drop i)))
   | .actuals => push (← argumentsObject (← frame).args)
+  | .mapped names =>
+    let f ← frame
+    push (← Arguments.mapped (← readName "*callee*") names f.args f.scope)
   | .closure i => push (.obj (← closure i))
   | .inferName =>
     let k ← toKey (← peek 1)
@@ -294,10 +317,10 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     handler (.asyncIterator it pc false)
     push value
   | .asyncClose =>
-    let .restore reason :: _ := (← frame).handlers | block "missing async completion"
+    let .restore reason _ :: _ := (← frame).handlers | block "missing async completion"
     AsyncIterators.close (← pop) reason
   | .asyncClosed =>
-    let .restore reason ← unhandle | block "missing async completion"
+    let .restore reason _ ← unhandle | block "missing async completion"
     let sent := (← frame).sent
     editFrame fun f => { f with sent := {} }
     AsyncIterators.closed sent reason
@@ -327,8 +350,7 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     let raw ← pop
     let base ← pop
     if (← Classes.superParts base).isSome then fault .referenceError
-    deleteKey (← toObject base) (← toKey raw)
-    push (.bool true)
+    push (.bool (← eraseKey (← toObject base) (← toKey raw)))
   | .update inc pre => updateRef inc pre
   | .call n => callArgs false (some n)
   | .apply => callArgs false none
@@ -347,14 +369,19 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .finallyAt pc => handler (.finallyAt pc (← frame).scope (← frame).stack)
   | .escape pc count => abrupt (.jump pc count)
   | .resume =>
-    let .restore reason ← unhandle | block "no pending completion"
+    let .restore reason completion ← unhandle | block "no pending completion"
+    editFrame fun f => { f with completion }
     abrupt reason
   | .ret => abrupt (.returned (← pop))
   | .raise => abrupt (.thrown (← pop))
+  | .expressionResult =>
+    let value ← pop
+    editFrame fun f => { f with completion := value }
+  | .resetResult => editFrame fun f => { f with completion := .undefined }
   | .moduleEnd =>
     let scope := (← frame).scope
     editWorld fun w => { w with moduleScope := scope }
-    abrupt (.returned .undefined)
+    abrupt (.returned (← frame).completion)
 
 def fetch (copyData : CopyData) : Eval Reply := do
   let f ← frame

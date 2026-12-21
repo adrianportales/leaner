@@ -1,7 +1,7 @@
 import Leaner.Source.Heap.Base
 
 /-!
-Stack instructions for strict ECMAScript execution with escaping references.
+Stack instructions for ECMAScript execution with escaping references.
 Every jump target is an instruction index within the current function.
 User calls, accessors and implicit conversions may suspend the current action.
 The caller can inspect the whole resulting store or a projection of a trace.
@@ -53,12 +53,21 @@ inductive Instr where
   | pop
   | read (name : String)
   | typeName (name : String)
+  | globals (lexical functions variables : List String)
+  | openWith
+  | methodName (name : String)
+  | eraseName (name : String)
+  | resolveName (name : String)
+  | loadName (name : String)
+  | storeName (name : String)
+  | stepName (name : String) (increment prefixForm : Bool)
   | reserve (name : String) (writable : Bool)
   | init (name : String)
   | write (name : String)
   | param (index : Nat)
   | rest (index : Nat)
   | actuals
+  | mapped (names : List String)
   | closure (index : Nat)
   | inferName
   | privateName (name : String)
@@ -137,6 +146,8 @@ inductive Instr where
   | resume
   | ret
   | raise
+  | expressionResult
+  | resetResult
   | moduleEnd
   deriving Repr
 
@@ -145,6 +156,7 @@ structure Function where
   form : Form
   arity : Nat
   selfName : Option String := none
+  strict : Bool := true
   /-- Module number, UTF-16 offset and length of the original definition. -/
   source : Option (Nat × Nat × Nat) := none
   body : Array Instr
@@ -175,6 +187,8 @@ structure Program where
   order : List Nat := []
   /-- A single unlinked module with top-level await. -/
   asyncMain : Bool := false
+  /-- Script goal with global bindings and statement completion values. -/
+  script : Bool := false
   deriving Repr
 
 end Leaner.Source.Heap

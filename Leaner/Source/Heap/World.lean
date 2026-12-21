@@ -69,7 +69,7 @@ inductive Handler where
   | enumerate (record : Enumeration)
   | catchAt (pc : Nat) (outer : Lexical) (stack : List Val)
   | finallyAt (pc : Nat) (outer : Lexical) (stack : List Val)
-  | restore (pending : Abrupt)
+  | restore (pending : Abrupt) (completion : Val)
   deriving Repr
 
 inductive ResumeKind where
@@ -87,6 +87,7 @@ inductive DelegateStep where
 
 structure Frame where
   index : Nat := 0
+  completion : Val := .undefined
   pc : Nat := 0
   stack : List Val := []
   scope : Lexical := []

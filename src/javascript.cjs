@@ -59,7 +59,12 @@ function flatten(root) {
     if (node.delegate) out.delegate = true;
     if (node.computed) out.kind = 'ComputedMember';
     if (node.async || node.generator) out.kind = 'AsyncOrGenerator';
-    if (node.directive !== undefined) out.kind = 'Directive';
+    if (node.directive !== undefined) {
+      out.kind = 'Directive';
+      // Acorn supplies the spelling within the quotes. Escaped spellings
+      // such as "use\\x20strict" do not introduce strict code.
+      out.text = node.directive;
+    }
     if (node.kind) out.declaration = node.kind;
     if (node.operator) out.operator = node.operator;
     if (node.type === 'Identifier' || node.type === 'PrivateIdentifier') out.text = node.name;
@@ -94,7 +99,8 @@ function flatten(root) {
 
 const source = fs.readFileSync(0, 'utf8');
 try {
-  const root = acorn.parse(source, { ecmaVersion: 2025, sourceType: 'module', onToken: token });
+  const sourceType = process.argv[3] === 'script' ? 'script' : 'module';
+  const root = acorn.parse(source, { ecmaVersion: 2025, sourceType, onToken: token });
   process.stdout.write(JSON.stringify(flatten(root)));
 } catch (error) {
   if (error instanceof RangeError) {

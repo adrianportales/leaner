@@ -3,8 +3,8 @@ mod verify;
 use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
 use leaner::{
     CompileOptions, Diagnostic, NumberMode, compile, compile_javascript, compile_javascript_heap,
-    compile_javascript_heap_modules, compile_javascript_modules, javascript_certificate,
-    javascript_heap_certificate,
+    compile_javascript_heap_modules, compile_javascript_modules, compile_javascript_script,
+    javascript_certificate, javascript_heap_certificate,
 };
 use same_file::Handle;
 use std::env;
@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-/// Translate one UTF-8 TypeScript or JavaScript module to Lean 4. Use - to read stdin.
+/// Translate a UTF-8 TypeScript module, JavaScript module or script to Lean 4. Use - to read stdin.
 #[derive(Parser)]
 #[command(
     name = "leaner",
@@ -33,6 +33,10 @@ struct Args {
     /// Translate JavaScript with reference identity, lexical closures and a shared heap
     #[arg(long)]
     heap: bool,
+
+    /// Parse an ECMAScript script with a global object and directive prologues (implies --heap)
+    #[arg(long, conflicts_with_all = ["module", "certify"])]
+    script: bool,
 
     /// Supply a dependency by logical ID relative to the entry directory (repeatable)
     #[arg(long, value_name = "ID=FILE", conflicts_with = "certify")]
@@ -201,6 +205,7 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
     }
     let stdin = args.input == "-";
     let javascript = args.certify
+        || args.script
         || args.heap
         || !args.module.is_empty()
         || args.javascript
@@ -230,7 +235,9 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
         namespace: args.namespace,
         numbers: args.numbers,
     };
-    let code = if !args.module.is_empty() {
+    let code = if args.script {
+        compile_javascript_script(&source, &options)
+    } else if !args.module.is_empty() {
         link(&args.module, &source, &options, output, args.heap)
     } else if args.heap && args.certify {
         javascript_heap_certificate(&source, &options)

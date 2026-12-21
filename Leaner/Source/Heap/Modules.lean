@@ -222,6 +222,7 @@ private def requested (file : Nat) (spec opts : Val) : Eval Nat := do
   let text ← toUnits spec
   let json ← wantsJSON opts
   let modules := (← program).modules
+  if modules.isEmpty then fault .typeError
   let some path := resolve (← atIndex modules file).path text | fault .typeError
   ensure (path.endsWith ".json" == json)
   for (m, i) in modules.toList.zipIdx do

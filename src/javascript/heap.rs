@@ -1,4 +1,4 @@
-//! Strict ECMAScript lowering for Leaner.Source.Heap. Control flow uses
+//! ECMAScript lowering for Leaner.Source.Heap. Control flow uses
 //! absolute instruction indices. Every abrupt transfer also knows how many
 //! lexical scopes, iterator records and exception frames it crosses.
 mod certificate;
@@ -23,6 +23,14 @@ struct Job<'a> {
     name: String,
     form: &'static str,
     self_name: Option<&'a str>,
+    strict: bool,
+}
+
+fn strict_directive(body: Node) -> bool {
+    body.list("body")
+        .into_iter()
+        .take_while(|n| n.js_kind() == "Directive")
+        .any(|n| n.text() == "use strict")
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +51,9 @@ struct Control<'a> {
 struct Builder<'a, 'b> {
     jobs: &'b mut Vec<Job<'a>>,
     file: usize,
+    script: bool,
+    strict: bool,
+    completion: bool,
     allow_await: bool,
     uses_await: bool,
     async_generator: bool,
@@ -116,7 +127,7 @@ pub(super) fn export_name(n: Node) -> Result<String> {
 
 fn exports(root: Node) -> Result<Vec<(String, String)>> {
     let mut names = vec![];
-    let mut internal = vec![];
+    let mut internal: Vec<(String, String)> = vec![];
     for s in root.list("body") {
         match s.js_kind() {
             "ExportNamedDeclaration" if !s.has("source") => {
@@ -163,6 +174,8 @@ fn exports(root: Node) -> Result<Vec<(String, String)>> {
             .iter()
             .any(|s| s.js_kind().starts_with("Export"))
     {
+        let mut seen = HashSet::new();
+        internal.retain(|(e, _)| seen.insert(e.clone()));
         Ok(internal)
     } else {
         Ok(names)
@@ -174,6 +187,9 @@ impl<'a, 'b> Builder<'a, 'b> {
         Self {
             jobs,
             file,
+            script: false,
+            strict: true,
+            completion: false,
             allow_await: false,
             uses_await: false,
             async_generator: false,
@@ -257,6 +273,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             name,
             form,
             self_name,
+            strict: self.strict || node.child("body").is_some_and(strict_directive),
         });
         self.emit(format!(".closure {i}"));
         Ok(())
@@ -286,8 +303,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             let (offset, count) = n.span();
             format!("source := some ({}, {offset}, {count}), ", self.file)
         });
+        let mode = if job.strict { "" } else { "strict := false, " };
         format!(
-            "{{ name := {}, form := .{}, arity := {arity}, selfName := {self_name}, {span}body := #[\n    {}] }}",
+            "{{ name := {}, form := .{}, arity := {arity}, selfName := {self_name}, {mode}{span}body := #[\n    {}] }}",
             quote(&job.name),
             job.form,
             ops.join(",\n    ")
@@ -295,7 +313,13 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 }
 
-pub(crate) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> Result<String> {
+pub(crate) fn emit(
+    root: Node,
+    source: &str,
+    namespace: &str,
+    certify: bool,
+    script: bool,
+) -> Result<String> {
     let exports = exports(root)?;
     let proof = if certify {
         Some(certificate::certificate(source).ok_or_else(|| {
@@ -309,7 +333,7 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> 
     };
     // A direct single-file invocation has a fixed logical ID. Import
     // expressions can resolve its own namespace or reject unknown IDs.
-    if root.all().any(|n| n.js_kind() == "ImportExpression") {
+    if !script && root.all().any(|n| n.js_kind() == "ImportExpression") {
         let mut names = Vec::new();
         if root
             .list("body")
@@ -337,26 +361,33 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> 
         name: String::new(),
         form: "module",
         self_name: None,
+        strict: !script || strict_directive(root),
     }];
     let mut bodies = vec![];
     let mut async_main = false;
     while bodies.len() < jobs.len() {
         let job = jobs[bodies.len()].clone();
         let mut builder = Builder::new(&mut jobs, 0);
+        builder.script = script;
+        builder.strict = job.strict;
+        builder.completion = script && bodies.is_empty();
         builder.body(&job)?;
         if bodies.is_empty() {
             async_main = builder.uses_await;
         }
         bodies.push(builder.finish(&job));
     }
-    let identity = format!("-- ECMAScript module SHA-256: {:x}", Sha256::digest(source));
+    let goal = if script { "script" } else { "module" };
+    let identity = format!("-- ECMAScript {goal} SHA-256: {:x}", Sha256::digest(source));
     Ok(assemble(
         namespace,
         &identity,
         &bodies,
         &exports,
         &source_literal(source),
-        if async_main {
+        if script {
+            ", script := true"
+        } else if async_main {
             ", asyncMain := true"
         } else {
             ""
@@ -423,6 +454,7 @@ pub(super) fn linked(
             name: String::new(),
             form: "module",
             self_name: None,
+            strict: true,
         })
         .collect();
     let mut files: Vec<_> = (0..jobs.len()).collect();
