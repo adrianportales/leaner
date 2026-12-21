@@ -74,6 +74,7 @@ def isRegExp (v : Val) : Eval Bool := do
   let .obj id := v | return false
   let hook ← getKey id (← wellKnown "match")
   if hook != .undefined then return hook.truthy
+  if let some (.regexp _) ← getSlot id then return true
   return false
 
 def scalarBuiltin (name : String) (receiver : Val) (args : List Val) (newTarget : Option Val) :

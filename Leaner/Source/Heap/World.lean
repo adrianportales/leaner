@@ -3,6 +3,7 @@ import Leaner.Source.Heap.Cells
 import Leaner.Source.Heap.Object
 import Leaner.Source.Heap.Bytes
 import Leaner.Source.Heap.Collection
+import Leaner.Source.Heap.Regexp.Model
 
 /-!
 A realm records internal slots separately from ordinary properties. Replacing
@@ -30,6 +31,8 @@ inductive Slot where
   | view (buffer : Nat) (view : Bytes.DataView)
   | arrayIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   | stringIterator (rest : Units)
+  | regexp (pattern : Regex.Pattern)
+  | regexpIterator (matcher : Val) (text : Units) (global unicode done running : Bool)
   | collection (brand : String) (table : Table)
   | collectionIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   | arguments
