@@ -112,6 +112,9 @@ impl Scope<'_> {
         } else {
             e.get("left")
         };
+        if let Some(value) = self.typed_assignment(e, target, steps)? {
+            return Ok(value);
+        }
         let name = self.destination(target, steps)?;
         let read = format!("(.read \"{name}\")");
         let mut result = read.clone();
@@ -324,6 +327,12 @@ impl Scope<'_> {
                 format!("(.unary .length {})", self.expr(e.get("object"), steps)?)
             }
             "MemberExpression"
+                if e.get("property").text() == "BYTES_PER_ELEMENT"
+                    && e.get("object").kind() == "Identifier" =>
+            {
+                self.element_size(e)?
+            }
+            "MemberExpression"
                 if e.get("object").kind() == "Identifier"
                     && e.get("object").text() == "Number"
                     && self.intrinsic("Number") =>
@@ -395,7 +404,7 @@ impl Scope<'_> {
         })
     }
 
-    fn binary(
+    pub(super) fn binary(
         &self,
         e: Node,
         token: &str,

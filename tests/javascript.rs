@@ -218,6 +218,15 @@ fn unsupported_object_semantics_never_collapse_to_primitive_bindings() {
         "return JSON.stringify({a:{b:1}});",
         "const Array = 3; return Array.isArray([]);",
         "const Object = {}; return Object.hasOwn({},x);",
+        "const a = new Uint8Array(x); return a[0];",
+        "const a = new Uint8Array(1025); return a[0];",
+        "const a = new Uint8Array(1); const b = a; return b[0];",
+        "const a = new Uint8Array([1]); return a.buffer;",
+        "const a = new Uint8Array([1]); return a[x] = 1;",
+        "const a = new Uint8Array([1]); const Uint8Array = 1; return a[0];",
+        "const Int8Array = 4; return Int8Array.BYTES_PER_ELEMENT;",
+        "const a = new BigUint64Array(1); return a.length = 1;",
+        "const a = new Float32Array(1); return a.set([0]);",
         "for (const y of [ ...x ]) return y;",
     ] {
         let source = format!("export function f(x) {{ {body} }}");

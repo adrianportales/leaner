@@ -797,3 +797,54 @@ test('flat JSON serialization orders keys, resolves duplicates and handles lone 
     ['return JSON.stringify(a); const a = {};'],
   ]);
 });
+
+test('typed arrays separate the expression result from converted storage', async t => {
+  await checkBodies(t, [
+    ['const a=new Uint8Array([x]); return ++a[0] + ":" + a[0];', 255],
+    ['const a=new Uint8Array([x]); return a[0]++ + ":" + a[0];', 255],
+    ['const a=new Int8Array([x]); return (a[0] += 2) + ":" + a[0];', 127],
+    ['const a=new Uint16Array(2); return (a["1"]=x) + ":" + a.join();', -1],
+    ['const a=new Int16Array(1); return (a[0] ||= x) + ":" + a[0];', 32768],
+    ['const a=new Int32Array([1]); return (a[0] &&= x) + ":" + a[0];', '2147483648'],
+    ['const a=new Uint32Array([x]); return a[0] ??= 1n/0n;', -1],
+    ['const a=new Uint8ClampedArray([x,2.5,3.5,-1,Infinity]); return a.join();', NaN],
+    ['const a=new Float32Array([x]); return a.at(-1);', 1.1],
+    ['const a=new Float64Array([x]); return Object.is(a[0],-0);', -0],
+    ['const a=new Float32Array([NaN]); return a.includes(x);', NaN],
+    ['const a=new BigUint64Array([x]); return a[0];', -1n],
+    ['const a=new BigInt64Array(2); return (a[0]=x) + ":" + a.join();', 2n ** 63n],
+    ['const a=new BigUint64Array([x]); return a[0];', '1x'],
+    ['const a=new BigUint64Array([x]); return a[0];', true],
+    ['const a=new BigInt64Array([1]); return a[0];'],
+    ['const a=new Uint8Array([1n,1n/0n]); return a[0];'],
+    ['const a=new Uint8Array(1); return a[4]=x;', 1n],
+    ['const a=new Uint8Array(0); return a[0]=x;', 7],
+    ['const a=new Uint8Array(1); a[-1]=x; return a[0];', 42],
+    ['const a=new Uint8Array(1); a[0.5]=x; return a[0];', 42],
+    ['const a=new Uint8Array(2); let i=0; a[i++] += i; return a.join();'],
+    ['const a=new Uint8Array(3); for(let i=0;i<a.length;i++) a[i]=300+i; return a.join();'],
+    ['const a=new Uint8Array([1,2]); a[0] += (a[0]=9); return a[0];'],
+    ['const a=new Uint8Array([1]); return a[5]++;'],
+    ['const a=new BigInt64Array(); return a[5]++;'],
+    ['const a=new Uint32Array([x,2]); return JSON.stringify(a);', -1],
+    ['const a=new BigUint64Array([x]); return JSON.stringify(a);', 1n],
+    ['const a=new Uint8Array([x]); return Array.isArray(a);', 5],
+    ['const a=new Uint8Array([x]); return ArrayBuffer.isView(a);', 5],
+    ['return ArrayBuffer.isView([1]);'],
+    ['const a=new Uint16Array(3); return a.byteOffset+a.byteLength+a.BYTES_PER_ELEMENT+Uint16Array.BYTES_PER_ELEMENT;'],
+    ['return Object.hasOwn(new Int8Array(0),"length");'],
+    ['return new Uint8Array([x]).at(-1);', 299],
+    ['return new Int32Array([x])[0];', 2 ** 31],
+    ['let total=0; for (const v of new Uint8Array([x,4])) total+=v; return total;', -1],
+    ['const [p,q]=new BigInt64Array([x,3n]); return p+q;', '7'],
+    ['return a[0]=1n/0n; const a=new Int32Array(1);'],
+    ['const a=new Int8Array([a[0]]); return a[0];'],
+    ['switch(x){case 1:const a=new Int8Array([128]); a[0]++; return a[0];}', 1],
+  ]);
+  // Node 22 requires a flag for Float16Array. Check the ties-to-even result
+  // and signed zero directly, even on a reference engine without it.
+  verify(t, translate('export function f(x){return new Float16Array([x])[0];}') + observer +
+    'example : result (Generated.f [' + value(1 + 2 ** -11) + ']) 50 = some ' + returned(1) +
+    ' := by decide +kernel\nexample : result (Generated.f [' + value(-0) + ']) 50 = some ' +
+    returned(-0) + ' := by decide +kernel\n');
+});

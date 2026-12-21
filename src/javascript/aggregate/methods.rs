@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 // OrdinaryOwnPropertyKeys puts canonical array indices first, then
 // non-index strings in creation order. 2^32-1 is not an array index.
-fn index(key: &[u16]) -> u32 {
+pub(super) fn index(key: &[u16]) -> u32 {
     if key.is_empty() || key.len() > 10 || (key.len() > 1 && key[0] == 48) {
         return u32::MAX;
     }
@@ -37,7 +37,7 @@ impl Aggregate<'_> {
     }
 
     fn json(&self) -> String {
-        if self.array {
+        if self.array && self.typed.is_none() {
             return format!("(.jsonArray {})", self.slots());
         }
         let entries = self
@@ -73,7 +73,7 @@ impl Scope<'_> {
                     }
                     return Ok(Some(format!("(.jsonValue {})", self.expr(arg, steps)?)));
                 }
-                ("Array", "isArray") | ("Object", "hasOwn") => {
+                ("Array", "isArray") | ("ArrayBuffer", "isView") | ("Object", "hasOwn") => {
                     let data = match args.first() {
                         Some(&arg) => self.data(arg, steps)?,
                         None => None,
@@ -94,15 +94,14 @@ impl Scope<'_> {
                             steps.push(format!("(.evaluate {value})"));
                         }
                     }
-                    if name == "isArray" {
-                        return Ok(Some(format!(
-                            "(.lit (.bool {}))",
-                            data.is_some_and(|a| a.array)
-                        )));
+                    if name != "hasOwn" {
+                        let matches = data
+                            .is_some_and(|a| a.array && a.typed.is_some() == (name == "isView"));
+                        return Ok(Some(format!("(.lit (.bool {matches}))")));
                     }
                     if let Some(a) = data {
                         let mut keys: Vec<_> = a.fields.iter().map(|f| f.key.as_slice()).collect();
-                        if a.array {
+                        if a.array && a.typed.is_none() {
                             keys.push(&[108, 101, 110, 103, 116, 104]);
                         }
                         return Ok(Some(format!("(.ownKey {keys:?} {key})")));

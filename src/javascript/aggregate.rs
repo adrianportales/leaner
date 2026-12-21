@@ -5,6 +5,7 @@
 use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
 mod methods;
 mod pattern;
+mod typed;
 pub(super) use pattern::bound_names;
 use std::borrow::Cow;
 
@@ -12,12 +13,13 @@ use std::borrow::Cow;
 struct Field<'a> {
     key: Vec<u16>,
     slot: String,
-    init: Node<'a>,
+    init: Option<Node<'a>>,
 }
 
 #[derive(Clone)]
 pub(super) struct Aggregate<'a> {
     array: bool,
+    typed: Option<typed::Kind<'a>>,
     fields: Vec<Field<'a>>,
 }
 
@@ -65,6 +67,11 @@ impl Aggregate<'_> {
         if self.array && is(k, "length") {
             return Ok(format!("(.lit (.number (.ofNat {})))", self.fields.len()));
         }
+        if let Some(kind) = self.typed
+            && let Some(size) = kind.metadata(k, self.fields.len())
+        {
+            return Ok(format!("(.lit (.number (.ofNat {size})))"));
+        }
         // On standard unmodified prototypes numeric keys cannot resolve to
         // an inherited method, including beyond the end of a dense array.
         if !k.is_empty() && k.iter().all(|c| (48..=57).contains(c)) {
@@ -96,14 +103,35 @@ impl Aggregate<'_> {
     }
 
     fn initialize(&self, scope: &Scope, parts: &mut Vec<String>, reserved: bool) -> Result<()> {
+        // Check after lexical declaration collection, including later TDZ shadows.
+        if let Some(kind) = self.typed {
+            kind.require_intrinsic(scope)?;
+        }
         for field in &self.fields {
-            let value = scope.expr(field.init, parts)?;
+            let value = match field.init {
+                Some(node) => scope.expr(node, parts)?,
+                None => self
+                    .typed
+                    .expect("zero-filled typed array")
+                    .zero()
+                    .to_owned(),
+            };
             let slot = &field.slot;
             parts.push(if reserved {
                 format!("(.initialize \"{slot}\" {value})")
             } else {
                 format!("(.declare \"{slot}\" true {value})")
             });
+        }
+        // The complete input literal is evaluated before element conversion.
+        if let Some(kind) = self.typed {
+            for f in self.fields.iter().filter(|f| f.init.is_some()) {
+                let slot = &f.slot;
+                parts.push(format!(
+                    "(.assign \"{slot}\" (.typed .{} (.read \"{slot}\")))",
+                    kind.op
+                ));
+            }
         }
         Ok(())
     }
@@ -175,6 +203,9 @@ impl<'a> Scope<'a> {
     }
 
     fn layout<'b>(&self, init: Node<'b>) -> Result<Aggregate<'b>> {
+        if init.kind() == "NewExpression" {
+            return self.typed_layout(init);
+        }
         let mut fields = Vec::new();
         let array = init.kind() == "ArrayExpression";
         if array {
@@ -182,7 +213,7 @@ impl<'a> Scope<'a> {
                 fields.push(Field {
                     key: digits(i as u64),
                     slot: self.temp(),
-                    init: element,
+                    init: Some(element),
                 });
             }
         } else {
@@ -197,11 +228,15 @@ impl<'a> Scope<'a> {
                 fields.push(Field {
                     key,
                     slot: self.temp(),
-                    init: prop.get("value"),
+                    init: Some(prop.get("value")),
                 });
             }
         }
-        Ok(Aggregate { array, fields })
+        Ok(Aggregate {
+            array,
+            fields,
+            typed: None,
+        })
     }
 
     pub(super) fn aggregate(&self, name: &str) -> Option<&Aggregate<'a>> {
@@ -229,7 +264,10 @@ impl<'a> Scope<'a> {
             self.numeric.insert(self.locals.len());
         }
         if let Some(init) = d.child("init")
-            && matches!(init.kind(), "ArrayExpression" | "ObjectExpression")
+            && matches!(
+                init.kind(),
+                "ArrayExpression" | "ObjectExpression" | "NewExpression"
+            )
         {
             let layout = self.layout(init)?;
             self.aggregates.insert(self.locals.len(), layout);
@@ -288,7 +326,10 @@ impl<'a> Scope<'a> {
                 a.read(e)?
             )));
         }
-        if matches!(obj.kind(), "ObjectExpression" | "ArrayExpression") {
+        if matches!(
+            obj.kind(),
+            "ObjectExpression" | "ArrayExpression" | "NewExpression"
+        ) {
             let a = self.layout(obj)?;
             a.initialize(self, steps, false)?;
             if a.array && dynamic {
@@ -305,6 +346,9 @@ impl<'a> Scope<'a> {
         if matches!(target.kind(), "MemberExpression" | "ComputedMember") {
             let name = target.get("object").identifier()?;
             if let Some(a) = self.aggregate(name) {
+                if a.typed.is_some() {
+                    return Err(unsupported(target));
+                }
                 let slot = a.field(&key(target)?).ok_or_else(|| unsupported(target))?;
                 // Evaluate the member base before the RHS, even for plain '='.
                 steps.push(format!("(.evaluate (.read \"{name}\"))"));
@@ -327,7 +371,7 @@ impl<'a> Scope<'a> {
         steps: &mut Vec<String>,
     ) -> Result<Option<Cow<'b, Aggregate<'b>>>> {
         match e.kind() {
-            "ArrayExpression" | "ObjectExpression" => {
+            "ArrayExpression" | "ObjectExpression" | "NewExpression" => {
                 let layout = self.layout(e)?;
                 layout.initialize(self, steps, false)?;
                 Ok(Some(Cow::Owned(layout)))

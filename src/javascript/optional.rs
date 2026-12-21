@@ -43,13 +43,22 @@ impl Scope<'_> {
         let mut base = rest[0].member.get("object");
         // A known allocation or intrinsic cannot be nullish. Reuse its
         // ordinary access, including evaluation of its TDZ guard.
-        if matches!(base.kind(), "ArrayExpression" | "ObjectExpression")
-            || (base.kind() == "Identifier"
-                && (self.aggregate(base.text()).is_some()
-                    || (matches!(
-                        base.text(),
-                        "Number" | "Math" | "String" | "Object" | "BigInt" | "Array" | "JSON"
-                    ) && self.intrinsic(base.text()))))
+        if matches!(
+            base.kind(),
+            "ArrayExpression" | "ObjectExpression" | "NewExpression"
+        ) || (base.kind() == "Identifier"
+            && (self.aggregate(base.text()).is_some()
+                || (matches!(
+                    base.text(),
+                    "Number"
+                        | "Math"
+                        | "String"
+                        | "Object"
+                        | "BigInt"
+                        | "Array"
+                        | "JSON"
+                        | "ArrayBuffer"
+                ) && self.intrinsic(base.text()))))
         {
             base = rest[0].node();
             rest = &rest[1..];
