@@ -118,6 +118,8 @@ inductive IteratorMode where
 
 inductive IteratorState where
   | suspended (source : Iterator) (mode : IteratorMode) (started : Bool)
+  /-- Remaining (iterable, opening method) pairs and the one active iterator. -/
+  | concat (pending : List (Nat × Nat)) (current : Option Iterator)
   | executing
   | completed
   deriving Repr, DecidableEq

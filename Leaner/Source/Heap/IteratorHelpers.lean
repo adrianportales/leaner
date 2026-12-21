@@ -1,7 +1,7 @@
 import Leaner.Source.Heap.Realm
 
 /-!
-Synchronous iterator helpers, ECMA-262 2025 §§27.1.2–27.1.4.
+Synchronous iterator helpers, ECMA-262 2026 §§27.1.2–27.1.4.
 The helper slot records exactly what a suspended generator will need at
 its next yield. The source's next method is captured once. Its return
 method is looked up at close time, including on early validation errors.
@@ -34,7 +34,7 @@ def setup : Realm.Setup Unit := do
   let ctor ← Realm.native "Iterator" "Iterator" 0 true
   Realm.global "Iterator" (.obj ctor)
   Realm.value ctor "prototype" (.obj proto) false false
-  Realm.methods "Iterator" [("from", 1)]
+  Realm.methods "Iterator" [("from", 1), ("concat", 0)]
   Realm.getter "Iterator.prototype" "constructor" true
   Realm.methods "Iterator.prototype" (rows.map fun (key, n, _) => (key, n))
   let read ← Realm.native "Iterator.prototype.get @@toStringTag" "get [Symbol.toStringTag]" 0
@@ -159,12 +159,53 @@ private def finish (it : Iterator) (mode : IteratorMode) : Eval Yield := do
   it.close
   return none
 
+/-- Get each @@iterator method at construction. Open the corresponding
+iterator only when all earlier inputs have finished. -/
+private def concat (args : List Val) : Eval Val := do
+  let mut pending := []
+  for item in args do
+    let id ← requireObject item
+    let some method ← getMethod item (← wellKnown "iterator") | fault .typeError
+    pending := (id, method) :: pending
+  return .obj (← make "IteratorHelper" (some (.iteratorHelper (.concat pending.reverse none))))
+
+private abbrev Iteration := Option (Val × IteratorState)
+
+private def nextConcat (pending : List (Nat × Nat)) (current : Option Iterator)
+    (closing : Bool) : Eval Iteration := do
+  if closing then
+    if let some it := current then it.close
+    return none
+  if let some it := current then
+    if let some value ← it.step then return some (value, .concat pending current)
+  let mut todo := pending
+  for _ in steps pending.length do
+    let (id, method) :: rest := todo | block "invalid concat iterator"
+    let it ← iteratorFrom (.obj id) (.obj method)
+    if let some value ← it.step then return some (value, .concat rest (some it))
+    todo := rest
+  return none
+
+private def segment (id : Nat) (action : Eval Iteration) : Eval Val := do
+  putSlot id (.iteratorHelper .executing)
+  let result ← try action catch e =>
+    putSlot id (.iteratorHelper .completed)
+    throw e
+  match result with
+  | none =>
+    putSlot id (.iteratorHelper .completed)
+    iteratorResult .undefined true
+  | some (x, next) =>
+    putSlot id (.iteratorHelper next)
+    iteratorResult x false
+
 private def resume (receiver : Val) (closing : Bool) : Eval Val := do
   let id ← requireObject receiver
   let some (.iteratorHelper state) ← getSlot id | fault .typeError
   match state with
   | .executing => fault .typeError
   | .completed => iteratorResult .undefined true
+  | .concat pending current => segment id (nextConcat pending current closing)
   | .suspended it mode started =>
     -- An initial return completes *before* looking up the source's
     -- return method. A return from a yield is executing during close.
@@ -172,19 +213,9 @@ private def resume (receiver : Val) (closing : Bool) : Eval Val := do
       putSlot id (.iteratorHelper .completed)
       it.close
       return ← iteratorResult .undefined true
-    putSlot id (.iteratorHelper .executing)
-    let result ← try
-        if closing then finish it mode else advance it mode
-      catch e =>
-        putSlot id (.iteratorHelper .completed)
-        throw e
-    match result with
-    | none =>
-      putSlot id (.iteratorHelper .completed)
-      iteratorResult .undefined true
-    | some (x, next) =>
-      putSlot id (.iteratorHelper (.suspended it next true))
-      iteratorResult x false
+    segment id do
+      let result ← if closing then finish it mode else advance it mode
+      return result.map fun (x, next) => (x, .suspended it next true)
 
 /-! Eager consumers and prototype dispatch -/
 
@@ -246,6 +277,7 @@ def run : Native := fun name receiver args newTarget => do
   if newTarget.isSome then fault .typeError
   match name with
   | "Iterator.from" => fromValue (arg args)
+  | "Iterator.concat" => concat args
   | "Iterator.prototype.@@iterator" => return receiver
   | "Iterator.prototype.get constructor" => return .obj (← getIntrinsic "Iterator")
   | "Iterator.prototype.get @@toStringTag" => return .str "Iterator"
@@ -329,6 +361,26 @@ theorem close_before_start (id : Nat) (it : Iterator) (mode : IteratorMode) (c :
   simp only [resume, requireObject, getSlot, world, Bind.bind, Pure.pure,
     instMonadEval, Progress.bind, h]
   exact ⟨_, rfl⟩
+
+theorem concat_close (id : Nat) (pending : List (Nat × Nat)) (it : Iterator) (c : Context)
+    (h : c.world.slot id = some (.iteratorHelper (.concat pending (some it)))) :
+    ∃ k, run "IteratorHelper.prototype.return" (.obj id) [] none c =
+      .suspend (.get it.id (.name "return") (.obj it.id))
+        { c with world := c.world.update id (.iteratorHelper .executing) } k := by
+  change ∃ k, resume (.obj id) true c = _
+  simp only [resume, requireObject, getSlot, world, Bind.bind, Pure.pure,
+    instMonadEval, Progress.bind, h]
+  exact ⟨_, rfl⟩
+
+theorem concat_unopened (id : Nat) (pending : List (Nat × Nat)) (c : Context)
+    (h : c.world.slot id = some (.iteratorHelper (.concat pending none))) :
+    run "IteratorHelper.prototype.return" (.obj id) [] none c =
+      iteratorResult .undefined true { c with world :=
+        (c.world.update id (.iteratorHelper .executing)).update id (.iteratorHelper .completed) } := by
+  change resume (.obj id) true c = _
+  simp only [resume, requireObject, getSlot, world, Bind.bind, Pure.pure,
+    instMonadEval, Progress.bind, h]
+  rfl
 
 theorem close_nested (id : Nat) (it inner : Iterator) (fn : Val) (index : Nat)
     (a b c : Context) (x y : Val)

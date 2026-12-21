@@ -1528,3 +1528,25 @@ checkHeap('heap ES2026 precise sums round once and consume the complete iterator
   ["let log='';const it={[Symbol.iterator](){return this},next(){throw 3},return(){log+='r'}};try{Math.sumPrecise(it)}catch(e){return log+e}", "3"],
   ["return Math.sumPrecise.name+Math.sumPrecise.length+Object.keys(Math).includes('sumPrecise')", "sumPrecise1false"],
 ]);
+
+checkHeap('heap ES2026 Iterator.concat captures methods and closes only an open source', [
+  ["return Iterator.concat().toArray().length", 0],
+  ["return Iterator.concat([],new Set([1,2]),[],[3]).toArray().join()", "1,2,3"],
+  ["return Iterator.concat('ab').toArray()", {"throws":"TypeError"}],
+  ["return Iterator.concat(new String('ab')).toArray().join()", "a,b"],
+  ["return Iterator.concat([1],{})", {"throws":"TypeError"}],
+  ["return Iterator.concat({[Symbol.iterator]:1})", {"throws":"TypeError"}],
+  ["let log='';let obj=k=>({get [Symbol.iterator](){log+='g'+k;return function(){log+='o'+k;return [k].values()}}});let it=Iterator.concat(obj(1),obj(2));log+='s';let a=it.next().value;log+=a;let b=it.next().value;log+=b;return log", "g1g2so11o22"],
+  ["let log='';const it=Iterator.concat({[Symbol.iterator](){log+='open';return [1].values()}});log+=it.next().value;return log", "1"],
+  ["let o={[Symbol.iterator](){return [2].values()}};let it=Iterator.concat([1],o);o[Symbol.iterator]=null;return it.toArray().join()", "1,2"],
+  ["let calls=0,o={[Symbol.iterator](){calls++;return [3].values()}};let it=Iterator.concat(o);let x=it.return(4);return x.done&&x.value===undefined&&it.next().done&&!calls", true],
+  ["let s='';function* g(n){s+=n;try{yield n}finally{s+='c'}}let it=Iterator.concat(g(1),g(2));it.next();it.return();it.return();return s", "1c"],
+  ["let s='';const a={[Symbol.iterator](){return this},next(){throw 7},return(){s+='r';return {}}};const it=Iterator.concat(a);try{it.next()}catch(e){return s+e+it.next().done}", "7true"],
+  ["let it;const x={[Symbol.iterator](){it.next()}};it=Iterator.concat(x);try{it.next()}catch(e){return e.name+it.next().done}", "TypeErrortrue"],
+  ["let it;const x={[Symbol.iterator](){return this},next(){return {value:4}},return(){it.next()}};it=Iterator.concat(x);it.next();try{it.return()}catch(e){return e.name+it.next().done}", "TypeErrortrue"],
+  ["let out=Iterator.concat([1,2],[3,4]).map(x=>x+1).take(3);return out.toArray().join()", "2,3,4"],
+  ["let it=Iterator.concat([1]);return Object.getPrototypeOf(it)===Object.getPrototypeOf([].values().take(0))&&it[Symbol.iterator]()===it&&Object.prototype.toString.call(it)==='[object Iterator Helper]'", true],
+  ["return Iterator.concat.name+Iterator.concat.length+Object.keys(Iterator).includes('concat')", "concat0false"],
+  ["const i=Iterator.concat({[Symbol.iterator](){return 1}});return i.next()", {"throws":"TypeError"}],
+  ["const i=Iterator.concat({[Symbol.iterator](){return this},next(){return {value:1}},return(){return 1}});i.next();return i.return()", {"throws":"TypeError"}],
+]);
