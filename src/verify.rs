@@ -23,6 +23,8 @@ const LOCAL: &[(&str, &str)] = modules![
     "Source/Machine",
     "Source/Value",
     "Source/Env",
+    "Source/NumberText",
+    "Source/StringNumeric",
     "Source/Operators",
     "Source/Local",
 ];

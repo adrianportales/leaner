@@ -363,6 +363,66 @@ impl<'a> Scope<'a> {
         Ok((name, value))
     }
 
+    fn intrinsic(&self, name: &str) -> bool {
+        !self.locals.contains(&name) && !self.globals.contains(name)
+    }
+
+    fn call(&self, e: Node) -> Result<String> {
+        let callee = e.get("callee");
+        let args = e.list("arguments");
+        let op = match callee.kind() {
+            "Identifier" if self.intrinsic(callee.text()) => match callee.text() {
+                "String" if args.is_empty() => return Ok("(.lit (.string []))".into()),
+                "Number" if args.is_empty() => return Ok("(.lit (.number .zero))".into()),
+                "String" => "toString",
+                "Boolean" => "boolean",
+                "Number" => "number",
+                "BigInt" => "bigint",
+                _ => return Err(unsupported(e)),
+            },
+            "MemberExpression" => {
+                let name = callee.get("object").identifier()?;
+                if !self.intrinsic(name) {
+                    return Err(unsupported(e));
+                }
+                match (name, callee.get("property").identifier()?) {
+                    ("Number", "isFinite") => "isFinite",
+                    ("Number", "isNaN") => "isNaN",
+                    ("Number", "isInteger") => "isInteger",
+                    ("Number", "isSafeInteger") => "isSafeInteger",
+                    ("Object", "is") if args.len() == 2 => {
+                        return Ok(format!(
+                            "(.sameValue {} {})",
+                            self.expr(args[0])?,
+                            self.expr(args[1])?
+                        ));
+                    }
+                    _ => return Err(unsupported(e)),
+                }
+            }
+            _ => return Err(unsupported(e)),
+        };
+        let arg = match args.as_slice() {
+            [] => UNDEFINED.into(),
+            [a] => self.expr(*a)?,
+            _ => return Err(unsupported(e)),
+        };
+        Ok(format!("(.unary .{op} {arg})"))
+    }
+
+    fn template(&self, e: Node) -> Result<String> {
+        let chunks = e.list("quasis");
+        let mut result = format!("(.lit (.string {:?}))", chunks[0].units());
+        for (expr, chunk) in e.list("expressions").into_iter().zip(&chunks[1..]) {
+            result = format!(
+                "(.bin .add (.bin .add {result} {}) (.lit (.string {:?})))",
+                self.expr(expr)?,
+                chunk.units()
+            );
+        }
+        Ok(result)
+    }
+
     fn expr(&self, e: Node) -> Result<String> {
         Ok(match e.kind() {
             "Identifier" => {
@@ -384,12 +444,23 @@ impl<'a> Scope<'a> {
                     }
                 }
             }
+            "CallExpression" => self.call(e)?,
+            "TemplateLiteral" => self.template(e)?,
+            "string" => format!("(.lit (.string {:?}))", e.units()),
+            "ComputedMember" if e.has("property") && e.get("property").kind() == "number" => {
+                let index = e.get("property").constant().ok_or_else(|| unsupported(e))? as u64;
+                format!("(.unary (.index {index}) {})", self.expr(e.get("object"))?)
+            }
             "MemberExpression"
-                if !e.has("computed")
-                    && e.get("object").kind() == "Identifier"
+                if e.get("property").text() == "length"
+                    && e.get("property").kind() == "Identifier" =>
+            {
+                format!("(.unary .length {})", self.expr(e.get("object"))?)
+            }
+            "MemberExpression"
+                if e.get("object").kind() == "Identifier"
                     && e.get("object").text() == "Number"
-                    && !self.locals.contains(&"Number")
-                    && !self.globals.contains("Number") =>
+                    && self.intrinsic("Number") =>
             {
                 let word = match e.get("property").identifier()? {
                     "MAX_VALUE" => "7fefffffffffffff",
@@ -421,6 +492,7 @@ impl<'a> Scope<'a> {
                     "-" => "unary .minus",
                     "~" => "unary .bitNot",
                     "void" => "unary .voidOp",
+                    "typeof" => "unary .typeOf",
                     _ => return Err(unsupported(e)),
                 };
                 format!("(.{op} {})", self.expr(e.get("argument"))?)

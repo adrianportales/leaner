@@ -14,6 +14,10 @@ function index(node, depth) {
 
 // Reuse the flat syntax transport. Keep Number bits even for literal overflow,
 // and convert BigInt literals directly to decimal without passing through Number.
+function units(s) {
+  return Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
+}
+
 function flatten(root) {
   index(root, 0);
   while (stack.length) {
@@ -33,10 +37,18 @@ function flatten(root) {
     if (node.kind) out.declaration = node.kind;
     if (node.operator) out.operator = node.operator;
     if (node.type === 'Identifier') out.text = node.name;
-    if (node.type === 'Literal') {
+    if (node.type === 'TemplateElement' && node.value.cooked != null) {
+      out.units = units(node.value.cooked);
+    }
+    if (node.regex) {
+      out.kind = 'RegExp';
+    } else if (node.type === 'Literal') {
       const value = node.value;
       out.kind = value === null ? 'null' : typeof value;
-      if (typeof value === 'number') {
+      if (typeof value === 'string') {
+        out.units = units(value);
+      } else if (typeof value === 'number') {
+        if (Number.isSafeInteger(value) && value >= 0) out.constant = value;
         const bytes = Buffer.alloc(8);
         bytes.writeDoubleBE(value);
         out.text = bytes.toString('hex');

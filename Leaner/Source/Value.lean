@@ -11,6 +11,8 @@ inductive Value where
   | bool (b : Bool)
   | bigint (i : Int)
   | number (x : JS.Number)
+  /-- ECMAScript strings can contain isolated surrogate code units. -/
+  | string (units : List UInt16)
   deriving Repr, DecidableEq
 
 /-- Observe exception kinds without allocating Error objects. -/
@@ -18,6 +20,7 @@ inductive Fault where
   | referenceError
   | typeError
   | rangeError
+  | syntaxError
   deriving Repr, DecidableEq
 
 def Value.nullish : Value → Bool
@@ -29,6 +32,7 @@ def Value.truthy : Value → Bool
   | .bool b => b
   | .bigint i => decide (i ≠ 0)
   | .number x => !x.isNaN && !x.isZero
+  | .string s => !s.isEmpty
 
 namespace BigInt
 

@@ -19,6 +19,7 @@ pub(crate) struct Syntax {
     pub depth: usize,
     children: HashMap<String, Child>,
     text: String,
+    units: Vec<u16>,
     invalid_unicode: bool,
     declaration: String,
     operator: String,
@@ -77,6 +78,10 @@ impl<'a> Node<'a> {
 
     pub fn text(self) -> &'a str {
         &self.data.text
+    }
+
+    pub fn units(self) -> &'a [u16] {
+        &self.data.units
     }
 
     pub fn invalid_unicode(self) -> bool {

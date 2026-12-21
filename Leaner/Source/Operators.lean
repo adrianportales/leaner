@@ -1,11 +1,15 @@
 import Leaner.Source.Value
+import Leaner.Source.NumberText
+import Leaner.Source.StringNumeric
 
-/-! Operators on the primitive fragment. No operand can invoke user
-code or select string concatenation. Operand evaluation belongs to the caller. -/
+/-! Operators on the primitive fragment. Operands cannot invoke user code. Operand evaluation belongs to the caller. -/
 namespace Leaner.Source
 
 inductive UnaryOp where
   | plus | minus | bitNot | inc | dec | voidOp
+  | length | index (i : Nat)
+  | typeOf | toString | number | bigint | boolean
+  | isNaN | isFinite | isInteger | isSafeInteger
   deriving Repr, DecidableEq
 
 inductive BinOp where
@@ -28,25 +32,83 @@ private def toNumeric : Value → Numeric
   | .bool b => .number (if b then JS.Number.ofNat 1 else JS.Number.zero)
   | .bigint i => .bigint i
   | .number x => .number x
+  | .string s => .number (StringNumeric.toNumber s)
 
-/-- ECMA-262 §7.2.13 on primitive values without strings or symbols.
+/-- ECMA-262 §7.2.13 on primitive values without symbols.
 Null and undefined form a distinct equivalence class. Compare mixed
 numeric operands exactly, including fractional Numbers and both zeros. -/
 def Value.looseEq (l r : Value) : Bool :=
   if l.nullish || r.nullish then l.nullish && r.nullish
   else
-    match toNumeric l, toNumeric r with
-    | .number x, .number y => x.strictEq y
-    | .bigint x, .bigint y => decide (x = y)
-    | .number (.finite s m), .bigint i | .bigint i, .number (.finite s m) =>
-      decide (JS.Number.signed s (JS.Number.units m.val) = i * (JS.Number.scale : Int))
-    | _, _ => false
+    match l, r with
+    | .string x, .string y => decide (x = y)
+    | .bigint i, .string s | .string s, .bigint i => StringNumeric.toBigInt s == some i
+    | _, _ =>
+      match toNumeric l, toNumeric r with
+      | .number x, .number y => x.strictEq y
+      | .bigint x, .bigint y => decide (x = y)
+      | .number (.finite s m), .bigint i | .bigint i, .number (.finite s m) =>
+        decide (JS.Number.signed s (JS.Number.units m.val) = i * (JS.Number.scale : Int))
+      | _, _ => false
+
+/-- All non-string primitives have ASCII spellings. -/
+private def ascii (s : String) : List UInt16 := s.toList.map (fun c => c.toNat.toUInt16)
+
+def Value.text : Value → List UInt16
+  | .undefined => ascii "undefined"
+  | .null => ascii "null"
+  | .bool b => ascii (toString b)
+  | .number x => ascii (NumberText.render x)
+  | .bigint i => ascii (toString i)
+  | .string s => s
+
+def Value.typeName : Value → String
+  | .undefined => "undefined"
+  | .null => "object"
+  | .bool _ => "boolean"
+  | .number _ => "number"
+  | .bigint _ => "bigint"
+  | .string _ => "string"
+
+private def asBigInt : Value → Except Fault Value
+  | .string s =>
+    match StringNumeric.toBigInt s with
+    | some i => .ok (.bigint i)
+    | none => .error .syntaxError
+  | .bool b => .ok (.bigint (if b then 1 else 0))
+  | .number n => if n.isInteger then .ok (.bigint n.truncInt) else .error .rangeError
+  | .bigint i => .ok (.bigint i)
+  | _ => .error .typeError
+
+private def numberTest (p : JS.Number → Bool) : Value → Except Fault Value
+  | .number n => .ok (.bool (p n))
+  | _ => .ok (.bool false)
 
 /-- The update operators compute the new value only. The surrounding
 assignment writes it back when the old result is discarded. Unary plus
 uses ToNumber, so applying it to a BigInt throws. -/
 def unary (op : UnaryOp) (x : Value) : Except Fault Value :=
   match op, toNumeric x with
+  | .length, _ =>
+    match x with
+    | .null | .undefined => .error .typeError
+    | .string s => .ok (.number (.ofNat s.length))
+    | _ => .ok .undefined
+  | .index i, _ =>
+    match x with
+    | .null | .undefined => .error .typeError
+    | .string s => .ok ((s[i]?.map (fun c => Value.string [c])).getD .undefined)
+    | _ => .ok .undefined
+  | .typeOf, _ => .ok (.string (ascii x.typeName))
+  | .toString, _ => .ok (.string x.text)
+  | .boolean, _ => .ok (.bool x.truthy)
+  | .number, .number n => .ok (.number n)
+  | .number, .bigint i => .ok (.number (.ofInt i))
+  | .bigint, _ => asBigInt x
+  | .isNaN, _ => numberTest JS.Number.isNaN x
+  | .isFinite, _ => numberTest JS.Number.isFinite x
+  | .isInteger, _ => numberTest JS.Number.isInteger x
+  | .isSafeInteger, _ => numberTest JS.Number.isSafeInteger x
   | .voidOp, _ => .ok .undefined
   | .plus, .number n => .ok (.number n)
   | .plus, .bigint _ => .error .typeError
@@ -145,15 +207,28 @@ private def bitwise (num : JS.Number → JS.Number → JS.Number) (big : Int →
   | .bigint x, .bigint y => .ok (.bigint (big x y))
   | _, _ => .error .typeError
 
+/-- Lexicographic order is by unsigned UTF-16 units. BigInt/String
+comparisons parse an integer directly and may be unordered. -/
+private def isLess : Value → Value → Option Bool
+  | .string s, .string t => some (decide (s < t))
+  | .bigint i, .string s => (StringNumeric.toBigInt s).map (fun j => decide (i < j))
+  | .string s, .bigint i => (StringNumeric.toBigInt s).map (fun j => decide (j < i))
+  | l, r => less (toNumeric l) (toNumeric r)
+
+private def addValues (l r : Value) : Except Fault Value :=
+  match l, r with
+  | .string _, _ | _, .string _ => .ok (.string (l.text ++ r.text))
+  | _, _ => arithmetic .add (toNumeric l) (toNumeric r)
+
 def binary (op : BinOp) (l r : Value) : Except Fault Value :=
   match op with
   | .strictEq => .ok (.bool (l.strictEq r))
   | .eq => .ok (.bool (l.looseEq r))
-  | .lt => .ok (.bool ((less (toNumeric l) (toNumeric r)) == some true))
-  | .le => .ok (.bool ((less (toNumeric r) (toNumeric l)) == some false))
-  | .gt => .ok (.bool ((less (toNumeric r) (toNumeric l)) == some true))
-  | .ge => .ok (.bool ((less (toNumeric l) (toNumeric r)) == some false))
-  | .add => arithmetic .add (toNumeric l) (toNumeric r)
+  | .lt => .ok (.bool ((isLess l r) == some true))
+  | .le => .ok (.bool ((isLess r l) == some false))
+  | .gt => .ok (.bool ((isLess r l) == some true))
+  | .ge => .ok (.bool ((isLess l r) == some false))
+  | .add => addValues l r
   | .sub => arithmetic .sub (toNumeric l) (toNumeric r)
   | .mul => arithmetic .mul (toNumeric l) (toNumeric r)
   | .div => arithmetic .div (toNumeric l) (toNumeric r)
@@ -220,7 +295,7 @@ theorem mixed_compare_finite (s : Bool) (m : Fin 0x7ff0000000000000) (i : Int) :
     (binary .le n (.bigint i) = .ok (.bool true) ↔ x ≤ y) ∧
     (binary .lt (.bigint i) n = .ok (.bool true) ↔ y < x) ∧
     (binary .le (.bigint i) n = .ok (.bool true) ↔ y ≤ x) := by
-  simp [binary, toNumeric, less]
+  simp [binary, isLess, toNumeric, less]
 
 /-- The runtime's mixed ordering agrees with IsLessThan in either direction,
 including the unordered case consumed by the non-strict operators. -/
@@ -239,7 +314,7 @@ theorem mixed_order_agrees (x : JS.Number) (i : Int) :
       binary .le _ _ = .ok (.bool (decide (a ≤ b))) ∧
       binary .lt _ _ = .ok (.bool (decide (b < a))) ∧
       binary .le _ _ = .ok (.bool (decide (b ≤ a)))
-    simp [binary, toNumeric, less, a, b]
+    simp [binary, isLess, toNumeric, less, a, b]
     constructor <;> apply Bool.eq_iff_iff.mpr <;> simp
 
 -- 2⁵³ and 2⁵³ + 1 would coincide if both were rounded to Number.
@@ -286,5 +361,17 @@ example : binary .ushr (.number (.ofInt (-1))) (.number (.ofInt 33)) =
 example : binary .bitOr (.bigint (-2)) (.bool true) = .error .typeError := by rfl
 example : binary .bitOr (.bigint (-2)) (.bigint 5) = .ok (.bigint (-1)) := by rfl
 example : binary .bitOr (.bigint (2^80)) (.bigint 1) = .ok (.bigint (2^80 + 1)) := by rfl
+
+theorem string_concat (s : List UInt16) (v : Value) :
+    binary .add (.string s) v = .ok (.string (s ++ v.text)) := by cases v <;> rfl
+
+theorem bigint_string_eq (x : Int) (s : List UInt16) :
+    (.bigint x : Value).looseEq (.string s) = (StringNumeric.toBigInt s == some x) := rfl
+
+example : binary .lt (.string [0xd800, 0xdc00]) (.string [0xe000]) = .ok (.bool true) := rfl
+example : binary .le (.string [49, 46, 53]) (.bigint 2) = .ok (.bool false) := rfl
+example : unary (.index 1) (.string [0xd800, 0xdc00]) = .ok (.string [0xdc00]) := rfl
+example : unary .bigint (.string [45, 48, 120, 49]) = .error .syntaxError := rfl
+example : unary .plus (.string [45, 48]) = .ok (.number .negZero) := rfl
 
 end Leaner.Source

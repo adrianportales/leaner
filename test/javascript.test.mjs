@@ -12,6 +12,10 @@ function value(v) {
   if (v === null) return '.null';
   if (typeof v === 'boolean') return '(.bool ' + v + ')';
   if (typeof v === 'bigint') return '(.bigint (' + v + '))';
+  if (typeof v === 'string') {
+    const units = Array.from({ length: v.length }, (_, i) => v.charCodeAt(i));
+    return '(.string [' + units + '])';
+  }
   assert.equal(typeof v, 'number');
   const word = Buffer.alloc(8);
   word.writeDoubleBE(v);
@@ -60,6 +64,33 @@ test('generated strict functions match Node returns, faults and binding rules', 
     ['return 2n ** -1n;'],
     ['return -1e-999;'],
     ['return null;'],
+    ['return "🚀".length;'],
+    ['return "\\ud800" + x;', '\udfff'],
+    ['return x[1];', '🚀'],
+    ['return x[2];', '🚀'],
+    ['return x.length;', undefined],
+    ['return x < "\\ue000";', '🚀'],
+    ['return x <= "1.5";', 1n],
+    ['return x == "0x10";', 16n],
+    ['return x == "01";', '1'],
+    ['return x - "0x10";', '3e1'],
+    ['return +x;', '\ufeff-0\u2028'],
+    ['return Number(x);', 9007199254740993n],
+    ['return BigInt(x);', '  -9876543211234567890 '],
+    ['return BigInt(x);', '1.0'],
+    ['return BigInt(x);', 0.5],
+    ['return BigInt(x);', null],
+    ['return Number.isNaN(x);', 'NaN'],
+    ['return Number.isSafeInteger(x);', 2 ** 53],
+    ['return Object.is(+x, -0);', '-0'],
+    ['return Object.is(x, NaN);', NaN],
+    ['return typeof x;', null],
+    ['return Boolean(x);', ''],
+    ['return String(x);', 1e-7],
+    ['return String(x);', Number.MIN_VALUE],
+    ['return "value:" + x;', 1e21],
+    ['return "value:" + x;', -0],
+    ['return `item=${x} (${typeof x})`;', -10000000000000000001n],
     ['let undefined = x; return undefined;', 123n],
   ];
   const source = fixtures.map(([body], i) => 'export function f' + i + '(x) {' + body + '}').join('\n');
@@ -70,7 +101,7 @@ test('generated strict functions match Node returns, faults and binding rules', 
     let expected;
     try { expected = returned(module[f](...args)); }
     catch (e) {
-      assert.ok([RangeError, ReferenceError, TypeError].includes(e.constructor), e);
+      assert.ok([RangeError, ReferenceError, TypeError, SyntaxError].includes(e.constructor), e);
       expected = '(.threw .' + e.name[0].toLowerCase() + e.name.slice(1) + ')';
     }
     code += 'example : result (Generated.' + f + ' [' + args.map(value) +
