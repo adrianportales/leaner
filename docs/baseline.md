@@ -1,9 +1,10 @@
 # Reproduce and inspect the M0 baseline
 
-This is a compatibility check on the existing compiler. A successful report
-establishes that the selected regression checks and generated-definition proofs
-passed for the recorded inputs. The [first claim](../tests/claims/claim.json)
-still lacks a proof that emitted JavaScript and Lean agree.
+A successful report records the selected regression checks, generated-definition
+proofs and [JavaScript certificate replay](javascript.md) for the captured inputs.
+The [first TypeScript claim](../tests/claims/claim.json) remains distinct from
+the checked JavaScript examples. The report supplies no general preservation
+or engine-conformance guarantee.
 
 ## Run
 
@@ -28,7 +29,10 @@ Each invocation copies Git-tracked working files into an empty directory with a
 non-ASCII name. It checks the TypeScript package entry, compiler and five adapter
 libraries before copying the installation. Set `LEANER_TYPESCRIPT` to an absolute
 package directory to test a specific installation. The worker supplies that
-checked copy to both Rust and Node. The build may populate Cargo's shared cache.
+checked copy to both Rust and Node. It also checks Acorn 8.15.0's package
+metadata and parser before and after copying the package. Set `LEANER_ACORN`
+to an absolute package directory to select that installation.
+The build may populate Cargo's shared cache.
 No pre-existing Cargo targets or Lake outputs are copied. Keep the checkout
 unchanged during capture.
 
@@ -125,11 +129,12 @@ incomplete check and say nothing about program termination.
 | Rust | Cargo tests the library and debug CLI. [Installation parity](../tests/installation.rs) compares the library to the installed release under aligned options, including Unicode paths and JSON diagnostic positions. Ordinary `cargo test` relocates the debug CLI unless an installed path is supplied. |
 | Node | The debug CLI runs the [compatibility fixtures](../test/support.mjs). Each trace records arguments, stdin and stdout digests, exit status and diagnostic codes with one-based UTF-16 positions. File-backed cases also have assertions in their test sources. Test inputs and reviewed expectations are distinct from observed runs. |
 | Examples | The installed release runs from an unrelated directory with explicit checker and Lean paths. `--verify --check` verifies Quota, Numbers and VS Code and compares exact bytes with checked-in files. The verifier embeds Binary64, Arithmetic, Bitwise and Number. |
+| JavaScript | The installed CLI runs `--certify --check` on Same in an unrelated directory. Lake builds JavaScriptProofs. The runner checks the [audit](../test/javascript-audit.lean), the [fixed comparison inventory](../test/baseline/javascript.json) and command output digests. The comparison across runs also includes generated Lean bytes by digest. |
 | Proofs | Lake builds the consuming projects. The [proof audit](../test/proofs/README.md) rebuilds in isolation, compares compiled modules and checks each requested proposition and axiom closure. The runner and comparator check each report against the expected roots, assumptions count, trust policy and audit output digest. |
 | External cases | `node test/corpus/inventory.mjs` lists missing variants. With a [separate cache](../test/corpus/README.md), `node test/corpus/verify-cache.mjs target/corpus-cache` checks the 24 pinned files without executing them. The 15 upstream variants remain blocked. |
 
 In ordinary `npm test` without Lean, the runtime build and Lean-dependent checks
-in claims, CLI verification, differential, enum, number-bitwise, number-compiler,
+in claims, CLI verification, differential, enum, javascript, number-bitwise, number-compiler,
 number-differential, proof-audit, proofs, quota, snapshot-lean and vscode can be skipped.
 The strict baseline sets `LEANER_REQUIRE_LEAN=1` and rejects any skip, empty
 selection, ignored test or missing required fixture suite.

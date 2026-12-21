@@ -1,4 +1,6 @@
-# Semantic contract
+# TypeScript semantic contract
+
+This page describes the typed TypeScript compiler. The [JavaScript guide](javascript.md) covers the separate execution model and byte certificates.
 
 The intended correspondence is between the result of calling a supported TypeScript function in a successfully initialized ES2022 module and the value of its generated Lean definition on related inputs. The observation is a returned value. Time, memory, allocation, stack depth, object identity, debug metadata and runtime resource limits are outside this model.
 

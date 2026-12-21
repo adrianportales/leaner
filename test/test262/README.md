@@ -12,7 +12,7 @@ The [snapshot](bigint.json) preserves source spelling, operand order,
 duplicate checks and the expected result. An assertion's ID is its path
 and one-based position in that file.
 
-| Operation | Value results on all three paths | Expected RangeErrors on Node and the machine |
+| Operation | Values on Node, machine and both front ends | RangeErrors on Node, machine and JavaScript front end |
 | --- | ---: | ---: |
 | Addition | 306 | 0 |
 | Subtraction | 289 | 0 |
@@ -26,11 +26,14 @@ and one-based position in that file.
 Node evaluates the pinned expressions. The [local machine](../../Leaner/Source/Local.lean)
 must finish with one return or the specified exception. The adapter encodes
 Numbers by binary64 bits and reverses literal operands for `>` and `>=`.
-Leaner translates the value expressions as TypeScript constants. Both Lean
-paths run in the evaluator and check each batch against Test262 in the kernel.
-They share Lean integer operations and binary64 representation.
+The TypeScript front end translates the value expressions as constants.
+The [JavaScript front end](../../docs/javascript.md) translates all 1,450
+cases as strict functions, including all 12 expected RangeErrors.
+The evaluator runs the selected batches and the Lean kernel checks them
+against the pinned expectations.
+The Lean paths share the same integer operations and binary64 representation.
 
-Leaner rejects each of the 12 throwing expressions before generating code.
+The TypeScript front end rejects each of the 12 throwing expressions before generating code.
 The [pure subset](../../docs/semantics.md#operators-and-control-flow) admits
 only nonzero literal divisors and unsigned literal exponents. The comparison
 selection covers both operand orders, signed zeros, fractions, subnormals,
@@ -47,6 +50,10 @@ Each [row](conversions.json) records the zero-based index, original input
 spelling and both expected integers. The 110 comparisons come from two
 columns of this harness resource. For example, row 5 maps 2147483648 to
 −2147483648 in the signed column and 2147483648 in the unsigned column.
+
+The [JavaScript compiler checks](../javascript.test.mjs) also replay
+the two conversions on `undefined` and the 32 division expressions below.
+Run `npm run test:javascript` to include this path.
 
 - Node runs `x | 0` and `x >>> 0` and also checks `Int32Array` and
   `Uint32Array` against those columns.

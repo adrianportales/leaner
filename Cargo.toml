@@ -2,7 +2,7 @@
 name = "leaner"
 version = "0.1.0"
 edition = "2024"
-description = "A deterministic compiler from a pure subset of TypeScript to Lean 4"
+description = "Translate supported JavaScript and TypeScript modules to Lean 4 for verification"
 publish = false
 
 [dependencies]

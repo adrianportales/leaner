@@ -1,6 +1,8 @@
 # Compiler design
 
-## Goal and boundary
+The [JavaScript compiler](javascript.md) accepts strict ECMAScript modules using a separate parser and Lean execution model. The pipeline below describes the original TypeScript compiler. The [source machine](#javascript-source-machine) and [local execution](#local-execution) sections describe shared verification components.
+
+## TypeScript goal and boundary
 
 The original TypeScript program is the source of truth. Leaner derives transparent Lean definitions from it. Proofs live in separate modules, and CI checks both regeneration and the theorems. Rust implements the translation decisions. No model calls, generated axioms or user-provided Lean fragments participate in translation.
 
@@ -22,7 +24,7 @@ The desired theorem is semantic preservation. For each accepted function, relate
 
 ### Isolation and replay
 
-Each compilation invokes the pinned TypeScript API in a fresh Node process. Rust sends the source through stdin as data. The adapter supplies a fixed virtual input and a small set of declaration files from the pinned TypeScript package. It has no project resolver and ignores ambient packages and the caller's working directory. It reports syntax, comments, external references, diagnostics, symbol identities and resolved enum constants. The JSON tree uses flat node indices to avoid serializing parent pointers and cyclic symbols. Rust rejects suppressions and references, reports TypeScript errors and checks the narrower subset because TypeScript permits implicit behaviors the model cannot represent.
+Each TypeScript compilation invokes the pinned TypeScript API in a fresh Node process. Rust sends the source through stdin as data. The adapter supplies a fixed virtual input and a small set of declaration files from the pinned TypeScript package. It has no project resolver and ignores ambient packages and the caller's working directory. It reports syntax, comments, external references, diagnostics, symbol identities and resolved enum constants. The JSON tree uses flat node indices to avoid serializing parent pointers and cyclic symbols. Rust rejects suppressions and references, reports TypeScript errors and checks the narrower subset because TypeScript permits implicit behaviors the model cannot represent.
 
 To bound recursive work, Leaner reports `L003` for excessive nesting. The compiler allows up to 256 levels of syntax or type nesting, a cumulative depth of 1,024 across active dependency visits (each reference contributes its syntax depth plus one), and 1,024 lowering steps per function. Local declarations, assignments, conditionals and loops each count as steps. The TypeScript checker also has its own resource limits.
 
@@ -116,7 +118,7 @@ compiler correctness or deployment guarantee follows.
 
 The [local machine](../Leaner/Source/Local.lean) runs strict function bodies
 constructed as Lean syntax trees. Each [value](../Leaner/Source/Value.lean)
-has a tag for Boolean, BigInt, binary64 Number or `undefined`. A mutable
+has a tag for Boolean, BigInt, binary64 Number, UTF-16 string, `null` or `undefined`. A mutable
 binding can hold different types over its lifetime. Logical `&&` and `||`
 return the selected operand. The [arithmetic operators](../Leaner/Source/Operators.lean)
 raise `TypeError` when mixing BigInt and Number. Comparisons keep the exact
@@ -129,13 +131,19 @@ has the same name. Assigning to an initialized constant raises `TypeError`.
 The machine rejects duplicate declarations in a scope and misplaced
 `break` or `continue` before running the body.
 
-Branches and loop bodies have block scope. The machine supports `while`,
-`do ... while` and a `for` with one `let` binding and an assignment to that
-binding as the update. Normal completion and `continue` in a `for` copy the
-binding into a fresh iteration scope before the update. A `break`, return
-or exception skips the update. Expressions are side-effect-free and run
-within one step. The model assumes valid identifiers and excludes `var`,
-calls, closures, objects and labels.
+The machine has continuations for loops, switches, labels, cleanup, exception
+handling and calls. Normal completion and `continue` in a `for` reach the
+update. A `break`, return or exception skips it. A `finally` block can
+replace a pending completion. Calls use a fresh parameter environment and
+restore the suspended caller on return. The module function table supports
+mutual recursion.
+
+The [JavaScript lowerer](../src/javascript.rs) hoists function-scoped
+`var` bindings and sequences writes and calls before their uses in pure
+expressions. It represents fixed, unaliased local data by separate cells.
+No closure or object identity escapes a frame. A pure expression runs in
+one step, so machine steps measure control transitions and give no time
+or memory bound.
 
 After building `Leaner.Source`, try the following in Lean.
 

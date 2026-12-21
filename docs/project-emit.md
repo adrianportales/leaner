@@ -3,8 +3,8 @@
 The [Rust driver](../src/project/emit.rs) checks a [W05 snapshot](snapshot.md)
 using a separate TypeScript 5.9.3 program. It returns diagnostics and the
 compiler's actual writes, even for a failed check. It never executes the
-project or writes its output to the checkout. The existing single-file
-compiler, virtual host and CLI are unchanged.
+project or writes its output to the checkout. The single-file TypeScript
+compiler and virtual host remain separate.
 
 ## Run a capture
 
@@ -30,6 +30,40 @@ removes the source directory before checking both enum modes. A worker
 failure, invalid frame or unsupported project returns an error. A compiler
 diagnostic is data in `build.facts.diagnostics`. Inspect the result even
 when the compiler wrote JavaScript.
+
+## Translate the checked JavaScript
+
+For successful builds use the [JavaScript compiler](javascript.md) on
+the actual writes. Keep the same snapshot available.
+
+```rust
+let options = leaner::CompileOptions::default();
+match build.translate_javascript(&snapshot, &options) {
+    Ok(linked) => print!("{}", linked.executable.code),
+    Err(errors) => {
+        for e in errors {
+            eprintln!("{}:{}:{} {}", e.file_name, e.line, e.column, e.message);
+        }
+    }
+}
+```
+
+The [link step](../src/project/translate.rs) validates the build against
+the snapshot, rejects blockers and selects the JavaScript write for the
+entry. It resolves imports and re-exports using the captured JavaScript
+files, including any emitted helper requests. Declarations, source maps
+and compiler resolution edges stay separate. A declaration-only dependency
+can satisfy the TypeScript checker and still leave a missing runtime
+implementation. An erased type import does not create a runtime request.
+
+`LinkedProject` records the snapshot, check request, facts, emit bundle and
+generated Lean digests, together with the reachable JavaScript identities,
+requests and Lean program. Regenerate and compare the complete record for
+freshness. Changing an implementation can invalidate the proof input even
+when the declarations are unchanged. Unreachable writes and map-only
+changes can affect capture evidence without changing the execution model.
+Use a trusted checker and a stable file inventory. This stage neither
+publishes a deployment nor proves equivalence to the TypeScript source.
 
 ## Supported project profile
 
