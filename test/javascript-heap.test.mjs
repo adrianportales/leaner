@@ -57,6 +57,26 @@ function compare(name, cases) {
   });
 }
 
+function compareAsync(name, cases) {
+  test(name, async t => {
+    const source = cases.map((body, i) => 'export async function run' + i + '(){' + body + '}\n').join('');
+    let checks = '';
+    for (const [i, body] of cases.entries()) {
+      let want;
+      try {
+        const v = await runInNewContext('(async()=>{"use strict";' + body + '})()', {}, { timeout: 2000 });
+        want = '(.ok ' + scalar(v) + ')';
+      } catch (error) {
+        assert.match(error.name, /^(Type|Syntax|URI|Reference|Range)?Error$/);
+        want = '(.error "' + error.name + '")';
+      }
+      checks += '#eval checkCase ' + i + ' (awaitEntry Generated.ts_program "run' + i + '" []) ' + want + '\n';
+    }
+    const log = verify(t, translate(source) + harness + checks);
+    if (log != null) assert.equal(log.trim(), '', log + '\n' + source);
+  });
+}
+
 compare('heap closures, receivers, references and abrupt control match Node', [
   "const capture = (x) => () => ++x;const inc=capture(15n);return inc()+inc()",
   "const obj={x:10n,get value(){ this.x++; throw this.x; }}; let y=obj;try{y.value}catch(e){return obj.x+e} ",
@@ -532,4 +552,81 @@ private def shared : Bool := Id.run do
 #guard shared
 `);
   if (log != null) assert.equal(log.trim(), '');
+});
+
+compareAsync('heap async functions preserve frames, rejection and execution order', [
+  "return await 5",
+  "const x=await Promise.resolve(3);const y=await Promise.resolve(4);return x*y",
+  "try{return await Promise.reject(7)}catch(e){return 1+e}",
+  "try{await null;return 3}finally{return await Promise.resolve(4)}",
+  "let log=[];const p=(async()=>{log.push(1);await null;log.push(3)})();log.push(2);await p;return log.join()",
+  "const obj={n:3,async method(x){await 0;const add=async()=>arguments[0]+this.n;return add()}};return await obj.method(4)",
+  "class A{foo(){return this.a}}class C extends A{a=8;async f(){await 0;return super.foo()}}return new C().f()",
+  "let a=1;const o={get then(){a++;return r=>{a*=3;r(1);r(10);throw 7}}};let v=await o;return a+v",
+  "let f=async ({a})=>a;let p=f(null);try{await p}catch(e){return e.name+(p instanceof Promise)}",
+  "let n=0;async function f(k){if(!k)return n;await k;++n;return f(k-1)}return await f(10)",
+  "const log=[];let thenable={then(r){log.push(\"then\");r(3)}};let p=(async()=>{log.push(\"enter\");let a=await thenable;log.push(a)})();log.push(\"sync\");await p;return log.join()",
+  "const f=async x=>{try{await x}finally{await 0}};try{await f(Promise.reject(9))}catch(e){return e}",
+  "let f=async()=>0;return Object.getPrototypeOf(f).constructor.name+Object.prototype.toString.call(f)+f.name",
+  "async function g(){};return new g()",
+  "let x=0;const p=Promise.resolve(5);p.then=undefined;let y=await p;return x+y",
+  "let x=0;for(let i=0;i<4;i++){x+=await Promise.resolve(i)}return x",
+  "async function f(){throw new RangeError(\"x\")}return f()",
+  "const x=await (async function(){return this.k+await 9}).call({k:1});return x",
+  "return await Promise.resolve(1).then(async n=>{await n;return n+2})",
+  "const p=Promise.resolve();Object.defineProperty(p,\"constructor\",{get(){throw 15}});try{await p}catch(e){return e}",
+  "const a={x:3};let x=a.x+=await (async()=>{a.x=5;return 2})();return x+a.x",
+  "return (await Promise.resolve(async()=>1))()",
+]);
+
+compareAsync('heap Promise settlement, thenables, jobs and combinators match Node', [
+  "return Promise.resolve(7).then(x=>x*3)",
+  "return await new Promise((resolve,reject)=>{resolve(2);reject(4);throw 8})",
+  "let log=[];const p=Promise.resolve(0);p.then(()=>{log.push(1);p.then(()=>log.push(3))});p.then(()=>log.push(2));await p;log.push(5);await p;return log.join()",
+  "return (await Promise.all([Promise.resolve(1),2,{then(r){r(3)}}])).join()",
+  "return JSON.stringify(await Promise.allSettled([Promise.reject(\"why\"),3,Promise.resolve(7)]))",
+  "return await Promise.any([Promise.reject(4),Promise.resolve(5)])",
+  "return await Promise.race([1,2,3])",
+  "try{await Promise.any([Promise.reject(7),Promise.reject(3)])}catch(e){return e.name+e.errors.join()}",
+  "const {promise,resolve,reject}=Promise.withResolvers();resolve(5);reject(4);return await promise",
+  "let cb;const p=new Promise(r=>cb=r);cb(p);try{await p}catch(e){return e.name}",
+  "let q=Promise.resolve(3).then(()=>q);try{await q}catch(e){return e.name}",
+  "const log=[];const v=await Promise.resolve(3).finally(()=>{log.push(4);return Promise.resolve(5)});return v+log.join()",
+  "try{await Promise.reject(8).finally(()=>Promise.reject(10))}catch(e){return e}",
+  "class P extends Promise{}const p=P.resolve(6), q=p.then(x=>x+1);return [p===P.resolve(p),q instanceof P,await q].join()",
+  "class P extends Promise{static get [Symbol.species](){return Promise}}const p=P.resolve(4).then(x=>x+2);return [p instanceof P,p instanceof Promise,await p].join()",
+  "try{await new Promise(()=>{null.x})}catch(e){return e.name}",
+  "try{await Promise.resolve({get then(){throw 8}})}catch(e){return e}",
+  "return new Promise(null)",
+  "return Promise(()=>{})",
+  "return await Promise.reject(\"oops\").catch(e=>e+\"!\")",
+  "function* g(){yield Promise.resolve(7);yield 8}return (await Promise.all(g())).join()",
+  "let p=Promise.resolve(3);return (p instanceof Promise) && Promise.resolve(p)===p",
+  "const a=[];const p=Promise.resolve(4);await Promise.all([p.then(x=>a.push(x)),p.then(()=>a.push(5))]);return a.join()",
+]);
+
+test('heap jobs distinguish initial completion, settlement, pending and an unbounded queue', t => {
+  const code = translate(`
+    let n=0;
+    export function schedule(){ Promise.resolve().then(()=>n++); return n }
+    export function current(){return n}
+    export function empty(){return Promise.race([])}
+    export function loop(){const f=()=>Promise.resolve().then(f);return f()}
+    export function later(){return Promise.try((x,y)=>x*y, 3, 4)}
+    export function reject(){return Promise.reject(9n)}
+  `);
+  verify(t, code + `
+open Leaner.Source.Heap
+def afterJobs : Bool := Id.run do
+  let ([initial], .done) := run 3000 (Generated.schedule []) | return false
+  if initial.result != .returned (.nat 0) then return false
+  let ([endOfTurn], .done) := run 3000 (drain Generated.ts_program initial.world) | return false
+  let s := resumeCall Generated.ts_program endOfTurn.world "current" []
+  return observe 2000 s == .returned (.nat 1)
+#guard afterJobs
+#guard observe 4000 (awaitEntry Generated.ts_program "empty" []) == .blocked "pending Promise without scheduled jobs"
+#guard observe 3000 (awaitEntry Generated.ts_program "loop" []) == .exhausted
+#guard observe 3000 (awaitEntry Generated.ts_program "later" []) == .returned (.nat 12)
+#guard observe 3000 (awaitEntry Generated.ts_program "reject" []) == .threw (.prim (.bigint 9)) none
+`);
 });

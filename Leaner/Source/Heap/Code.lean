@@ -12,10 +12,15 @@ inductive Form where
   | module | ordinary | arrow | method | getter | setter
   | baseClass | derivedClass
   | generator
+  | asyncFn | asyncArrow
   deriving Repr, DecidableEq, Inhabited
 
 def Form.constructable : Form → Bool
   | .ordinary | .baseClass | .derivedClass => true
+  | _ => false
+
+def Form.asynchronous : Form → Bool
+  | .asyncFn | .asyncArrow => true
   | _ => false
 
 inductive Test where
@@ -70,6 +75,7 @@ inductive Instr where
   | yieldValue
   | resumeYield
   | delegateYield
+  | awaitValue
   | unary (op : UnaryOp)
   | binary (op : BinOp)
   | logicalNot

@@ -1,4 +1,5 @@
 import Leaner.Source.Heap.Elements
+import Leaner.Source.Heap.AsyncTasks
 
 /-!
 Strict functions retain addresses for captured names. A normal call makes
@@ -63,7 +64,8 @@ def namedFunction (fn : Callable) (proto : Option Nat) (name : Units) (len : JS.
 def closure (index : Nat) : Eval Nat := do
   let fn ← functionAt index
   let scope := (← frame).scope
-  let kind := if fn.form == .generator then "GeneratorFunction" else "Function"
+  let kind := if fn.form.asynchronous then "AsyncFunction"
+    else if fn.form == .generator then "GeneratorFunction" else "Function"
   let id ← namedFunction (.closure index scope) ((← world).proto kind)
     (utf16 fn.name) (.ofNat fn.arity)
   if let some selfName := fn.selfName then
@@ -104,7 +106,7 @@ private def userCall (id index : Nat) (captured : Lexical) (home : Option Nat)
   let derived := fn.form == .derivedClass
   if newTarget.isNone && (derived || fn.form == .baseClass) then fault .typeError
   let mut scope := captured
-  if fn.form != .arrow then
+  if fn.form != .arrow && fn.form != .asyncArrow then
     let mut self := some receiver
     if let some ctor := newTarget then
       if derived then self := none
@@ -116,6 +118,7 @@ private def userCall (id index : Nat) (captured : Lexical) (home : Option Nat)
     if fn.form == .baseClass then
       let some (.obj instanceId) := self | block "missing base constructor receiver"
       Elements.initializeInstance id instanceId
+  if fn.form.asynchronous then return ← AsyncTasks.start { index, scope, args }
   let v ← askValue (.enterUser { index, scope, args })
   if newTarget.isNone || v.isObject then return v
   if derived && v != .undefined then fault .typeError
@@ -128,6 +131,7 @@ def invoke (native : Native) (fn receiver : Val) (args : List Val) (newTarget : 
   match (← world).callable fn with
   | none => fault .typeError
   | some (.closure i captured home) => userCall id i captured home receiver args newTarget
+  | some (.native "%PromiseCallback%" _) => Promises.callback id receiver args
   | some (.native name _) => native name receiver args newTarget
   | some (.bound target this before _) =>
     match newTarget with

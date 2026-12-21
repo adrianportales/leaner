@@ -232,6 +232,7 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     push (← Classes.superCall (← pop) args)
   | .superDefault => push (← Classes.superCall (← Classes.superConstructor) (← frame).args)
   | .startGenerator => Generators.start
+  | .awaitValue => AsyncTasks.suspend (← pop)
   | .yieldValue => Generators.yieldValue (← pop)
   | .resumeYield => push (← Generators.receive)
   | .delegateYield =>

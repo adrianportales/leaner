@@ -113,6 +113,7 @@ private def unwind (ctx : Context) (a : Abrupt) (callers : List Caller) : Tick :
 
 def Runtime.perform (rt : Runtime) (q : Request) : Eval Reply := do
   match q with
+  | .runJob => return .value (.bool (← Promises.runJob AsyncTasks.resume))
   | .call fn receiver args newTarget => return .value (← Proxies.invoke rt.native fn receiver args newTarget)
   | .primitive v hint => return .value (← primitiveAction v hint)
   | .enterUser _ => block "call frame entered out of sequence"
@@ -214,6 +215,21 @@ def Runtime.entry (rt : Runtime) (p : Program) (name : String) (args : List Valu
 
 def resumeCall (p : Program) (w : World) (name : String) (args : List Val) : State :=
   start p w do call (← exported p name) .undefined args
+
+def drain (p : Program) (w : World) : State := start p w do
+  AsyncTasks.drain
+  return .undefined
+
+def awaitResult (p : Program) (w : World) (value : Val) : State :=
+  start p w (AsyncTasks.waitFor value)
+
+def awaitCall (p : Program) (w : World) (name : String) (args : List Val) : State :=
+  start p w do AsyncTasks.waitFor (← call (← exported p name) .undefined args)
+
+def Runtime.awaitEntry (rt : Runtime) (p : Program) (name : String) (args : List Value) : State :=
+  start p rt.initial do
+    discard initializeModule
+    AsyncTasks.waitFor (← call (← exported p name) .undefined (args.map Val.prim))
 
 inductive Observation where
   | returned (v : Val)

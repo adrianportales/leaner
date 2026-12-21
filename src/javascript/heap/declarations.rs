@@ -118,7 +118,7 @@ impl<'a> Builder<'a, '_> {
                 self.reserve(name, true);
             }
         }
-        if job.form != "arrow" && job.node.children().any(uses_arguments) {
+        if !matches!(job.form, "arrow" | "asyncArrow") && job.node.children().any(uses_arguments) {
             seen.insert("arguments");
             self.reserve("arguments", true);
             self.emit(".actuals");
@@ -227,6 +227,7 @@ impl<'a> Builder<'a, '_> {
     }
 
     pub(super) fn body(&mut self, job: &Job<'a>) -> Result<()> {
+        self.allow_await = job.node.asynchronous();
         match job.node.js_kind() {
             "ClassExpression" | "ClassDeclaration" => {
                 self.emit(if job.form == "derivedClass" {

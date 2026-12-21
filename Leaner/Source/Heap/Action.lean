@@ -18,6 +18,7 @@ def Hint.name : Hint → String
   | .string => "string"
 
 inductive Request where
+  | runJob
   | call (fn receiver : Val) (args : List Val) (newTarget : Option Val)
   | enterUser (frame : Frame)
   | primitive (v : Val) (hint : Hint)

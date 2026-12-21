@@ -8,6 +8,7 @@ import Leaner.Source.Heap.RegexObjects
 import Leaner.Source.Heap.Binary
 import Leaner.Source.Heap.Strings
 import Leaner.Source.Heap.IteratorHelpers
+import Leaner.Source.Heap.Promises
 
 /-!
 Executable reference-aware ECMAScript modules. Each entry starts a fresh
@@ -44,6 +45,12 @@ private def setup : Realm.Setup Unit := do
   Proxies.setup
   Generators.setup
   IteratorHelpers.setup
+  Promises.setup
+  let ctor ← Realm.native "AsyncFunction" "AsyncFunction" 1 true "Function"
+  let proto ← Realm.literal "AsyncFunction.prototype" "Function.prototype"
+  Realm.value ctor "prototype" (.obj proto) false false
+  Realm.value proto "constructor" (.obj ctor) false
+  Realm.tag "AsyncFunction.prototype" "AsyncFunction"
 
 private def native : Native := fun name receiver args newTarget =>
   if "Object".toList.isPrefixOf name.toList || "Reflect.".toList.isPrefixOf name.toList then
@@ -58,12 +65,14 @@ private def native : Native := fun name receiver args newTarget =>
   else if Strings.handles name then Strings.run name receiver args newTarget
   else if "Generator".toList.isPrefixOf name.toList then Generators.run name receiver args newTarget
   else if IteratorHelpers.handles name then IteratorHelpers.run name receiver args newTarget
+  else if Promises.handles name then Promises.run name receiver args newTarget
+  else if name == "AsyncFunction" then block "dynamic async function compilation"
   else if ["Map", "Set", "Weak"].any (fun p => p.toList.isPrefixOf name.toList) then
     Maps.run name receiver args newTarget
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 514
+private def librarySize := 530
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize
@@ -72,6 +81,7 @@ def engine : Runtime := ⟨initialWorld, native, Objects.copyData⟩
 
 def instantiate := engine.instantiate
 def entry := engine.entry
+def awaitEntry := engine.awaitEntry
 
 def entryWith (host : Host) (p : Program) (name : String) (args : List Value) : State :=
   Runtime.entry { engine with initial.host := host } p name args

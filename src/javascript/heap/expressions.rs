@@ -425,6 +425,11 @@ impl<'a> Builder<'a, '_> {
                     self.expression(x)?;
                 }
             }
+            "AwaitExpression" if self.allow_await => {
+                self.expression(n.get("argument"))?;
+                self.emit(".awaitValue");
+                self.emit(".resumeYield");
+            }
             "YieldExpression" => {
                 if let Some(v) = n.child("argument") {
                     self.expression(v)?;

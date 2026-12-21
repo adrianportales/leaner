@@ -42,6 +42,7 @@ struct Control<'a> {
 struct Builder<'a, 'b> {
     jobs: &'b mut Vec<Job<'a>>,
     file: usize,
+    allow_await: bool,
     ops: Vec<Op>,
     labels: Vec<Option<usize>>,
     controls: Vec<Control<'a>>,
@@ -170,6 +171,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         Self {
             jobs,
             file,
+            allow_await: false,
             ops: vec![],
             labels: vec![],
             controls: vec![],
@@ -229,10 +231,13 @@ impl<'a, 'b> Builder<'a, 'b> {
         form: &'static str,
         source: Node<'a>,
     ) -> Result<()> {
-        if node.asynchronous() {
-            return Err(unsupported(node));
-        }
-        let form = if node.generator() { "generator" } else { form };
+        let form = match (node.asynchronous(), node.generator(), form) {
+            (true, true, _) => return Err(unsupported(node)),
+            (false, true, _) => "generator",
+            (true, false, "arrow") => "asyncArrow",
+            (true, false, _) => "asyncFn",
+            _ => form,
+        };
         let id = node.child("id").map(Node::identifier).transpose()?;
         let name = id.unwrap_or(inferred).to_owned();
         let self_name = if node.js_kind() == "FunctionExpression" {

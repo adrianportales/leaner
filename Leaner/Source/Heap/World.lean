@@ -87,6 +87,7 @@ structure Frame where
   args : List Val := []
   handlers : List Handler := []
   generator : Option Nat := none
+  asyncId : Option Nat := none
   sent : Sent := {}
   delegate : Option Iterator := none
   deriving Repr
@@ -172,6 +173,10 @@ inductive Callback where
 
 end Promises
 
+structure AsyncActivation where
+  capability : Promises.Capability
+  suspended : Option Frame
+
 inductive Slot where
   | moduleNamespace (exports : List (Units × Binding))
   | generator (state : GeneratorState)
@@ -236,6 +241,7 @@ structure World where
   promiseJobs : Promises.Jobs := {}
   promiseCallbacks : Array (Option Promises.Callback) := #[]
   promiseGroups : Array Promises.Group := #[]
+  asyncContexts : Array (Option AsyncActivation) := #[]
   /-- Arrays currently being converted to strings, for cyclic join. -/
   joining : List Nat := []
   setupError : Option String := none
