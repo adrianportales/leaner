@@ -58,6 +58,7 @@ const BINDING: &[(&str, &str)] = modules!["Source/Local/Binding"];
 const EQUALITY: &[(&str, &str)] = modules!["Source/Local/Equality"];
 const UNARY: &[(&str, &str)] = modules!["Source/Local/Unary"];
 const BRANCH: &[(&str, &str)] = modules!["Source/Local/Branch"];
+const COMPOSE: &[(&str, &str)] = modules!["Source/Local/Compose"];
 // Each checker in this list uses the ones above it.
 const FORMULAS: &[(&str, &str)] = modules![
     "Source/Local/Formula",
@@ -111,6 +112,7 @@ pub fn check(code: &str) -> Result<(), Error> {
             Some("import Leaner.Source.Local.Equality") => (&FORMULAS[..2], EQUALITY),
             Some("import Leaner.Source.Local.Unary") => (&FORMULAS[..2], UNARY),
             Some("import Leaner.Source.Local.Branch") => (FORMULAS, BRANCH),
+            Some("import Leaner.Source.Local.Compose") => (FORMULAS, COMPOSE),
             Some("import Leaner.Source.Local.Predicate") => (&FORMULAS[..3], empty),
             Some("import Leaner.Source.Local.Named") => (FORMULAS, empty),
             _ => (empty, empty),

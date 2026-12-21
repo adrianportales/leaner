@@ -33,6 +33,7 @@ srcDir = "examples/vscode"
 name = "JavaScriptProofs"
 srcDir = "examples/javascript"
 roots = [
+  "Product", "Invoice",
   "Access", "Same", "Strict", "SafeInteger", "Revenue", "Grant", "Negate", "FormulaExample",
   "Pricing", "Safe", "SafeDivide", "Budget", "Factorial", "Positive", "PositiveProof", "JavaScriptProofs"
 ]

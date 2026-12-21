@@ -110,6 +110,8 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("same", "Same"),
         ("safeInteger", "SafeInteger"),
         ("safeDivide", "SafeDivide"),
+        ("product", "Product"),
+        ("invoice", "Invoice"),
         ("strict", "Strict"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
@@ -275,6 +277,37 @@ fn unsupported_regular_expressions_are_rejected_before_emitting_lean() {
         let src = format!("export function f(x){{{body}}}");
         let err = compile_javascript(&src, &CompileOptions::default()).unwrap_err();
         assert_eq!(err[0].code, "JS_UNSUPPORTED", "{body}");
+    }
+}
+
+#[test]
+fn direct_call_certificates_separate_the_helper_from_its_caller() {
+    let opts = CompileOptions::default();
+    let helper = "function mix(x,y){return y-x;}";
+    let caller = "export function f(a,b){return ((mix)(b,a/2n));}";
+    for src in [format!("{helper}{caller}"), format!("{caller}\r\n{helper}")] {
+        let proof = leaner::javascript_certificate(&src, &opts).unwrap();
+        assert!(proof.contains("Compose.Correct"));
+        assert!(proof.contains("\"f\" \"a\" \"b\" \"mix\" \"x\" \"y\""));
+        assert!(
+            proof.contains("(.binary .sub .second .first) .second (.binary .div .first (.lit 2))")
+        );
+    }
+    for changed in [
+        "export function f(mix,b){return mix(b,b);}",
+        "export function f(a,b){return f(a,b);}",
+        "export function f(a,b){return mix(b);}",
+        "export function f(a,b){return mix(b,a,);}",
+        "export function f(a,b){return mix(b,a,2n);}",
+        "export function f(a,b){return mix?.(b,a);}",
+        "export function f(a,b){return mix(b,x);}",
+        "export function f(a,b){return mix(a,b)+1n;}",
+        "export function f(a,b){return mix(a,b)}",
+        "export function f(a,b){return mix(a,b);} function other(){}",
+    ] {
+        let src = format!("{helper}{changed}");
+        let err = leaner::javascript_certificate(&src, &opts).unwrap_err();
+        assert_eq!(err[0].code, "JS_CERTIFICATE");
     }
 }
 

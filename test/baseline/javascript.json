@@ -1,5 +1,9 @@
 {
   "roots": [
+    "Product.product_correct",
+    "Invoice.invoice_correct",
+    "JavaScriptProofs.invoice_call",
+    "JavaScriptProofs.invoice",
     "SafeDivide.safeDivide_correct",
     "JavaScriptProofs.divide_equivalent",
     "JavaScriptProofs.safe_divide",

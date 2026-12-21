@@ -11,6 +11,10 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Product.product_correct, `Product.product),
+    (`Invoice.invoice_correct, `Invoice.invoice),
+    (`JavaScriptProofs.invoice_call, `Invoice.invoice),
+    (`JavaScriptProofs.invoice, `Invoice.invoice),
     (`SafeDivide.safeDivide_correct, `SafeDivide.safeDivide),
     (`JavaScriptProofs.divide_equivalent, `SafeDivide.safeDivide),
     (`JavaScriptProofs.safe_divide, `SafeDivide.safeDivide),
@@ -54,6 +58,15 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+example (q p : Int) (ys : List Local.Event) :
+    Local.Observes (Invoice.invoice [.bigint q, .bigint p]) ys ↔
+      Local.Observes (Product.product [.bigint q, .bigint (p+1)]) ys :=
+  JavaScriptProofs.invoice_call q p ys
+
+example (q p : Int) (ys : List Local.Event) :
+    Local.Observes (Invoice.invoice [.bigint q, .bigint p]) ys ↔
+      ys = [.returned (.bigint (q * (p+1)))] := JavaScriptProofs.invoice q p ys
 
 example (a b : Int) (ys : List Local.Event) :
     Local.Observes (SafeDivide.safeDivide [.bigint a, .bigint b]) ys ↔

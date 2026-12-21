@@ -116,6 +116,86 @@ pub(super) fn propose(source: &str, name: &str, f: Node) -> Option<Witness> {
     canonical(source, name, f).or_else(|| named_export(source, name, f))
 }
 
+fn compact(source: &str) -> Option<String> {
+    if !source.is_ascii() || source.contains("//") || source.contains("/*") {
+        return None;
+    }
+    // The filter selects a candidate. Lean reads the original bytes.
+    Some(
+        source
+            .chars()
+            .filter(|c| !matches!(c, ' ' | '\r' | '\n' | '\t'))
+            .collect(),
+    )
+}
+
+fn returned(f: Node<'_>) -> Option<(&str, &str, Node<'_>)> {
+    if f.kind() != "FunctionDeclaration" {
+        return None;
+    }
+    let params = f.list("params");
+    let [x, y] = params.as_slice() else {
+        return None;
+    };
+    let body = f.get("body").list("body");
+    let [stmt] = body.as_slice() else { return None };
+    if stmt.kind() != "ReturnStatement" {
+        return None;
+    }
+    Some((
+        x.identifier().ok()?,
+        y.identifier().ok()?,
+        stmt.child("argument")?,
+    ))
+}
+
+pub(super) fn compose(source: &str, name: &str, f: Node, helper: Node) -> Option<Witness> {
+    let (x, y, call) = returned(f)?;
+    let (u, v, body) = returned(helper)?;
+    let callee = helper.child("id")?.identifier().ok()?;
+    if call.kind() != "CallExpression"
+        || call.get("callee").identifier().ok()? != callee
+        || [x, y].contains(&callee)
+        || f.child("id")?.identifier().ok()? != name
+    {
+        return None;
+    }
+    let args = call.list("arguments");
+    let [left, right] = args.as_slice() else {
+        return None;
+    };
+    let compact = compact(source)?;
+    let (first, second) = compact.split_once(";}")?;
+    let second = second.strip_suffix(";}")?;
+    let (entry, private) = if first.starts_with("export") {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let call_text = entry.strip_prefix(&format!("exportfunction{name}({x},{y}){{return"))?;
+    let expr = private.strip_prefix(&format!("function{callee}({u},{v}){{return"))?;
+    if call_text.matches(',').count() != 1
+        || expr.contains(',')
+        || !call_text
+            .bytes()
+            .chain(expr.bytes())
+            .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%,".contains(&c))
+    {
+        return None;
+    }
+    let (_, body) = formula(body, u, v)?;
+    let (_, left) = formula(*left, x, y)?;
+    let (_, right) = formula(*right, x, y)?;
+    Some(witness(
+        "Compose",
+        source,
+        name,
+        "Compose.Correct",
+        &format!(" \"{x}\" \"{y}\" \"{callee}\" \"{u}\" \"{v}\" {body} {left} {right}"),
+        "Compose.certify (by decide) rfl",
+    ))
+}
+
 fn boolean(e: Node, a: &str, b: Option<&str>) -> Option<String> {
     match e.kind() {
         "Identifier" if e.text() == a => Some(".first".into()),
@@ -207,19 +287,10 @@ fn unary(text: &str, e: Node, entry: &str, param: &str) -> Option<&'static str> 
 }
 
 fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
-    if f.kind() != "FunctionDeclaration"
-        || !source.is_ascii()
-        || source.contains("//")
-        || source.contains("/*")
-    {
+    if f.kind() != "FunctionDeclaration" {
         return None;
     }
-    // This filter only chooses a candidate checker. The Lean parser consumes
-    // the original, unmodified bytes, including whitespace and line breaks.
-    let compact: String = source
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '\r' | '\n' | '\t'))
-        .collect();
+    let compact = compact(source)?;
     let params = f.list("params");
     let (a, b) = match params.as_slice() {
         [x] => (x.identifier().ok()?, None),

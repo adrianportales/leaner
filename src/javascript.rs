@@ -74,8 +74,13 @@ pub(super) fn emit<'a>(
         .collect();
     let certificate = if certify {
         let witness = match exports.as_slice() {
-            [(name, index)] if !internal && values.is_empty() => {
+            [(name, index)] if !internal && values.is_empty() && funcs.len() == 1 => {
                 certificate::propose(source, name, funcs[*index].node)
+            }
+            [(name, index)]
+                if !internal && values.is_empty() && funcs.len() == 2 && constants.is_empty() =>
+            {
+                certificate::compose(source, name, funcs[*index].node, funcs[1 - index].node)
             }
             _ => None,
         };

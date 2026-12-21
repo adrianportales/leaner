@@ -13,12 +13,27 @@ import Same
 import Strict
 import SafeInteger
 import SafeDivide
+import Product
+import Invoice
 
 /-! Properties of the actual compiled functions. The certificates in the
 imports also classify source traces for the exact-byte examples. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+/-- A separately certified export and a private helper have the same
+execution when the latter receives the two evaluated arguments. -/
+theorem invoice_call (q p : Int) (ys : List Local.Event) :
+    Local.Observes (Invoice.invoice [.bigint q, .bigint p]) ys ↔
+      Local.Observes (Product.product [.bigint q, .bigint (p+1)]) ys :=
+  Invoice.invoice_correct.transfer Product.product_correct
+    (a := ⟨q,p⟩) (saved := ⟨q,p+1⟩) rfl rfl ys
+
+theorem invoice (q p : Int) (ys : List Local.Event) :
+    Local.Observes (Invoice.invoice [.bigint q, .bigint p]) ys ↔
+      ys = [.returned (.bigint (q * (p+1)))] :=
+  (invoice_call q p ys).trans ((Product.product_correct.2 ⟨q,p+1⟩).2 ys)
 
 open JS.Number in
 /-- The actual function accepts a finite binary64 input exactly when its
