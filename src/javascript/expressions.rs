@@ -143,6 +143,29 @@ impl Scope<'_> {
     fn call(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
         let callee = e.get("callee");
         let args = e.list("arguments");
+        if callee.kind() == "MemberExpression"
+            && callee.get("object").kind() == "RegExp"
+            && callee.get("property").identifier()? == "test"
+        {
+            let literal = callee.get("object");
+            let pattern =
+                super::regexp::compile(literal.units(), literal.text()).ok_or_else(|| {
+                    literal.reject(
+                        "JS_UNSUPPORTED",
+                        "Unsupported regular expression syntax, flags or pattern size.",
+                    )
+                })?;
+            let mut input = UNDEFINED.to_owned();
+            for (i, arg) in args.into_iter().enumerate() {
+                let value = self.expr(arg, steps)?;
+                if i == 0 {
+                    input = self.save(steps, value);
+                } else {
+                    steps.push(format!("(.evaluate {value})"));
+                }
+            }
+            return Ok(format!("(.regexTest {pattern} {input})"));
+        }
         if callee.kind() == "Identifier"
             && let Some(name) = self.globals.get(callee.text())
             && !self.locals.contains(&callee.text())
@@ -176,7 +199,7 @@ impl Scope<'_> {
         let callee = e.get("callee");
         let (base, name) = match callee.kind() {
             "Identifier" if self.intrinsic(callee.text()) => ("", callee.text()),
-            "MemberExpression" => {
+            "MemberExpression" if callee.get("object").kind() == "Identifier" => {
                 let base = callee.get("object").identifier()?;
                 if !self.intrinsic(base) {
                     return Err(unsupported(e));

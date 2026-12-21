@@ -9,6 +9,7 @@ import Leaner.Source.Uri
 import Leaner.Source.ArrayOps
 import Leaner.Source.Json
 import Leaner.Source.TypedArray
+import Leaner.Source.Regexp
 
 /-!
 Strict function bodies with primitive locals only. Expressions have no writes,
@@ -36,6 +37,7 @@ inductive Expr where
   | ownKey (keys : List (List UInt16)) (key : Expr)
   | primitiveOwn (base key : Expr)
   | typed (kind : TypedArray.Kind) (value : Expr)
+  | regexTest (pattern : Regexp.Pattern) (input : Expr)
   | stringOp (op : StringOp) (receiver first second : Expr)
   | bin (op : BinOp) (left right : Expr)
   /-- Exponentiation restricted to a BigInt literal on the right. -/
@@ -80,6 +82,7 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     Json.record values
   | .ownKey keys key => do return .bool (keys.contains (← key.eval env).text)
   | .typed kind value => do TypedArray.convert kind (← value.eval env)
+  | .regexTest pattern input => do Regexp.test pattern (← input.eval env)
   | .primitiveOwn base key => do
     let v ← base.eval env
     let name := (← key.eval env).text

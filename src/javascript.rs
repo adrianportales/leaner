@@ -9,6 +9,7 @@ mod link;
 mod modules;
 mod optional;
 mod program;
+mod regexp;
 mod strings;
 mod switch;
 

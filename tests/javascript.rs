@@ -260,6 +260,25 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
 }
 
 #[test]
+fn unsupported_regular_expressions_are_rejected_before_emitting_lean() {
+    for body in [
+        "return /a/i.test(x);",
+        "return /./u.test(x);",
+        "return /a/y.test(x);",
+        "return /a(?=b)/.test(x);",
+        r"return /(a)\1/.test(x);",
+        "return /a{513}/.test(x);",
+        "const r=/a/g; return r.test(x) && r.test(x);",
+        "return /a/.exec(x);",
+        "return new RegExp(x).test('hello');",
+    ] {
+        let src = format!("export function f(x){{{body}}}");
+        let err = compile_javascript(&src, &CompileOptions::default()).unwrap_err();
+        assert_eq!(err[0].code, "JS_UNSUPPORTED", "{body}");
+    }
+}
+
+#[test]
 fn branch_checks_distinguish_early_returns_and_else_scopes() {
     let options = CompileOptions::default();
     for (body, style) in [

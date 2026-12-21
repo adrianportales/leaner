@@ -45,7 +45,7 @@ impl Scope<'_> {
         // ordinary access, including evaluation of its TDZ guard.
         if matches!(
             base.kind(),
-            "ArrayExpression" | "ObjectExpression" | "NewExpression"
+            "ArrayExpression" | "ObjectExpression" | "NewExpression" | "RegExp"
         ) || (base.kind() == "Identifier"
             && (self.aggregate(base.text()).is_some()
                 || (matches!(

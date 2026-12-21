@@ -33,6 +33,7 @@ const LOCAL: &[(&str, &str)] = modules![
     "Source/Uri",
     "Source/ArrayOps",
     "Source/Json",
+    "Source/Regexp",
     "Source/TypedArray",
     "Source/Casing",
     "Source/StringOps",

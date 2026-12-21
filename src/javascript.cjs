@@ -50,6 +50,8 @@ function flatten(root) {
     }
     if (node.regex) {
       out.kind = 'RegExp';
+      out.units = units(node.regex.pattern);
+      out.text = node.regex.flags;
     } else if (node.type === 'Literal') {
       const value = node.value;
       out.kind = value === null ? 'null' : typeof value;

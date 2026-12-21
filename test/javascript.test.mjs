@@ -870,3 +870,34 @@ test('default Unicode casing preserves UTF-16 and observes the context of Greek 
     ['return x.toLowerCase();', false],
   ]);
 });
+
+test('fresh regular expression literals use UTF-16, anchors, alternatives and repetition', async t => {
+  await checkBodies(t, [
+    ['return /^abc$/.test(x);', 'abc'],
+    ['return /^abc$/.test(x);', 'abc\n'],
+    ['return /^abc$/m.test(x);', '\rabc\u2028'],
+    ['return /^.$/.test(x);', '\n'],
+    ['return /^.$/s.test(x);', '\n'],
+    ['return /^.$/.test(x);', '😀'],
+    ['return /^..$/.test(x);', '😀'],
+    ['return /^\\ud800$/.test(x);', '\ud800'],
+    ['return /^\\d{2,3}-[A-Z]+$/.test(x);', '32-USD'],
+    ['return /a(?:b|c){1,3}?d/.test(x);', 'abcbdf'],
+    ['return /^(ab|c)*$/.test(x);', 'ababca'],
+    ['return /^(?:a?|b)*$/.test(x);', 'abaa'],
+    ['return /[^a-z\\d]/.test(x);', 'a9é'],
+    ['return /\\bkey\\b/.test(x);', 'a_key'],
+    ['return /\\bkey\\b/.test(x);', 'a-key!'],
+    ['return /\\Bz\\B/.test(x);', 'azure'],
+    ['return /\\s+/.test(x);', '\ufeff'],
+    ['return /\\//.test(x);', '/'],
+    ['return /abc/dg.test(x);', 'abc'],
+    ['return /undefined/.test();'],
+    ['return /42/.test(x);', 42n],
+    ['return /null/.test(x);', null],
+    ['return /a/.test(x, x="b") && x==="b";', 'a'],
+    ['return /a/.test(x,1n/0n);', 'a'],
+    ['return /a/?.test?.(x);', 'a'],
+    ['let n=0; for(let i=0;i<3;i++) if(/a/g.test(x)) n++; return n;', 'a'],
+  ]);
+});
