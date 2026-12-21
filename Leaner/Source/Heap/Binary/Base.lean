@@ -3,7 +3,7 @@ import Leaner.Source.Heap.Properties
 import Leaner.Source.Heap.Scalar
 
 /-!
-Shared operations for unshared ArrayBuffers, DataViews and TypedArrays.
+Common operations for byte buffers, DataViews and TypedArrays.
 Every view carries an immutable description and the identity of its
 buffer. Coercions, constructors and callbacks can change the buffer, so
 a captured length is distinct from the length at the next access.

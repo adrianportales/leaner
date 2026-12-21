@@ -8,7 +8,8 @@ after the Array intrinsics, including Array.prototype.toString and
 
 The agent uses little-endian typed arrays. DataView byte order depends
 on the individual invocation. Allocation assumes sufficient storage up
-to the modeled byte-length limit of 2^53 − 1. There is no shared memory.
+to the modeled byte-length limit of 2^53 − 1. Atomics.setup additionally
+installs shared buffers for this agent.
 -/
 namespace Leaner.Source.Heap.Binary
 
