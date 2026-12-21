@@ -1,7 +1,7 @@
 import Leaner.Source.Heap.Realm
 
 /-!
-ECMA-262 2025 §24. Internal slots hold the brand and live table. Calls
+ECMA-262 2026 §24. Internal slots hold the brand and live table. Calls
 through an arbitrary adder, callback or set-like operand may mutate a
 collection while iteration is in progress. Its cursor stays at the next
 physical slot across deletions, reinsertions and clear.
@@ -20,6 +20,7 @@ def setup : Realm.Setup Unit := do
      ("entries", 0), ("forEach", 1), ("keys", 0)]
   Realm.getter "Map.prototype" "size"
   Realm.methods "Map.prototype" [("values", 0)]
+  Realm.methods "Map.prototype" [("getOrInsert", 2), ("getOrInsertComputed", 2)]
   Realm.tag "Map.prototype" "Map"
   Realm.symbolAlias "Map.prototype" "iterator" "Map.prototype.entries"
   Realm.iteratorPrototype "Map"
@@ -40,6 +41,7 @@ def setup : Realm.Setup Unit := do
 
   discard <| Realm.constructor "WeakMap" 0
   Realm.methods "WeakMap.prototype" [("delete", 1), ("get", 1), ("set", 2), ("has", 1)]
+  Realm.methods "WeakMap.prototype" [("getOrInsert", 2), ("getOrInsertComputed", 2)]
   Realm.tag "WeakMap.prototype" "WeakMap"
   discard <| Realm.constructor "WeakSet" 0
   Realm.methods "WeakSet.prototype" [("delete", 1), ("has", 1), ("add", 1)]
@@ -250,6 +252,18 @@ private def setOperation (method : String) (id : Nat) (operand : Val) : Eval Val
     return .bool (← testKeys id other false)
   | _ => block ("unknown Set operation " ++ method)
 
+/-- Presence is distinct from storing undefined. A computed default can
+clear the map, insert the requested key or otherwise change iteration
+order, so its return value is stored in the latest table. -/
+private def insert (id : Nat) (brand : String) (t : Table) (key value : Val) : Eval Val := do
+  putSlot id (.collection brand (t.set key value))
+  return value
+
+private def getOrInsert (id : Nat) (brand : String) (t : Table) (key value : Val) :
+    Eval Val := do
+  if let some present := t.get? key then return present
+  insert id brand t key value
+
 private def method (brand name : String) (receiver : Val) (args : List Val) : Eval Val := do
   let id ← requireObject receiver
   let t ← readTable id brand
@@ -267,6 +281,18 @@ private def method (brand name : String) (receiver : Val) (args : List Val) : Ev
     if !pairs then block "unexpected get on a Set"
     if !allowed then return .undefined
     return t.get key
+  | "getOrInsert" =>
+    if !pairs then block "unexpected insertion on a Set"
+    ensure allowed
+    getOrInsert id brand t key (arg args 1)
+  | "getOrInsertComputed" =>
+    if !pairs then block "unexpected insertion on a Set"
+    ensure allowed
+    let value := arg args 1
+    discard <| requireCallable value
+    if let some present := t.get? key then return present
+    let computed ← call value .undefined [Table.canonical key]
+    insert id brand (← readTable id brand) key computed
   | "set" | "add" =>
     if (name == "set") != pairs then block "invalid collection adder"
     ensure allowed
@@ -340,6 +366,26 @@ theorem map_set {c : Context} {id : Nat} {t : Table}
       .ok (.obj id) { c with world := c.world.update id (.collection "Map" (t.set k v)) } := by
   change Progress.bind _ (readTable id "Map" c) = _
   rw [readTable_ok h]
+  rfl
+
+theorem map_hit {c : Context} {id : Nat} {t : Table} {key value : Val}
+    (h : c.world.slot id = some (.collection "Map" t))
+    (present : t.get? key = some value) (fallback : Val) :
+    run "Map.prototype.getOrInsert" (.obj id) [key, fallback] none c = .ok value c := by
+  change Progress.bind _ (readTable id "Map" c) = _
+  rw [readTable_ok h]
+  change getOrInsert id "Map" t key fallback c = _
+  simp [getOrInsert, present, pure]
+
+theorem map_miss {c : Context} {id : Nat} {t : Table} {key : Val}
+    (h : c.world.slot id = some (.collection "Map" t))
+    (missing : t.get? key = none) (fallback : Val) :
+    run "Map.prototype.getOrInsert" (.obj id) [key, fallback] none c =
+      .ok fallback { c with world := c.world.update id (.collection "Map" (t.set key fallback)) } := by
+  change Progress.bind _ (readTable id "Map" c) = _
+  rw [readTable_ok h]
+  change getOrInsert id "Map" t key fallback c = _
+  simp only [getOrInsert, missing]
   rfl
 
 theorem set_add {c : Context} {id : Nat} {t : Table}

@@ -92,6 +92,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Scalar",
     "Source/Heap/Steps",
     "Source/Heap/Strings",
+    "Source/Heap/SumPrecise",
     "Source/Heap/WeakRefs",
     "Source/Heap/World",
     "Source/Json",

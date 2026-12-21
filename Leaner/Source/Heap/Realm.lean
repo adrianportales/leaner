@@ -171,7 +171,7 @@ private def primitives : Setup Unit := do
   alias "String.prototype" "trimRight" "String.prototype.trimEnd"
   let math ← singleton "Math" Primitive.math
   for (key,v) in Primitive.mathConstants do value math key (.prim v) false false
-  methods "Math" [("random",0)]
+  methods "Math" [("random",0), ("sumPrecise",1)]
 
 def core : Setup Unit := do
   let base ← add "Object.prototype" {}
