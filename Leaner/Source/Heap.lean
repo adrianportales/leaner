@@ -7,6 +7,7 @@ import Leaner.Source.Heap.Maps
 import Leaner.Source.Heap.RegexObjects
 import Leaner.Source.Heap.Binary
 import Leaner.Source.Heap.Strings
+import Leaner.Source.Heap.IteratorHelpers
 
 /-!
 Executable reference-aware ECMAScript modules. Each entry starts a fresh
@@ -42,6 +43,7 @@ private def setup : Realm.Setup Unit := do
   Strings.setup
   Proxies.setup
   Generators.setup
+  IteratorHelpers.setup
 
 private def native : Native := fun name receiver args newTarget =>
   if "Object".toList.isPrefixOf name.toList || "Reflect.".toList.isPrefixOf name.toList then
@@ -55,12 +57,13 @@ private def native : Native := fun name receiver args newTarget =>
   else if "Proxy".toList.isPrefixOf name.toList then Proxies.run name receiver args newTarget
   else if Strings.handles name then Strings.run name receiver args newTarget
   else if "Generator".toList.isPrefixOf name.toList then Generators.run name receiver args newTarget
+  else if IteratorHelpers.handles name then IteratorHelpers.run name receiver args newTarget
   else if ["Map", "Set", "Weak"].any (fun p => p.toList.isPrefixOf name.toList) then
     Maps.run name receiver args newTarget
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 491
+private def librarySize := 514
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize

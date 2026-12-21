@@ -55,6 +55,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Generators",
     "Source/Heap/Instructions",
     "Source/Heap/Iterator",
+    "Source/Heap/IteratorHelpers",
     "Source/Heap/Json",
     "Source/Heap/JsonObjects",
     "Source/Heap/Machine",

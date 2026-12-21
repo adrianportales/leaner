@@ -475,3 +475,28 @@ compare('heap yield delegation, forwarded results and cleanup match Node', [
   "let i=(function*(){try{yield 2}finally{yield 3}})();let log=[];let a=[i.next(),i.throw(5)];try{i.next()}catch(e){log.push(e)}return JSON.stringify([a,log])",
   "let flag=0;function* g(){try{yield 1;yield 2}finally{flag=8}}const [v]=g();return v+flag",
 ]);
+
+compare('heap iterator helpers, generator pipelines and nested cleanup match Node', [
+  "return Iterator.from([1,2,3,4]).map((x,i)=>x+i).filter(x=>x>2).take(2).toArray().join()",
+  "function* seq(){let a=0,b=1;for(;;){yield a;[a,b]=[b,a+b]}}return seq().drop(3).take(5).toArray().join()",
+  "let c=0;function* g(){try{yield 1;yield 2}finally{c++}}let v=g().some(x=>x===1);return c+\":\"+v",
+  "let log=[];function* outer(){try{yield 3}finally{log.push(\"outer\")}}function* inner(x){try{yield x;yield 2}finally{log.push(\"inner\")}}let h=outer().flatMap(inner);h.next();h.return();return log.join()",
+  "let n=0;let h=Iterator.from([2,5,7]).map(x=>++n+x);let before=n;let y=h.next().value;return [before,y,n].join()",
+  "return Iterator.from(\"A🍕B\").map(c=>c.length).reduce((a,x)=>10*a+x,0)",
+  "let i=0;let it={next(){return i===3?{done:true}:{value:i++}}};return Iterator.from(it).toArray().join()",
+  "return new Map([[2,4],[1,3]]).entries().flatMap(p=>p).toArray().join()",
+  "return Iterator.from([]).reduce((x,y)=>x+y)",
+  "return Iterator.from([0,2,4]).every(x=>x%2===0)&&Iterator.from([1,3,6]).find(x=>x>3)===6",
+  "let a=[1,2].values();return Iterator.from(a)===a && (a instanceof Iterator)",
+  "let t=0;new Set([4,7]).values().forEach((x,i)=>t+=x*i);return t",
+  "return Iterator.from([1,2]).take(-0.5).toArray().length",
+  "return Iterator.from([1,2]).drop(-1).toArray().length",
+  "return Iterator.from([1,2]).take(NaN).toArray().length",
+  "return Iterator.from([1,2]).flatMap(x=>\"abc\").toArray().length",
+  "return new Iterator()",
+  "class Counter extends Iterator {i=0; next(){return {value:this.i++,done:false}}}return new Counter().take(4).reduce((a,b)=>a+b)",
+  "let h=[1,2].values().map(x=>h.next());try{h.next()}catch(e){return e.name+h.next().done}",
+  "let c=0;function* g(){try{yield 1}finally{c+=9}}try{g().map(()=>{throw 3}).next()}catch(x){return x+c}",
+  "let a=[1,2,3].values().filter(x=>x!==2);return Object.prototype.toString.call(a)+a[Symbol.iterator]().toArray()",
+  "return Iterator.prototype[Symbol.iterator].call(7)",
+]);
