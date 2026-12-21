@@ -7,4 +7,5 @@ mod worker;
 
 pub use emit::*;
 pub use snapshot::*;
+pub(crate) use view::valid_path;
 pub use view::{FileView, ViewError};

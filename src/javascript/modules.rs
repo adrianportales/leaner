@@ -1,11 +1,17 @@
-//! Static instantiation of a closed strict module. There are no imports,
-//! effectful top-level statements or mutable module bindings. Primitive
-//! literals are safe to inline after checking lexical shadowing.
+//! Only declarations and static links can affect instantiation. A module
+//! never calls a function or reads an imported binding during evaluation.
+//! After instantiation all admitted module bindings are immutable.
 use super::{HashMap, Node, Result, unsupported};
 
 pub(super) struct Function<'a> {
     pub binding: Option<&'a str>,
     pub node: Node<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct External<'a> {
+    pub source: Node<'a>,
+    pub imported: &'a str,
 }
 
 #[derive(Default)]
@@ -15,6 +21,8 @@ pub(super) struct Module<'a> {
     pub exports: Vec<(&'a str, usize)>,
     pub values: Vec<(&'a str, String)>,
     pub internal: bool,
+    pub imports: Vec<(&'a str, External<'a>)>,
+    pub forwards: Vec<(&'a str, External<'a>)>,
 }
 
 fn literal(e: Node) -> Result<String> {
@@ -50,13 +58,43 @@ impl<'a> Module<'a> {
         });
     }
 
-    pub(super) fn read(root: Node<'a>) -> Result<Self> {
+    pub(super) fn read(root: Node<'a>, linked: bool, entry: bool) -> Result<Self> {
         let mut module = Self::default();
         let mut aliases = Vec::new();
         let mut declared_exports = false;
         for item in root.list("body") {
             let (decl, exported, default) = match item.kind() {
                 "EmptyStatement" | "Directive" => continue,
+                "ImportDeclaration" if linked => {
+                    for spec in item.list("specifiers") {
+                        let imported = match spec.kind() {
+                            "ImportSpecifier" => spec.get("imported").identifier()?,
+                            "ImportDefaultSpecifier" => "default",
+                            _ => return Err(unsupported(spec)),
+                        };
+                        module.imports.push((
+                            spec.get("local").identifier()?,
+                            External {
+                                source: item.get("source"),
+                                imported,
+                            },
+                        ));
+                    }
+                    continue;
+                }
+                "ExportNamedDeclaration" if linked && item.has("source") => {
+                    declared_exports = true;
+                    for spec in item.list("specifiers") {
+                        module.forwards.push((
+                            spec.get("exported").identifier()?,
+                            External {
+                                source: item.get("source"),
+                                imported: spec.get("local").identifier()?,
+                            },
+                        ));
+                    }
+                    continue;
+                }
                 "ExportNamedDeclaration" if item.has("source") => return Err(unsupported(item)),
                 "ExportNamedDeclaration" if !item.has("declaration") => {
                     declared_exports = true;
@@ -126,6 +164,12 @@ impl<'a> Module<'a> {
                 module.values.push((name, value.clone()));
                 continue;
             }
+            // Re-exporting an import by specifier is a live link. An
+            // immediate default expression may instead encounter the TDZ.
+            if !forward && let Some((_, target)) = module.imports.iter().find(|(n, _)| *n == id) {
+                module.forwards.push((name, *target));
+                continue;
+            }
             let index = module
                 .functions
                 .iter()
@@ -135,7 +179,7 @@ impl<'a> Module<'a> {
                 .ok_or_else(|| unsupported(local))?;
             module.exports.push((name, index));
         }
-        if !declared_exports {
+        if entry && !declared_exports {
             // Expose named declarations for verification inside the module.
             // This does not add exports to the JavaScript source model.
             module.internal = true;
@@ -147,7 +191,11 @@ impl<'a> Module<'a> {
                     .filter_map(|(i, f)| f.binding.map(|name| (name, i))),
             );
         }
-        if module.exports.is_empty() && module.values.is_empty() {
+        if entry
+            && module.exports.is_empty()
+            && module.values.is_empty()
+            && module.forwards.is_empty()
+        {
             return Err(root.reject(
                 "JS_EXPORT",
                 "Expected a named function or an exported declaration.",

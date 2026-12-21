@@ -2,7 +2,8 @@ mod verify;
 
 use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
 use leaner::{
-    CompileOptions, Diagnostic, NumberMode, compile, compile_javascript, javascript_certificate,
+    CompileOptions, Diagnostic, NumberMode, compile, compile_javascript,
+    compile_javascript_modules, javascript_certificate,
 };
 use same_file::Handle;
 use std::env;
@@ -27,6 +28,10 @@ struct Args {
     /// Parse as a strict ECMAScript module (automatic for .js and .mjs)
     #[arg(long)]
     javascript: bool,
+
+    /// Supply a dependency by logical ID relative to the entry directory (repeatable)
+    #[arg(long, value_name = "ID=FILE", conflicts_with = "certify")]
+    module: Vec<String>,
 
     /// Require a Lean-checked exact-byte JavaScript certificate (implies --verify)
     #[arg(long)]
@@ -138,6 +143,43 @@ fn write_atomic(target: &Path, code: &str, permissions: Option<Permissions>) -> 
     Ok(())
 }
 
+fn link(
+    dependencies: &[String],
+    source: &str,
+    options: &CompileOptions,
+    output: Option<&str>,
+) -> Result<String, Vec<Diagnostic>> {
+    let entry = Path::new(&options.file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| {
+            problem(
+                "CLI_USAGE",
+                &options.file_name,
+                "Expected an entry file name.",
+            )
+        })?;
+    let mut files = Vec::new();
+    for pair in dependencies {
+        let Some((id, path)) = pair
+            .split_once('=')
+            .filter(|(id, path)| !id.is_empty() && !path.is_empty() && *path != "-")
+        else {
+            return Err(problem("CLI_USAGE", "leaner", "Expected --module ID=FILE."));
+        };
+        if let Some(target) = output {
+            output_permissions(path, target).map_err(|e| problem("CLI_IO", target, e))?;
+        }
+        files.push((
+            id,
+            fs::read_to_string(path).map_err(|e| problem("CLI_IO", path, e))?,
+        ));
+    }
+    let mut inputs = vec![(entry, source)];
+    inputs.extend(files.iter().map(|(path, data)| (*path, data.as_str())));
+    Ok(compile_javascript_modules(entry, &inputs, options)?.code)
+}
+
 fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
     if args.check && args.output.as_deref() == Some("-") {
         return Err(problem(
@@ -148,6 +190,7 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
     }
     let stdin = args.input == "-";
     let javascript = args.certify
+        || !args.module.is_empty()
         || args.javascript
         || args.input.ends_with(".js")
         || args.input.ends_with(".mjs");
@@ -175,14 +218,15 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
         namespace: args.namespace,
         numbers: args.numbers,
     };
-    let compiler = if args.certify {
-        javascript_certificate
+    let code = if !args.module.is_empty() {
+        link(&args.module, &source, &options, output)
+    } else if args.certify {
+        javascript_certificate(&source, &options)
     } else if javascript {
-        compile_javascript
+        compile_javascript(&source, &options)
     } else {
-        compile
-    };
-    let code = compiler(&source, &options)?;
+        compile(&source, &options)
+    }?;
     if args.verify || args.certify {
         let file = output.unwrap_or("<generated.lean>");
         verify::check(&code).map_err(|e| match e {

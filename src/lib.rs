@@ -1,4 +1,4 @@
-//! Translate a closed, pure TypeScript module into deterministic Lean 4 source.
+//! Translate strict JavaScript functions or a closed, pure TypeScript module into Lean 4.
 
 mod ast;
 mod body;
@@ -15,6 +15,9 @@ pub mod project;
 mod types;
 
 pub use ir::NumberMode;
+pub use javascript::{
+    JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_modules,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -114,38 +117,40 @@ fn compile_module(
     options: &CompileOptions,
     mode: Mode,
 ) -> std::result::Result<String, Vec<Diagnostic>> {
-    translate(source, mode, options).map_err(|errors| {
-        let mut starts = vec![0];
-        let mut cr = false;
-        for (i, unit) in source.encode_utf16().enumerate() {
-            match unit {
-                10 if cr => *starts.last_mut().unwrap() = i + 1,
-                10 | 13 | 0x2028 | 0x2029 => starts.push(i + 1),
-                _ => {}
-            }
-            cr = unit == 13;
-        }
-        errors
-            .into_iter()
-            .map(|error| {
-                let line = starts.partition_point(|&start| start <= error.offset);
-                Diagnostic {
-                    code: error.code,
-                    message: error.message,
-                    file_name: options.file_name.clone(),
-                    line,
-                    column: error.offset - starts[line - 1] + 1,
-                }
-            })
-            .collect()
-    })
+    translate(source, mode, options)
+        .map_err(|errors| diagnostics(&options.file_name, source, errors))
 }
 
-fn translate(
-    source: &str,
+fn diagnostics(file: &str, source: &str, errors: Vec<Rejection>) -> Vec<Diagnostic> {
+    let mut starts = vec![0];
+    let mut cr = false;
+    for (i, unit) in source.encode_utf16().enumerate() {
+        match unit {
+            10 if cr => *starts.last_mut().unwrap() = i + 1,
+            10 | 13 | 0x2028 | 0x2029 => starts.push(i + 1),
+            _ => {}
+        }
+        cr = unit == 13;
+    }
+    errors
+        .into_iter()
+        .map(|error| {
+            let line = starts.partition_point(|&start| start <= error.offset);
+            Diagnostic {
+                code: error.code,
+                message: error.message,
+                file_name: file.to_owned(),
+                line,
+                column: error.offset - starts[line - 1] + 1,
+            }
+        })
+        .collect()
+}
+
+fn validate_options(
     mode: Mode,
     options: &CompileOptions,
-) -> std::result::Result<String, Vec<Rejection>> {
+) -> std::result::Result<(), Vec<Rejection>> {
     let namespace = options.namespace.as_str();
     if !namespace
         .as_bytes()
@@ -159,35 +164,50 @@ fn translate(
             "Choose a fresh namespace starting with an uppercase ASCII letter, using only letters and digits. Prop, Sort and Type are reserved.",
         )]);
     }
+    if mode != Mode::TypeScript && options.numbers != NumberMode::Js {
+        return Err(vec![Rejection::at_start(
+            "JS_NUMBERS",
+            "JavaScript requires --numbers js.",
+        )]);
+    }
+    Ok(())
+}
+
+fn translate(
+    source: &str,
+    mode: Mode,
+    options: &CompileOptions,
+) -> std::result::Result<String, Vec<Rejection>> {
+    validate_options(mode, options)?;
+    let namespace = options.namespace.as_str();
     let nodes = if mode != Mode::TypeScript {
-        if options.numbers != NumberMode::Js {
-            return Err(vec![Rejection::at_start(
-                "JS_NUMBERS",
-                "JavaScript requires --numbers js.",
-            )]);
-        }
         check::javascript(source)?
     } else {
         check::check(source)?
     };
-    // Recursive lowering and printing should not depend on the caller's stack
-    // size. Syntax, dependency and continuation depths are separately bounded.
+    compiler_stack(|| {
+        if mode != Mode::TypeScript {
+            return javascript::emit(
+                ast::Node::root(&nodes),
+                source,
+                namespace,
+                mode == Mode::Certificate,
+            );
+        }
+        let model = module::lower(ast::Node::root(&nodes), options.numbers)?;
+        Ok(emit::emit(&model, source, namespace, options.numbers))
+    })
+    .map_err(|e| vec![e])?
+    .map_err(|e| vec![e])
+}
+
+// Keep recursive lowering independent of the calling application's stack.
+fn compiler_stack<T: Send>(run: impl FnOnce() -> T + Send) -> Result<T> {
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
-            .spawn_scoped(scope, || {
-                if mode != Mode::TypeScript {
-                    return javascript::emit(
-                        ast::Node::root(&nodes),
-                        source,
-                        namespace,
-                        mode == Mode::Certificate,
-                    );
-                }
-                let model = module::lower(ast::Node::root(&nodes), options.numbers)?;
-                Ok(emit::emit(&model, source, namespace, options.numbers))
-            })
-            .map_err(|e| vec![Rejection::at_start("CLI_IO", e.to_string())])?;
-        worker.join().expect("compiler worker").map_err(|e| vec![e])
+            .spawn_scoped(scope, run)
+            .map_err(|e| Rejection::at_start("CLI_IO", e.to_string()))?;
+        Ok(worker.join().expect("compiler worker"))
     })
 }

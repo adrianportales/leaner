@@ -133,7 +133,7 @@ impl Scope<'_> {
 
     fn intrinsic(&self, name: &str) -> bool {
         !self.locals.contains(&name)
-            && !self.globals.contains(name)
+            && !self.globals.contains_key(name)
             && !self.constants.contains_key(name)
     }
 
@@ -141,11 +141,10 @@ impl Scope<'_> {
         let callee = e.get("callee");
         let args = e.list("arguments");
         if callee.kind() == "Identifier"
-            && self.globals.contains(callee.text())
+            && let Some(name) = self.globals.get(callee.text())
             && !self.locals.contains(&callee.text())
         {
-            let name = callee.text();
-            self.called.borrow_mut().insert(name.to_string());
+            self.called.borrow_mut().insert(name.clone());
             let mut values = Vec::new();
             for arg in args {
                 let v = self.expr(arg, steps)?;
@@ -280,7 +279,7 @@ impl Scope<'_> {
                     format!("(.read \"{id}\")")
                 } else if let Some(value) = self.constants.get(id) {
                     format!("(.lit {value})")
-                } else if self.globals.contains(id) {
+                } else if self.globals.contains_key(id) {
                     return Err(unsupported(e));
                 } else {
                     match id {

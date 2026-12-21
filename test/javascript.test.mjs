@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { sha256 } from './baseline/observe.mjs';
 import { expressions, words } from './test262/division.mjs';
-import { translateJavaScript as translate, verify } from './support.mjs';
+import { cli, translateJavaScript as translate, verify } from './support.mjs';
 
 function value(v) {
   if (v === undefined) return '.undefined';
@@ -525,4 +525,31 @@ test('standalone function declarations become internal Lean entry points', t => 
 example : result (Generated.f []) 60 = some (.returned (.bigint 8)) := by decide +kernel
 example : result (Generated.twice [.bigint 3]) 60 = some (.returned (.bigint 6)) := by decide +kernel
 `);
+});
+
+test('closed module links preserve default imports, constants, re-exports and cyclic calls', async t => {
+  const root = 'examples/javascript/modules/';
+  const invoice = await import('../examples/javascript/modules/main.js');
+  const parity = await import('../examples/javascript/modules/even.js');
+  let code = translate(readFileSync(root + 'main.js', 'utf8'), [
+    '--module', 'lib/api.js=' + root + 'lib/api.js', '--module', 'rates.js=' + root + 'rates.js',
+  ]);
+  // The cycle needs its real entry ID. Compile that trusted fixture from disk.
+  const cycle = spawnSync(cli, ['--namespace', 'Parity', root + 'even.js',
+    '--module', 'odd.js=' + root + 'odd.js'], { encoding: 'utf8', timeout: 60_000 });
+  assert.ifError(cycle.error);
+  assert.equal(cycle.status, 0, cycle.stderr);
+  code += cycle.stdout.replace('import Leaner.Source.Local\n', '') + observer;
+  code += 'example : Generated.base = ' + value(invoice.base) + ' := by decide +kernel\n';
+  for (const [q, price] of [[4n, 7n], [0n, 12n], [8n, -1000000000000000000000n]]) {
+    code += 'example : result (Generated.invoice [' + [q, price].map(value) +
+      ']) 100 = some ' + returned(invoice.invoice(q, price)) + ' := by decide +kernel\n';
+  }
+  for (const n of [0, 1, 4, 7]) {
+    for (const key of ['even', 'odd']) {
+      code += 'example : result (Parity.' + key + ' [' + value(n) + ']) 600 = some ' +
+        returned(parity[key](n)) + ' := by decide +kernel\n';
+    }
+  }
+  verify(t, code);
 });

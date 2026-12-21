@@ -5,17 +5,19 @@ mod aggregate;
 mod certificate;
 mod expressions;
 mod functions;
+mod link;
 mod modules;
+mod program;
 mod strings;
 mod switch;
 
 use crate::ast::Node;
-use crate::names::safe_name;
 use crate::{Rejection, Result};
+pub use link::{JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_modules};
+use program::Program;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
 
 const UNDEFINED: &str = "(.lit .undefined)";
 const TRUE: &str = "(.lit (.bool true))";
@@ -62,8 +64,12 @@ pub(super) fn emit<'a>(
         exports,
         values,
         internal,
-    } = modules::Module::read(root)?;
-    let globals = funcs.iter().filter_map(|f| f.binding).collect();
+        ..
+    } = modules::Module::read(root, false, true)?;
+    let globals = funcs
+        .iter()
+        .filter_map(|f| f.binding.map(|name| (name, name.to_owned())))
+        .collect();
     let certificate = if certify {
         let witness = match exports.as_slice() {
             [(name, index)] if !internal && values.is_empty() => {
@@ -80,84 +86,23 @@ pub(super) fn emit<'a>(
     } else {
         None
     };
-    let module = certificate
-        .as_ref()
-        .map_or_else(|| "Local".to_owned(), |c| format!("Local.{}", c.module));
-    let mut out = format!(
-        "import Leaner.Source.{module}\n\n-- ECMAScript module SHA-256: {:x}\nnamespace {namespace}\n",
-        Sha256::digest(source)
-    );
-    if internal {
-        out.push_str("\n-- Internal verification entry points. This module declares no exports.\n");
-    }
-    for (name, value) in values {
-        writeln!(
-            out,
-            "\ndef «{}» : _root_.Leaner.Source.Value :=\n  {value}",
-            safe_name(name)
-        )
-        .unwrap();
-    }
-    let called = RefCell::new(HashSet::new());
-    let mut bodies = Vec::new();
+    let mut program = Program::default();
     for f in &funcs {
-        let mut scope = Scope {
-            globals: &globals,
-            constants: &constants,
-            locals: Vec::new(),
-            aggregates: HashMap::new(),
-            numeric: HashSet::new(),
-            unsafe_writes: HashSet::new(),
-            fresh: Cell::new(0),
-            called: &called,
-        };
-        bodies.push(scope.function(f.node)?);
+        program.lower(f.node, f.binding.map(str::to_owned), &globals, &constants)?;
     }
-    // Store each callee once, even for mutual recursion. The machine keeps
-    // the module table on the continuation stack, outside all local scopes.
-    let called = called.into_inner();
-    if !called.is_empty() {
-        writeln!(out,"\nprivate def ts_moduleFunctions (entry : _root_.Leaner.Source.Local.Stmt) : _root_.Leaner.Source.Local.Stmt :=").unwrap();
-        for (i, f) in funcs.iter().enumerate() {
-            if let Some(name) = f.binding.filter(|n| called.contains(*n)) {
-                let params = functions::parameter_slots(&f.node.list("params"))
-                    .iter()
-                    .map(|name| format!("\"{name}\""))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                writeln!(
-                    out,
-                    "  (.withFunction \"{name}\" [{params}] {}",
-                    bodies[i].1
-                )
-                .unwrap();
-            }
-        }
-        writeln!(out, "  entry{}", ")".repeat(called.len())).unwrap();
-    }
-    for (name, i) in exports {
-        let body = &bodies[i].0;
-        let args = if funcs[i].node.list("params").is_empty() {
-            "_args"
-        } else {
-            "args"
-        };
-        let wrap = if called.is_empty() {
-            ""
-        } else {
-            "ts_moduleFunctions "
-        };
-        writeln!(out, "\ndef «{}» ({args} : List _root_.Leaner.Source.Value) : _root_.Leaner.Source.Local.Stmt :=\n  {wrap}{body}", safe_name(name)).unwrap();
-    }
-    if let Some(c) = certificate {
-        out.push_str(&c.theorem);
-    }
-    writeln!(out, "\nend {namespace}").unwrap();
-    Ok(out)
+    let identity = format!("-- ECMAScript module SHA-256: {:x}", Sha256::digest(source));
+    Ok(program.render(
+        namespace,
+        &identity,
+        &exports,
+        &values,
+        internal,
+        certificate,
+    ))
 }
 
 struct Scope<'a> {
-    globals: &'a HashSet<&'a str>,
+    globals: &'a HashMap<&'a str, String>,
     constants: &'a HashMap<&'a str, String>,
     locals: Vec<&'a str>,
     aggregates: HashMap<usize, aggregate::Aggregate<'a>>,
