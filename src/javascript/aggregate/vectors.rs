@@ -3,7 +3,7 @@
 //! so it can be chained but cannot silently become an independent copy.
 use super::{Aggregate, Node, Result, Scope, unsupported};
 
-fn method(e: Node<'_>) -> Option<(Node<'_>, &str)> {
+pub(super) fn method(e: Node<'_>) -> Option<(Node<'_>, &str)> {
     if e.kind() != "CallExpression" {
         return None;
     }
@@ -16,6 +16,10 @@ fn method(e: Node<'_>) -> Option<(Node<'_>, &str)> {
 
 pub(super) fn mutator(e: Node<'_>) -> Option<(Node<'_>, &str)> {
     method(e).filter(|(_, op)| matches!(*op, "fill" | "reverse" | "sort" | "copyWithin"))
+}
+
+pub(super) fn resizer(e: Node<'_>) -> Option<(Node<'_>, &str)> {
+    method(e).filter(|(_, op)| matches!(*op, "pop" | "push" | "shift" | "unshift" | "splice"))
 }
 
 impl Aggregate<'_> {
@@ -44,7 +48,7 @@ impl Scope<'_> {
             return false;
         };
         match op {
-            "split" | "toReversed" | "toSorted" | "toSpliced" | "with" => true,
+            "split" | "toReversed" | "toSorted" | "toSpliced" | "with" | "splice" => true,
             "keys" | "values" => obj.kind() == "Identifier" && obj.text() == "Object",
             "of" | "from" => obj.kind() == "Identifier" && obj.text() == "Array",
             // String and Array both have slice and concat. A primitive
@@ -173,6 +177,53 @@ impl Scope<'_> {
         }
     }
 
+    fn resizable(&self, obj: Node, steps: &mut Vec<String>) -> Result<String> {
+        let Some(layout) = self.data(obj, steps)? else {
+            return Err(unsupported(obj));
+        };
+        if !layout.ordinary_array() {
+            return Err(unsupported(obj));
+        }
+        if layout.vector.is_some() {
+            return Ok(layout.reference());
+        }
+        // A fixed literal created here has no other visible reference.
+        // Named receivers are promoted during declaration collection.
+        if obj.kind() != "ArrayExpression" {
+            return Err(unsupported(obj));
+        }
+        let dest = self.new_vector(steps).reference();
+        steps.push(format!(
+            "(.makeArray {dest} (.drop {} 0))",
+            layout.reference()
+        ));
+        Ok(dest)
+    }
+
+    pub(super) fn resize_result(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        let (obj, op) = resizer(e).ok_or_else(|| unsupported(e))?;
+        let a = self.resizable(obj, steps)?;
+        let args = self.vector_args(&e.list("arguments"), steps)?;
+        if matches!(op, "pop" | "shift") {
+            let last = op == "pop";
+            let i = if last { "(.ofInt (-1))" } else { ".zero" };
+            let value = self.save(
+                steps,
+                format!("(.arrayOp .at {a} (.lit (.number {i})) (.lit .undefined) false)"),
+            );
+            steps.push(format!("(.makeArray {a} (.removeEnd {a} {last}))"));
+            Ok(value)
+        } else {
+            let parts = if op == "push" {
+                format!("{a}, {args}")
+            } else {
+                format!("{args}, {a}")
+            };
+            steps.push(format!("(.makeArray {a} (.concat [{parts}]))"));
+            Ok(format!("(.arrayLength {a})"))
+        }
+    }
+
     pub(super) fn vector_build(&self, e: Node, dest: &str, steps: &mut Vec<String>) -> Result<()> {
         if e.kind() == "ArrayExpression" {
             let parts = self.segments(&e.list("elements"), false, steps)?;
@@ -185,6 +236,13 @@ impl Scope<'_> {
         let (obj, op) = method(e).ok_or_else(|| unsupported(e))?;
         let args = e.list("arguments");
         let builder = match op {
+            "splice" => {
+                let a = self.resizable(obj, steps)?;
+                let args = self.vector_args(&args, steps)?;
+                steps.push(format!("(.makeArray {dest} (.removed {a} {args}))"));
+                steps.push(format!("(.makeArray {a} (.transform .splice {a} {args}))"));
+                return Ok(());
+            }
             "keys" | "values"
                 if obj.text() == "Object" && self.intrinsic("Object") && args.len() == 1 =>
             {

@@ -38,12 +38,20 @@ private def arg (args : List Value) (i : Nat) : Value := args[i]?.getD .undefine
 private def overwrite (xs : List Value) (start : Nat) (ys : List Value) : List Value :=
   xs.take start ++ ys.take (xs.length - start) ++ xs.drop (start + ys.length)
 
-private def spliced (xs args : List Value) : Except Fault (List Value) := do
-  let start :: rest := args | return xs
-  let len := xs.length
+private def spliceRange (len : Nat) (args : List Value) : Except Fault (Nat × Nat × List Value) := do
+  let start :: rest := args | return (0, 0, [])
   let a ← endpoint len start
-  let count :: items := rest | return xs.take a
+  let count :: items := rest | return (a, len - a, [])
   let delete := min (len - a) (← integer len count).toNat
+  return (a, delete, items)
+
+def removed (xs args : List Value) : Except Fault (List Value) := do
+  let (a, delete, _) ← spliceRange xs.length args
+  return (xs.drop a).take delete
+
+private def spliced (xs args : List Value) : Except Fault (List Value) := do
+  let len := xs.length
+  let (a, delete, items) ← spliceRange len args
   let size := len - delete + items.length
   if size > 0x1fffffffffffff then throw .typeError
   if size > 0xffffffff then throw .rangeError

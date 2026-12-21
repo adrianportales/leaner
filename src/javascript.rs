@@ -133,6 +133,7 @@ struct Scope<'a> {
     aggregates: HashMap<usize, aggregate::Aggregate<'a>>,
     numeric: HashSet<usize>,
     unsafe_writes: HashSet<&'a str>,
+    resized: HashSet<&'a str>,
     fresh: Cell<usize>,
     called: &'a RefCell<HashSet<String>>,
 }

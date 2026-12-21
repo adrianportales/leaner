@@ -285,6 +285,31 @@ test('split, dense array copies and in-place transformations respect receiver an
   ]);
 });
 
+test('resizing dense arrays preserves removed elements, order, length and live iteration', async t => {
+  await checkBodies(t, [
+    ['const a=[]; return a.pop();'],
+    ['const a=[]; return a.shift();'],
+    ['const a=[]; return a.push(x, x++) + ":" + a.join();', 3],
+    ['const a=[1,2]; return a.unshift(4,3) + ":" + a.join();'],
+    ['const a=[1]; a.push(2,3); return a.shift() + a.pop() + a[0];'],
+    ['const a=[1,2,3]; const b=a.splice(1,1,4,5); return a.join()+"|"+b.join();'],
+    ['const a=[1,2,3]; return a.splice(-2).join()+"|"+a.join();'],
+    ['const a=[1,2,3]; return a.splice().length + a.length;'],
+    ['const a=[1,2,3]; return a.splice(undefined).join();'],
+    ['const a=[1,2,3]; a.splice(2,undefined,4); return a.join();'],
+    ['const a=[1,2]; return a.push(...a, a.pop()) + ":" + a.join();'],
+    ['const a=[1,2]; return a.pop(a.push(7)) + ":" + a.join();'],
+    ['const a=[1,2]; try { a.splice(0n,1); } catch {} return a.join();'],
+    ['const a=[1,2]; try { a.push(a.pop(),1n/0n); } catch {} return a.join();'],
+    ['const a=[1,2]; let t=0;for (const v of a){if (v===1) a.push(3);t+=v;}return t;'],
+    ['const a=[1,2,3]; let t=0;for(const v of a){t+=v; a.pop();}return t;'],
+    ['const a=x.split(""); a.unshift(1); return a.reverse().join();', 'abc'],
+    ['const a=[1,2]; a.push(a.shift()); return Object.hasOwn(a,"1");'],
+    ['return [3,1,2].pop();'],
+    ['const a=[1,2]; a.unshift(...x); return a.join();', '😊'],
+  ]);
+});
+
 test('own keys and values use enumeration order and string indices are code units', async t => {
   await checkBodies(t, [
     ['const a={z:1,2:2,1:3,y:4,z:5}; return Object.keys(a).join();'],

@@ -57,6 +57,9 @@ impl Scope<'_> {
         let obj = callee.get("object");
         let name = callee.get("property").identifier()?;
         let args = e.list("arguments");
+        if matches!(name, "pop" | "shift" | "push" | "unshift") {
+            return self.resize_result(e, steps).map(Some);
+        }
         if obj.kind() == "Identifier" && self.intrinsic(obj.text()) {
             match (obj.text(), name) {
                 ("JSON", "stringify") if args.len() <= 1 => {

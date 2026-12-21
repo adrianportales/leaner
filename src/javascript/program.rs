@@ -33,6 +33,7 @@ impl Program {
             aggregates: HashMap::new(),
             numeric: HashSet::new(),
             unsafe_writes: HashSet::new(),
+            resized: HashSet::new(),
             fresh: Cell::new(0),
             called: &self.called,
         };

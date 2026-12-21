@@ -204,6 +204,14 @@ impl<'a> Scope<'a> {
     // Account for writes anywhere in this function, including back edges.
     // A shadow's write may conservatively disqualify a name.
     pub(super) fn record_writes(&mut self, e: Node<'a>) {
+        if let Some((mut receiver, _)) = vectors::resizer(e) {
+            while let Some((base, _)) = vectors::mutator(receiver) {
+                receiver = base;
+            }
+            if receiver.kind() == "Identifier" {
+                self.resized.insert(receiver.text());
+            }
+        }
         if matches!(
             e.kind(),
             "AssignmentExpression" | "ForOfStatement" | "ForInStatement"
@@ -313,7 +321,8 @@ impl<'a> Scope<'a> {
             self.numeric.insert(self.locals.len());
         }
         if let Some(init) = d.child("init")
-            && self.vector_result(init)
+            && (self.vector_result(init)
+                || (init.kind() == "ArrayExpression" && self.resized.contains(name)))
         {
             self.aggregates
                 .insert(self.locals.len(), Aggregate::stored(self.temp(), false));

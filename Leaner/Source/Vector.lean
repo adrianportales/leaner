@@ -111,6 +111,8 @@ inductive ArraySource where
   | literal (xs : List Value)
   | drop (source : ArrayRef) (count : Nat)
   | transform (op : Dense.Op) (source args : ArrayRef)
+  | removed (source args : ArrayRef)
+  | removeEnd (source : ArrayRef) (last : Bool)
   | split (receiver : String) (args : ArrayRef)
   | concat (parts : List ArrayRef)
   | points (receiver : String)
@@ -134,10 +136,17 @@ def ArraySource.eval (env : Env) : ArraySource → Except Fault (List Value)
   | .literal xs => .ok xs
   | .drop a n => do return (← a.read env).drop n
   | .transform op a args => do Dense.apply op (← a.read env) (← args.read env)
+  | .removed a args => do Dense.removed (← a.read env) (← args.read env)
+  | .removeEnd a last => do
+    let xs ← a.read env
+    return if last then xs.dropLast else xs.tail
   | .split receiver args => do
     let xs ← args.read env
     Dense.split (← env.read receiver) (xs[0]?.getD .undefined) (xs[1]?.getD .undefined)
-  | .concat refs => do return (← refs.mapM (ArrayRef.read env)).flatten
+  | .concat refs => do
+    let result := (← refs.mapM (ArrayRef.read env)).flatten
+    if result.length > 0xffffffff then throw .rangeError
+    return result
   | .points receiver => do
     let .string s ← env.read receiver | throw .typeError
     return codePoints s
