@@ -23,17 +23,22 @@ fn operator(token: &str) -> Option<&'static str> {
 
 // Produce both canonical spelling and a proposed independent source tree.
 fn formula(e: Node, a: &str, b: &str) -> Option<(String, String)> {
+    arithmetic(e, a, b, None)
+}
+
+fn arithmetic(e: Node, a: &str, b: &str, local: Option<&str>) -> Option<(String, String)> {
     match e.kind() {
         "Identifier" if e.text() == a => Some((a.into(), ".first".into())),
         "Identifier" if e.text() == b => Some((b.into(), ".second".into())),
+        "Identifier" if Some(e.text()) == local => Some((e.text().into(), ".bound".into())),
         "bigint" if !e.non_decimal() => {
             Some((format!("{}n", e.text()), format!("(.lit {})", e.text())))
         }
         "BinaryExpression" => {
             let token = e.operator();
             let op = operator(token)?;
-            let (l, x) = formula(e.get("left"), a, b)?;
-            let (r, y) = formula(e.get("right"), a, b)?;
+            let (l, x) = arithmetic(e.get("left"), a, b, local)?;
+            let (r, y) = arithmetic(e.get("right"), a, b, local)?;
             Some((
                 format!("({l} {token} {r})"),
                 format!("(.binary .{op} {x} {y})"),
@@ -72,7 +77,7 @@ fn predicate(e: Node, a: &str, b: &str) -> Option<String> {
 }
 
 pub(super) fn propose(source: &str, name: &str, f: Node) -> Option<Witness> {
-    canonical(source, name, f).or_else(|| single_return(source, name, f))
+    canonical(source, name, f).or_else(|| named_export(source, name, f))
 }
 
 fn boolean(e: Node, a: &str, b: Option<&str>) -> Option<String> {
@@ -97,7 +102,7 @@ fn boolean(e: Node, a: &str, b: Option<&str>) -> Option<String> {
     }
 }
 
-fn single_return(source: &str, name: &str, f: Node) -> Option<Witness> {
+fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration"
         || !source.is_ascii()
         || source.contains("//")
@@ -118,23 +123,55 @@ fn single_return(source: &str, name: &str, f: Node) -> Option<Witness> {
         _ => return None,
     };
     let args = b.map_or_else(|| a.to_string(), |b| format!("{a},{b}"));
-    let expr = compact
-        .strip_prefix(&format!("exportfunction{name}({args}){{return"))?
+    let text = compact
+        .strip_prefix(&format!("exportfunction{name}({args}){{"))?
         .strip_suffix(";}")?;
+    let body = f.get("body").list("body");
+    let (stmt, before) = body.split_last()?;
+    if stmt.kind() != "ReturnStatement" {
+        return None;
+    }
+    let expression = stmt.child("argument")?;
+    if let [decl] = before {
+        let b = b?;
+        if decl.kind() != "VariableDeclaration" || decl.declaration_kind() != "const" {
+            return None;
+        }
+        let vars = decl.list("declarations");
+        let [binding] = vars.as_slice() else {
+            return None;
+        };
+        let z = binding.get("id").identifier().ok()?;
+        let expressions = text.strip_prefix(&format!("const{z}="))?;
+        let (left, right) = expressions.split_once(";return")?;
+        if !left
+            .bytes()
+            .chain(right.bytes())
+            .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%".contains(&c))
+        {
+            return None;
+        }
+        let (_, init) = formula(binding.child("init")?, a, b)?;
+        let (_, body) = arithmetic(expression, a, b, Some(z))?;
+        return Some(witness(
+            "Binding",
+            source,
+            name,
+            "Binding.Correct",
+            &format!(" \"{a}\" \"{b}\" \"{z}\" {init} {body}"),
+            "Binding.certify (by decide) rfl",
+        ));
+    }
+    if !before.is_empty() {
+        return None;
+    }
+    let expr = text.strip_prefix("return")?;
     if !expr
         .bytes()
         .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!?:&|".contains(&c))
     {
         return None;
     }
-    let body = f.get("body").list("body");
-    let [stmt] = body.as_slice() else {
-        return None;
-    };
-    if stmt.kind() != "ReturnStatement" {
-        return None;
-    }
-    let expression = stmt.child("argument")?;
     // Preserve the BigInt certificate for an ambiguous two-input projection.
     if let Some(second) = b
         && let Some(result) = infix(source, name, expression, a, second)

@@ -47,6 +47,7 @@ const CERTIFIED: &[(&str, &str)] = modules![
 ];
 const EXACT: &[(&str, &str)] = modules!["Source/Local/Certified"];
 const BOOLEAN: &[(&str, &str)] = modules!["Source/Local/BooleanExpr"];
+const BINDING: &[(&str, &str)] = modules!["Source/Local/Binding"];
 // Each checker in this list uses the ones above it.
 const FORMULAS: &[(&str, &str)] = modules![
     "Source/Local/Formula",
@@ -87,27 +88,23 @@ pub fn check(code: &str) -> Result<(), Error> {
         } else {
             &[]
         };
-        let checker = match code.lines().next() {
-            Some("import Leaner.Source.Local.Certified") => EXACT,
-            Some("import Leaner.Source.Local.Formula") => &FORMULAS[..1],
-            Some("import Leaner.Source.Local.Infix" | "import Leaner.Source.Local.BooleanExpr") => {
-                &FORMULAS[..2]
-            }
-            Some("import Leaner.Source.Local.Predicate") => &FORMULAS[..3],
-            Some("import Leaner.Source.Local.Named") => FORMULAS,
-            _ => &[],
-        };
-        let boolean = if code.starts_with("import Leaner.Source.Local.BooleanExpr\n") {
-            BOOLEAN
-        } else {
-            &[]
+        let empty = &FORMULAS[..0];
+        let (checker, extension) = match code.lines().next() {
+            Some("import Leaner.Source.Local.Certified") => (EXACT, empty),
+            Some("import Leaner.Source.Local.Formula") => (&FORMULAS[..1], empty),
+            Some("import Leaner.Source.Local.Infix") => (&FORMULAS[..2], empty),
+            Some("import Leaner.Source.Local.BooleanExpr") => (&FORMULAS[..2], BOOLEAN),
+            Some("import Leaner.Source.Local.Binding") => (&FORMULAS[..2], BINDING),
+            Some("import Leaner.Source.Local.Predicate") => (&FORMULAS[..3], empty),
+            Some("import Leaner.Source.Local.Named") => (FORMULAS, empty),
+            _ => (empty, empty),
         };
         for (module, text) in RUNTIME
             .iter()
             .chain(extra)
             .chain(proofs)
             .chain(checker)
-            .chain(boolean)
+            .chain(extension)
         {
             let source = target.join(format!("{module}.lean"));
             fs::create_dir_all(source.parent().unwrap())?;

@@ -106,6 +106,7 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
     use leaner::javascript_certificate;
     for (stem, name) in [
         ("access", "Access"),
+        ("revenue", "Revenue"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
         ("negate", "Negate"),
@@ -342,5 +343,35 @@ fn repetition_and_padding_require_a_bounded_literal_count() {
             assert_eq!(errors[0].code, "JS_UNSUPPORTED");
         }
         compile(&format!("export const f = x => 'a'.{method}(65536);"));
+    }
+}
+
+#[test]
+fn lexical_certificates_preserve_abrupt_initializers_and_binding_identity() {
+    let options = CompileOptions::default();
+    for (code, term) in [
+        ("const c=a/0n; return b;", ".binary .div .first (.lit 0)"),
+        (
+            "const c=b; return c+c*a;",
+            ".binary .add .bound (.binary .mul .bound .first)",
+        ),
+    ] {
+        let src = format!("export function charge(a,b) {{ {code} }}");
+        let proof = leaner::javascript_certificate(&src, &options).unwrap();
+        assert!(proof.contains("Binding.Correct"));
+        assert!(proof.contains(term));
+    }
+    for code in [
+        "let c=a; return c;",
+        "const c=c; return b;",
+        "const c=a, d=b; return d;",
+        "const c=0x10n; return b;",
+        "const c=1n\n return c;",
+        "const c=a; return c > b;",
+        "const c=a; return b + 1;",
+    ] {
+        let src = format!("export function charge(a,b) {{ {code} }}");
+        let error = leaner::javascript_certificate(&src, &options).unwrap_err();
+        assert_eq!(error[0].code, "JS_CERTIFICATE");
     }
 }

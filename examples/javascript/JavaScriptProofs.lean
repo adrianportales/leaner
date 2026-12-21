@@ -8,12 +8,18 @@ import Pricing
 import Safe
 import Budget
 import Access
+import Revenue
 
 /-! Properties of the actual compiled functions. The certificates in the
-imports also classify source traces for negate, grant, compute42, total, quotient, affordable and allowed. -/
+imports also classify source traces for negate, grant, compute42, total, quotient, affordable, allowed and revenue. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+theorem revenue (price count : Int) (ys : List Local.Event) :
+    Local.Observes (Revenue.revenue [.bigint price, .bigint count]) ys ↔
+      ys = [.returned (.bigint (price * count - 1))] :=
+  (Revenue.revenue_correct.2 ⟨price, count⟩).2 ys
 
 theorem allowed (active blocked : Bool) (ys : List Local.Event) :
     Local.Observes (Access.allowed [.bool active, .bool blocked]) ys ↔
