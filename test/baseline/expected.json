@@ -1,8 +1,13 @@
 {
+  "bigint-machine": {
+    "calls": 1,
+    "diagnostics": [],
+    "sha256": "e00c012980d9f330b7c09789a47b84ce6dd4cc1f6369666f20e9fea384ff8040"
+  },
   "claims": {
-    "calls": 2,
+    "calls": 3,
     "diagnostics": ["L100@1:1"],
-    "sha256": "8241d7a70bf8cbe596312063631b5914c2e769203e1a2eb9c587e121fc4690e3"
+    "sha256": "3850d623e3cc6bd3637f1e986211cb6bbf47eeeaddb4e4eb4a0b6fa1eff3f9bf"
   },
   "cli": {
     "calls": 31,
@@ -51,7 +56,7 @@
       "L001@1:1",
       "L001@1:1",
       "L100@1:14",
-      "L100@1:15",
+      "L100@1:36",
       "L100@1:45",
       "L100@1:15",
       "L204@1:11",
@@ -84,7 +89,7 @@
       "L101@1:1",
       "L202@1:11"
     ],
-    "sha256": "44a64d46d8784a32d223a3f504a5d8be59e157c87d109ecafab5b10bc0d82f18"
+    "sha256": "f549ca7cb3fdffaf1ec77e74c659673da5f516eaad7f437aeac0df7e603471ad"
   },
   "differential": {
     "calls": 2,
@@ -132,13 +137,18 @@
     ],
     "sha256": "1c333e75ddfe81a2ecdc411e588a11745eab9194357e25ae8aa4284c536d5356"
   },
+  "node-buffer": {
+    "calls": 1,
+    "diagnostics": [],
+    "sha256": "48c1cbcaf438cc9857b10b37dec8ae0fdb427fca2bcead5432497f8e4c6c6951"
+  },
   "number-bitwise": {
     "calls": 1,
     "diagnostics": [],
     "sha256": "3037ed6dd4889d8ee6538c540306cf7d2fae1f417b63ddc9635581b00f4f70cb"
   },
   "number-compiler": {
-    "calls": 77,
+    "calls": 86,
     "diagnostics": [
       "L100@1:26",
       "L100@1:26",
@@ -152,11 +162,20 @@
       "TS2365@1:26",
       "L100@1:28",
       "L100@1:28",
+      "L100@1:28",
+      "L100@1:28",
       "L201@1:32",
+      "TS2365@1:26",
+      "TS2365@1:26",
+      "TS2367@1:26",
       "L100@1:13",
       "L200@1:11",
       "L100@1:13",
       "L200@1:11",
+      "L201@1:15",
+      "L200@1:11",
+      "L201@1:17",
+      "L200@1:17",
       "L100@1:13",
       "L200@1:11",
       "L100@1:11",
@@ -168,7 +187,7 @@
       "L100@1:11",
       "L100@1:11"
     ],
-    "sha256": "bf47ca3c75bcd1d67bbbc1bc0a508b84c96a7aedded3568cd932617639fa9cfd"
+    "sha256": "3344701766677a6f35ac499f3858a356078f853f2ad706cd0f0b5c7e8f7c781b"
   },
   "number-differential": {
     "calls": 2,
@@ -184,6 +203,34 @@
     "calls": 1,
     "diagnostics": [],
     "sha256": "edc3200b9b4dd80d97b5b6d0103f09729d9e5644ddfdb43e0ff8801d2a25c1dd"
+  },
+  "test262": {
+    "calls": 1,
+    "diagnostics": [],
+    "sha256": "776690999185d3570f63de58d8f8636b6bf5310227626d3606b46220e39b2417"
+  },
+  "test262-bigint": {
+    "calls": 14,
+    "diagnostics": [
+      "L100@1:21",
+      "L100@1:22",
+      "L100@1:21",
+      "L100@1:39",
+      "L100@1:21",
+      "L100@1:22",
+      "L100@1:21",
+      "L100@1:39",
+      "L100@1:21",
+      "L100@1:21",
+      "L100@1:24",
+      "L100@1:21"
+    ],
+    "sha256": "4425abff2817011e90173e52dd6015c9f5ec7889181d5ccfd8fbf938f6b390e8"
+  },
+  "test262-conversions": {
+    "calls": 1,
+    "diagnostics": [],
+    "sha256": "fd4a4241aa5fd801d4cfa5a5a71ade03a15393094ca005ca2702572befe73b48"
   },
   "vscode": {
     "calls": 2,

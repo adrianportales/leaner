@@ -54,7 +54,11 @@ test('the CLI must embed the complete pinned runtime', () => {
   const path = 'Leaner/Runtime/Number.lean';
   const declaration = 'include_str!("../' + path + '")';
   assert.deepEqual(embeddedModules(declaration, { [path]: 'digest' }), [path]);
-  for (const verifier of ['', declaration + declaration]) {
+  const list = 'modules!["Runtime/Number", "Source/Local",]';
+  assert.deepEqual(embeddedModules(list, { [path]: 'digest' }),
+    [path, 'Leaner/Source/Local.lean']);
+  for (const verifier of ['', declaration + declaration, list + list,
+    'modules!["Runtime/Other"]', 'modules!["Source/Local"]']) {
     assert.throws(() => embeddedModules(verifier, { [path]: 'digest' }));
   }
 });
