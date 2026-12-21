@@ -58,9 +58,10 @@ example (c : Context) :
 -- valid lengths. The incompatible result rejects before mapper invocation.
 private def mismatch (p : Program) : Context :=
   { program := p, world := {
-      store.objects := #[{}, {}, {}, {}, {}, {}]
+      store.objects := HeapArray.ofArray #[{}, {}, {}, {}, {}, {}]
       wellKnown := [("species", 0)]
-      slots := #[some (.typed 1 ⟨.int8, 0, some 1⟩), some (.buffer ⟨1, none, false, []⟩),
+      slots := HeapArray.ofArray #[
+        some (.typed 1 ⟨.int8, 0, some 1⟩), some (.buffer ⟨1, none, false, []⟩),
         some (.function (.native "ctor" true)), some (.function (.native "mapper")),
         some (.typed 5 ⟨.bigInt64, 0, some 1⟩), some (.buffer ⟨8, none, false, []⟩)] } }
 
@@ -86,8 +87,8 @@ example (p : Program) :
 
 private def dataExample (p : Program) (b : Bytes.Buffer) : Context :=
   { program := p, world := {
-      store.objects := #[{}, {}, {}, {}]
-      slots := #[some (.view 1 ⟨0, some 4⟩), some (.buffer b), none, none] } }
+      store.objects := HeapArray.ofArray #[{}, {}, {}, {}]
+      slots := HeapArray.ofArray #[some (.view 1 ⟨0, some 4⟩), some (.buffer b), none, none] } }
 
 -- The offset and value conversions run in order. Either shrinkage or
 -- detachment during the second conversion invalidates the fixed view.

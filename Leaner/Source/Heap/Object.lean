@@ -259,8 +259,150 @@ inductive WritePlan where
   | define (target : Nat) (descriptor : Descriptor)
   deriving DecidableEq, Repr, Inhabited
 
+/-! The kernel implements an array through a list. A push onto a long
+initial library would repeatedly traverse the entire list. Save the
+library length separately and push new objects into a second array. -/
+
+private structure Segments (α : Type) where
+  initial : Array α
+  boundary : Nat
+  valid : initial.size = boundary
+  fresh : Array α
+
+private def Segments.flatten (s : Segments α) : Array α := s.initial ++ s.fresh
+
+/-- Two representations are equal exactly when concatenating their
+contents yields the same array. Clients cannot observe the split. -/
+def HeapArray (α : Type) := Quot (fun a b : Segments α => a.flatten = b.flatten)
+
+namespace HeapArray
+
+variable {α : Type}
+
+/-- Typed arrays coerce automatically. Use this function for literals
+whose elements need an expected type, such as `#[{}, {}]`. -/
+def ofArray (a : Array α) : HeapArray α := Quot.mk _ ⟨#[], 0, rfl, a⟩
+
+def indexed (a : Array α) (n : Nat) (h : a.size = n) : HeapArray α :=
+  Quot.mk _ ⟨a, n, h, #[]⟩
+
+def toArray : HeapArray α → Array α := Quot.lift Segments.flatten (fun _ _ h => h)
+
+theorem ext {a b : HeapArray α} (h : a.toArray = b.toArray) : a = b := by
+  revert h
+  refine Quot.inductionOn a ?_
+  intro x
+  refine Quot.inductionOn b ?_
+  exact fun y eq => Quot.sound eq
+
+instance : Coe (Array α) (HeapArray α) := ⟨ofArray⟩
+instance : Inhabited (HeapArray α) := ⟨ofArray #[]⟩
+instance [Repr α] : Repr (HeapArray α) where
+  reprPrec a := reprPrec a.toArray
+instance [DecidableEq α] : DecidableEq (HeapArray α) := fun a b =>
+  decidable_of_iff (a.toArray = b.toArray) ⟨ext, congrArg toArray⟩
+
+@[simp] theorem ofArray_toArray (a : Array α) : (ofArray a).toArray = a := by
+  change #[] ++ a = a
+  simp
+
+@[simp] theorem indexed_toArray (a : Array α) (n : Nat) (h : a.size = n) :
+    (indexed a n h).toArray = a := by
+  change a ++ #[] = a
+  simp
+
+-- Each optimized operation must agree with its flat-array counterpart.
+-- That proof also discharges the quotient's independence obligation.
+private def observe {β : Type} (op : Array α → β) (fast : Segments α → β)
+    (correct : ∀ s, fast s = op s.flatten) : HeapArray α → β :=
+  Quot.lift fast fun a b same =>
+    (correct a).trans ((congrArg op same).trans (correct b).symm)
+
+private theorem observe_eq {β : Type} (op : Array α → β) (fast : Segments α → β)
+    (correct : ∀ s, fast s = op s.flatten) (a : HeapArray α) :
+    observe op fast correct a = op a.toArray :=
+  Quot.inductionOn a correct
+
+def size : HeapArray α → Nat :=
+  observe Array.size (fun s => s.boundary + s.fresh.size) (by
+    intro s; simp [Segments.flatten, s.valid])
+
+@[simp] theorem size_toArray (a : HeapArray α) : a.toArray.size = a.size := by
+  unfold size
+  rw [observe_eq]
+
+private def read (a : HeapArray α) (i : Nat) : Option α :=
+  observe (fun xs => xs[i]?)
+    (fun s => if i < s.boundary then s.initial[i]? else s.fresh[i - s.boundary]?)
+    (by intro s; simp only [Segments.flatten, Array.getElem?_append, s.valid]) a
+
+private theorem read_eq (a : HeapArray α) (i : Nat) : a.read i = a.toArray[i]? := by
+  unfold read
+  rw [observe_eq]
+
+instance : GetElem? (HeapArray α) Nat α (fun a i => i < a.size) where
+  getElem a i h := (a.read i).get (by simp [read_eq, h])
+  getElem? := read
+
+@[simp] theorem getElem?_eq (a : HeapArray α) (i : Nat) : a[i]? = a.toArray[i]? :=
+  read_eq a i
+
+instance : LawfulGetElem (HeapArray α) Nat α (fun a i => i < a.size) where
+  getElem?_def a i _ := by
+    change a.read i = if h : i < a.size then some ((a.read i).get _) else none
+    split
+    · simp
+    · rw [read_eq]; simp; omega
+
+private def modify (op : Array α → Array α) (fast : Segments α → Segments α)
+    (correct : ∀ s, (fast s).flatten = op s.flatten) : HeapArray α → HeapArray α :=
+  Quot.lift (fun s => Quot.mk _ (fast s)) fun a b same =>
+    Quot.sound ((correct a).trans ((congrArg op same).trans (correct b).symm))
+
+private theorem modify_eq (op : Array α → Array α) (fast : Segments α → Segments α)
+    (correct : ∀ s, (fast s).flatten = op s.flatten) (a : HeapArray α) :
+    (modify op fast correct a).toArray = op a.toArray :=
+  Quot.inductionOn a correct
+
+def push (a : HeapArray α) (x : α) : HeapArray α :=
+  modify (·.push x) (fun s => { s with fresh := s.fresh.push x })
+    (fun _ => Array.append_push) a
+
+def setIfInBounds (a : HeapArray α) (i : Nat) (x : α) : HeapArray α :=
+  modify (·.setIfInBounds i x) (fun s =>
+    if i < s.boundary then
+      { s with initial := s.initial.setIfInBounds i x, valid := Array.size_setIfInBounds.trans s.valid }
+    else { s with fresh := s.fresh.setIfInBounds (i - s.boundary) x })
+    (by
+      intro s
+      simp only [Segments.flatten, Array.setIfInBounds_append, s.valid]
+      split <;> rfl) a
+
+@[simp] theorem push_toArray (a : HeapArray α) (x : α) :
+    (a.push x).toArray = a.toArray.push x := by
+  unfold push
+  rw [modify_eq]
+
+@[simp] theorem set_toArray (a : HeapArray α) (i : Nat) (x : α) :
+    (a.setIfInBounds i x).toArray = a.toArray.setIfInBounds i x := by
+  unfold setIfInBounds
+  rw [modify_eq]
+
+@[simp] theorem size_push (a : HeapArray α) (x : α) : (a.push x).size = a.size + 1 := by
+  rw [← size_toArray, push_toArray, Array.size_push, size_toArray]
+
+theorem getElem?_push_size (a : HeapArray α) (x : α) : (a.push x)[a.size]? = some x := by
+  rw [getElem?_eq, push_toArray, ← size_toArray a, Array.getElem?_push_size]
+
+theorem lt_of_present {a : HeapArray α} {i : Nat} {v : α} (h : a[i]? = some v) :
+    i < a.size := by
+  rw [getElem?_eq] at h
+  simpa using (Array.getElem?_eq_some_iff.mp h).choose
+
+end HeapArray
+
 structure Store where
-  objects : Array Object := #[]
+  objects : HeapArray Object := HeapArray.ofArray #[]
   deriving DecidableEq, Repr, Inhabited
 
 namespace Store
@@ -685,18 +827,18 @@ namespace Store
 
 @[simp] theorem get_alloc (s : Store) (o : Object) :
     (s.alloc o).1.get? (s.alloc o).2 = some o := by
-  simp [get?, alloc]
+  exact HeapArray.getElem?_push_size s.objects o
 
 theorem alloc_preserves {s : Store} {id : Nat} {old : Object}
     (present : s.get? id = some old) (o : Object) : (s.alloc o).1.get? id = some old := by
-  obtain ⟨h, _⟩ := Array.getElem?_eq_some_iff.mp present
+  have h := HeapArray.lt_of_present (a := s.objects) present
   simp [get?, alloc, Array.getElem?_push, Nat.ne_of_lt h]
-  exact present
+  simpa [get?] using present
 
 private theorem edit_here {s : Store} {id : Nat} {o : Object}
     (present : s.get? id = some o) (f : Object → Object × Bool) :
     (s.edit id f).1.get? id = some (f o).1 := by
-  obtain ⟨h, _⟩ := Array.getElem?_eq_some_iff.mp present
+  have h := HeapArray.lt_of_present (a := s.objects) present
   rw [edit, present]
   simp [get?, Array.getElem?_setIfInBounds, h]
 
@@ -735,7 +877,7 @@ theorem lookup_own {s : Store} {id : Nat} {k : Key} {p : Property}
   unfold lookup
   cases h : s.objects.size with
   | zero =>
-    have missing : s.get? id = none := Array.getElem?_eq_none_iff.mpr (by omega)
+    have missing : s.get? id = none := by simp [get?, h]
     simp [getOwn, missing] at present
   | succ _ => simp [lookupFrom, present]
 
@@ -778,7 +920,7 @@ example : Descriptor.apply { getter := some (some 1) } true
   by decide +kernel
 
 private def sample : Store :=
-  { objects := #[{ properties := [(.name "x", .data .null true false false),
+  { objects := HeapArray.ofArray #[{ properties := [(.name "x", .data .null true false false),
                     (.name "y", .accessor (some 2) (some 3) false false)] },
                  { proto := some 0 }, {}, {}] }
 

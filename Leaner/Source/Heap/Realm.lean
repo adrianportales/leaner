@@ -117,10 +117,13 @@ def knownSymbols : List String :=
   ["asyncIterator", "hasInstance", "isConcatSpreadable", "iterator", "match", "matchAll",
    "replace", "search", "species", "split", "toPrimitive", "toStringTag", "unscopables"]
 
+private def knownSymbolInfo (name : String) : SymbolInfo :=
+  { description := some (utf16 ("Symbol." ++ name)) }
+
 private def symbols : Setup Unit := do
   let ctor ← constructor "Symbol" 0 false
   for name in knownSymbols do
-    let (w,id) := (← get).symbol ⟨some (utf16 ("Symbol." ++ name)), false⟩
+    let (w,id) := (← get).symbol (knownSymbolInfo name)
     set { w with wellKnown := (name,id) :: w.wellKnown }
     value ctor name (.sym id) false false
   methods "Symbol" [("for",1), ("keyFor",1)]
@@ -203,25 +206,49 @@ def build (setup : Setup Unit) : World :=
 private def layout : List (String × Nat) :=
   [("Object.prototype",0), ("globalThis",1), ("Function.prototype",2)]
 
-/-- Separate the shape of the initial arrays from their contents. A
-kernel reduction of a closed function can allocate and read a fresh
-object without unfolding the installation of every standard method. -/
-private def indexArray {α : Type} (a : Array α) (size : Nat) (fallback : α) : Array α :=
-  ((List.range size).map fun i => a[i]?.getD fallback).toArray
+/-- Index the full table behind a boundary visible to the kernel. Reading
+a built-in still uses its actual entry. Allocating and mutating a fresh
+object does not require reducing the library installation. -/
+private def indexArray {α : Type} (a : HeapArray α) (size : Nat) (fallback : α) : HeapArray α :=
+  let entries := if a.size = size then a.toArray
+    else ((List.range size).map fun i => a[i]?.getD fallback).toArray
+  HeapArray.indexed entries size (by unfold entries; split <;> simp_all)
 
-private theorem indexArray_eq {α : Type} (a : Array α) (fallback : α) :
+private theorem indexArray_eq {α : Type} (a : HeapArray α) (fallback : α) :
     indexArray a a.size fallback = a := by
-  apply Array.ext
-  · simp [indexArray]
-  · intro i _ hi
-    simp [indexArray, Array.getElem?_eq_getElem hi, hi]
+  apply HeapArray.ext
+  simp [indexArray]
+
+-- Creating a private class token needs the current symbol count. Its
+-- initial value and the symbol identities are fixed by Realm.symbols.
+private def initialSymbols : Array SymbolInfo := (knownSymbols.map knownSymbolInfo).toArray
+
+private def validMetadata (w : World) : Bool :=
+  (w.classes.isEmpty && w.privateNames.isEmpty && w.privateSlots.isEmpty) &&
+  (w.templates.isEmpty && w.joining.isEmpty && w.metaObjects.isEmpty) &&
+  (w.moduleEnvs.isEmpty && w.namespaces.isEmpty) &&
+  (w.symbols == initialSymbols && w.wellKnown == knownSymbols.zipIdx.reverse)
+
+private def indexedMetadata (w : World) : World :=
+  { w with
+    classes := [], privateNames := [], privateSlots := []
+    templates := [], joining := [], metaObjects := []
+    moduleEnvs := #[], namespaces := #[]
+    symbols := initialSymbols, wellKnown := knownSymbols.zipIdx.reverse }
+
+private theorem indexedMetadata_eq (w : World) (h : validMetadata w) : indexedMetadata w = w := by
+  simp only [validMetadata, Bool.and_eq_true, List.isEmpty_iff, Array.isEmpty_iff, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨classes, names⟩, slots⟩, ⟨⟨templates, joining⟩, meta⟩⟩, ⟨envs, spaces⟩⟩, syms, keys⟩ := h
+  unfold indexedMetadata
+  rw [← envs, ← spaces, ← classes, ← names, ← slots, ← templates, ← joining, ← meta, ← syms, ← keys]
 
 def validLayout (w : World) (size : Nat) : Bool :=
   w.setupError.isNone && w.global == 1 && w.intrinsics.take 3 == layout &&
-  w.store.objects.size == size && w.slots.size == size && w.cells == ({} : Cells)
+  w.store.objects.size == size && w.slots.size == size && w.cells == ({} : Cells) &&
+  validMetadata w
 
 def indexed (w : World) (size : Nat) : World :=
-  { w with
+  { indexedMetadata w with
     global := 1, setupError := none, cells := {}
     intrinsics := layout ++ w.intrinsics.drop 3
     store.objects := indexArray w.store.objects size {}
@@ -229,12 +256,24 @@ def indexed (w : World) (size : Nat) : World :=
 
 theorem indexed_eq (w : World) (size : Nat) (h : validLayout w size) : indexed w size = w := by
   simp only [validLayout, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨⟨⟨⟨err, globalId⟩, first⟩, objects⟩, slots⟩, cells⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨err, globalId⟩, first⟩, objects⟩, slots⟩, cells⟩, cached⟩ := h
   have os := indexArray_eq w.store.objects {}
   have ss := indexArray_eq w.slots none
   rw [objects] at os
   rw [slots] at ss
   unfold indexed
-  rw [os, ss, ← first, List.take_append_drop, ← globalId, ← err, ← cells]
+  rw [indexedMetadata_eq w cached, os, ss, ← first, List.take_append_drop, ← globalId, ← err, ← cells]
+
+/-- Observing a fresh allocation requires no assumption about the
+entries before the boundary. -/
+theorem indexed_alloc (w : World) (size : Nat) (o : Object) (s : Option Slot) :
+    let (next, id) := (indexed w size).alloc o s
+    id = size ∧ next.store.get? id = some o ∧ next.slot id = s :=
+  ⟨rfl, Store.get_alloc (indexed w size).store o, World.alloc_slot (indexed w size) o s rfl⟩
+
+-- Fresh reads and updates must also reduce with an opaque library.
+example (w : World) (o : Object) (s : Slot) :
+    let (next, id) := (indexed w 64).alloc o
+    (next.update id s).slot id = some s ∧ next.store.get? id = some o := ⟨rfl, rfl⟩
 
 end Leaner.Source.Heap.Realm

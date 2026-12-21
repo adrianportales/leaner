@@ -314,8 +314,8 @@ theorem wait_requires_sharing (id buffer : Nat) (view : Bytes.TypedView)
 private def sample (p : Program) (b : Bytes.Buffer) (shared := true) : Context :=
   { program := p, world := {
       shared := if shared then [1] else []
-      store.objects := #[{}, {}, {}, {}, {}]
-      slots := #[some (.typed 1 ⟨.int32, 0, none⟩), some (.buffer b), none, none, none] } }
+      store.objects := HeapArray.ofArray #[{}, {}, {}, {}, {}]
+      slots := HeapArray.ofArray #[some (.typed 1 ⟨.int32, 0, none⟩), some (.buffer b), none, none, none] } }
 
 theorem grow_rechecks_length (p : Program) :
     let a := sample p ⟨4, some 12, false, []⟩
@@ -389,8 +389,8 @@ private def waitAtOffset (kind : Kind) (expected : Val) : Option Val :=
   let width := Bytes.bytesPerElement kind
   let b : Bytes.Buffer := ⟨4 * width, none, false, [⟨2 * width, [9]⟩]⟩
   let c : Context := { program := { code := #[], exports := [] }, world := {
-    shared := [1], store.objects := #[{}, {}],
-    slots := #[some (.typed 1 ⟨kind, width, some 3⟩), some (.buffer b)] } }
+    shared := [1], store.objects := HeapArray.ofArray #[{}, {}],
+    slots := HeapArray.ofArray #[some (.typed 1 ⟨kind, width, some 3⟩), some (.buffer b)] } }
   match run "Atomics.wait" .undefined [.obj 0, .nat 1, expected, .nat 0] none c with
   | .ok v _ => some v
   | _ => none
