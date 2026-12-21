@@ -239,6 +239,19 @@ impl<'a> Builder<'a, '_> {
         Ok(())
     }
 
+    fn if_branch(&mut self, n: Node<'a>) -> Result<()> {
+        if n.js_kind() == "FunctionDeclaration" {
+            // B.3.3 treats a bare declaration as a one-statement block.
+            self.enter();
+            self.predeclare(&[n], false)?;
+            self.statement(n)?;
+            self.leave();
+            Ok(())
+        } else {
+            self.statement(n)
+        }
+    }
+
     pub(super) fn statement(&mut self, mut n: Node<'a>) -> Result<()> {
         let mut labels = vec![];
         while n.js_kind() == "LabeledStatement" {
@@ -281,7 +294,12 @@ impl<'a> Builder<'a, '_> {
                 self.expression(n.get("expression"))?;
                 self.emit(".expressionResult");
             }
-            "Directive" | "EmptyStatement" | "DebuggerStatement" | "FunctionDeclaration" => {}
+            "Directive" | "EmptyStatement" | "DebuggerStatement" => {}
+            "FunctionDeclaration" => {
+                if let Some(name) = self.legacy.publish.get(&n.span().0) {
+                    self.emit(format!(".publishBlock {}", super::quote(name)));
+                }
+            }
             "WithStatement" => {
                 self.expression(n.get("object"))?;
                 self.enter();
@@ -347,11 +365,11 @@ impl<'a> Builder<'a, '_> {
                 let done = self.label();
                 self.expression(n.get("test"))?;
                 self.jump(".branch .falsy", alt);
-                self.statement(n.get("consequent"))?;
+                self.if_branch(n.get("consequent"))?;
                 self.jump(".jump", done);
                 self.mark(alt);
                 if let Some(other) = n.child("alternate") {
-                    self.statement(other)?;
+                    self.if_branch(other)?;
                 }
                 self.mark(done);
             }

@@ -6,6 +6,7 @@ mod classes;
 pub(super) mod declarations;
 mod dynamic;
 mod expressions;
+mod legacy;
 mod patterns;
 mod statements;
 
@@ -59,6 +60,7 @@ struct Builder<'a, 'b> {
     allow_await: bool,
     uses_await: bool,
     async_generator: bool,
+    legacy: legacy::Legacy<'a>,
     ops: Vec<Op>,
     labels: Vec<Option<usize>>,
     controls: Vec<Control<'a>>,
@@ -131,6 +133,7 @@ fn exports(root: Node) -> Result<Vec<(String, String)>> {
     let mut names = vec![];
     let mut internal: Vec<(String, String)> = vec![];
     for s in root.list("body") {
+        let s = declarations::unlabel(s);
         match s.js_kind() {
             "ExportNamedDeclaration" if !s.has("source") => {
                 if let Some(decl) = s.child("declaration") {
@@ -196,6 +199,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             allow_await: false,
             uses_await: false,
             async_generator: false,
+            legacy: legacy::Legacy::default(),
             ops: vec![],
             labels: vec![],
             controls: vec![],

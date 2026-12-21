@@ -121,6 +121,9 @@ structure Frame where
   pc : Nat := 0
   stack : List Val := []
   scope : Lexical := []
+  /-- The variable environment precedes body lexical declarations.
+  None denotes the global object environment for Annex B publication. -/
+  varScope : Option Lexical := none
   args : List Val := []
   handlers : List Handler := []
   generator : Option Nat := none

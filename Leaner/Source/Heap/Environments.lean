@@ -28,6 +28,26 @@ def eraseKey (id : Nat) (k : Key) : Eval Bool := do
 
 namespace Environments
 
+/-- Annex B.3.2. A block function is visible in its block at entry.
+Copy its current value to the variable environment only on reaching the
+declaration. A with object or catch binding cannot intercept that write. -/
+def publishBlock (name : String) : Eval Unit := do
+  let f ← frame
+  let cells := (← world).cells
+  let value ← checked (cells.read f.scope name)
+  let some vars := f.varScope | return ← assignKey (← world).global (.name name) value
+  let next ← checked (cells.update vars name value false)
+  editWorld fun w => { w with cells := next }
+
+theorem publishBlock_local {c : Context} {vars : Lexical} {name : String} {v : Val}
+    {next : Cells} (localVars : c.frame.varScope = some vars)
+    (read : c.world.cells.read c.frame.scope name = .ok v)
+    (write : c.world.cells.update vars name v false = .ok next) :
+    publishBlock name c = .ok () { c with world.cells := next } := by
+  simp only [publishBlock, frame, world, Bind.bind, Pure.pure, instMonadEval, Progress.bind,
+    checked, localVars, read, write]
+  rfl
+
 /-- GlobalDeclarationInstantiation for a fresh script. Validate all
 bindings before defining any properties. Preallocate the function slots
 in source order, then install closures over the lexical declarations. -/

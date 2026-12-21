@@ -1436,7 +1436,7 @@ compareScripts('heap script statement completion survives loops, finally and abr
 // evaluating the RHS, then run SetMutableBinding on that same environment.
 // Node 22 and Duktape 2.7 repeat name resolution in the first three cases.
 test('heap script assignments retain the binding base and observable HasProperty', t => {
-  const cases = [
+  checkScripts(t, [
     ["var x=1,o={x:2};with(o){x=(delete o.x,3)} x+':'+o.x", '1:3'],
     ["var x=1,o={};with(o){x=(o.x=4,2)}x+':'+o.x", '2:4'],
     ["var x=2,o={x:3};with(o){x+=(delete o.x,5)}x+':'+o.x", '2:8'],
@@ -1447,7 +1447,10 @@ test('heap script assignments retain the binding base and observable HasProperty
         get(t,k,r){log+=typeof k==='symbol'?'u':'g';return Reflect.get(t,k,r)},
         set(t,k,v,r){log+='s';return Reflect.set(t,k,v,r)}
       });with(env){x+=1}log`, 'huhghs'],
-  ];
+  ]);
+});
+
+function checkScripts(t, cases) {
   let programs = '', checks = '';
   for (const [i, [source, value]] of cases.entries()) {
     const ns = 'Scope' + i;
@@ -1457,7 +1460,7 @@ test('heap script assignments retain the binding base and observable HasProperty
   }
   const log = verify(t, 'import Leaner.Source.Heap\n' + programs + harness + checks);
   if (log != null) assert.equal(log.trim(), '');
-});
+}
 
 // For changes across standard editions, use explicit expected observations.
 // Each case runs with a fresh world, so intrinsic edits never leak.
@@ -1684,3 +1687,86 @@ compareModules('heap Function constructor imports are relative to the originatin
     "sub/value.mjs": "export let n='ok';",
   },
 ], true);
+
+compareScripts('heap script Annex B declarations respect labels, formal parameters and catch barriers', [
+  "{function f(){return 1}function f(){return 2}}typeof f==='function'?f():typeof f",
+  "{let f;{function f(){}}}typeof f",
+  "(function(){try{throw 1}catch(f){{function f(){return 3}}}return typeof f})()",
+  "(function(){try{throw {f:1}}catch({f}){{function f(){return 3}}}return typeof f})()",
+  "(function(){if(true)function arguments(){return 9};return typeof arguments})()",
+  "(function(){return (()=>{{function arguments(){return 9}}return typeof arguments})()})()",
+  "function h(c){if(c)function f(){};return typeof f}h(0)",
+  "{f=3;function f(){};} f",
+  "let x='x';if(true)function x(){};x",
+  "{l:function f(){}}typeof f",
+  "l:function f(){return 3} f()",
+  "l:m:function f(){return 4} f()",
+  "{function f(){return 3}}function f(){return 8};f()",
+  "{function f(){return 3}};var f=4;f",
+  "{function f(){return 3}}{function f(){return 4}}f()",
+  "for(let f=0;f<2;f++){function f(){}} typeof f",
+  "function h(a=()=>typeof f){if(true){function f(){}}return a()+typeof f}h()",
+  "var host={f:3};with(host){function f(){return 4}} [typeof f,host.f].join()",
+  "let before=typeof f;{let f=2; if(true)function f(){return 5}} [before,typeof f].join()",
+  "function outer(){if(false){function x(){}}return x}x=4;outer()",
+]);
+
+compareScripts('heap script Annex B block functions publish at the statement and skip unexecuted branches', [
+  "{function* f(){}}typeof f",
+  "if(true)function f(){};typeof f",
+  "(function(){function f(){return 2}{function f(){return 1}}return f()})()",
+  "(function(f){if(true){function f(){}}return f})(4)",
+  "\"use strict\";{function f(){return 1}}typeof f",
+  "let f=7;{function f(){return 8}}f",
+  "let f=7;{function f(){return 8}f()}",
+  "function test(){let f=1;{function f(){return 2}}return f}test()",
+  "function test(){let a=()=>f();{function f(){return 2}}return a()}test()",
+  "function test(){let a=()=>f;{if(false)function f(){return 2}}return a()}test()",
+  "function test(){if(true)function f(){return 2};return f()}test()",
+  "function test(){if(false)function f(){}else function f(){return 3};return f()}test()",
+  "function test(x){if(x){function f(){return 'a'}}else{function f(){return 'b'}}return f()}test(0)+test(1)",
+  "function test(){var f=9;{const g=()=>f;function f(){return 6};f=10;}return f()}test()",
+  "function test(){var f=9;start:{break start;function f(){return 6}}return f}test()",
+  "function test(){var f=1;{f=2;function f(){};f=3}return f}test()",
+  "function test(){let a='';for(let i=0;i<3;i++){a+=f();function f(){return i}}return a+f()}test()",
+  "function test(x=4){if(true){function x(){}}return x}test()",
+  "function test(){for(let x of [1]){{function x(){}}}return typeof x}test()",
+  "function test(){switch(1){case 0:function f(){return 8};break;case 1: break}return f}test()",
+]);
+
+compareScripts('heap script Annex B switch and loop bodies keep distinct bindings and closure addresses', [
+  "function test(){switch(1){case 0:break;case 1:function f(){return 9}}return f()}test()",
+  "function test(){switch(1){default:let f=2;case 1:{function f(){}}}return typeof f}test()",
+  "function test(){switch(1){case 0:break;default:function f(){return 9}}return f()}test()",
+  "switch(0){case 0: function f(){return 4};break} f()",
+  "if(true) function f(){return 4};f()",
+  "if(false) function f(){return 3};[this.hasOwnProperty('f'), typeof f,delete this.f].join()",
+  "if(true) function f(){return 1} else function f(){return 2}f()",
+  "function test(){with({f:8}){function f(){return 3}}return f()}test()",
+  "function test(){return (()=>{if(true){function x(){return 2}}return x()})()}test()",
+  "var x=9;function test(){let before=x;{function x(){}}return before}test()",
+  "var x=9;function test(){try{throw 5}catch(x){if(false)function x(){}}return x}test()",
+  "var x=9;function test(){try{throw {x:5}}catch({x}){if(false)function x(){}}return x}test()",
+  "var a=0;{a=f();l:function f(){return 5}}a+f()",
+  "function h(){lab:function foo(){return 8}return foo()}h()",
+  "{async function f(){}}typeof f",
+  "function h(){return ((a)=>{if(true){function a(){}}return a})(6)}h()",
+  "function h(){class A {static {if(true){function x(){}}this.n=typeof x}}return A.n}h()",
+  "function h(){var args=arguments;{function arguments(){return 5}}return typeof args+arguments()}h()",
+  "function h(arguments){if(true)function arguments(){};return arguments}h(4)",
+  "function h(){if(true){function value(){return 6}}return function(){return value()}}h()()",
+]);
+
+// B.3.2.2 copies the function into the variable environment and returns
+// an empty completion. §14.6.2 fills it with undefined for an if branch.
+// Node 22 exposes the copied function as the completion in these cases.
+test('heap script Annex B declaration copies preserve empty completions', t => {
+  checkScripts(t, [
+    ["({a:3});if(true)function f(){}", undefined],
+    ["1;if(false)function f(){}else function g(){}", undefined],
+    ["4;{function f(){}}", 4],
+    ["3;{1; function f(){}}", 1],
+    // A var in this inner block would conflict with the outer lexical f.
+    ["{function f(){return 1}{function f(){return 2}}} f()", 1],
+  ]);
+});

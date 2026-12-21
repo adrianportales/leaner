@@ -35,10 +35,17 @@ pub(in crate::javascript) fn names(n: Node<'_>) -> Result<Vec<&str>> {
     Ok(result)
 }
 
+pub(super) fn unlabel(mut s: Node<'_>) -> Node<'_> {
+    while s.js_kind() == "LabeledStatement" {
+        s = s.get("body");
+    }
+    s
+}
+
 fn item(s: Node<'_>) -> Option<Node<'_>> {
     match s.js_kind() {
         "ExportDefaultDeclaration" | "ExportNamedDeclaration" => s.child("declaration"),
-        _ => Some(s),
+        _ => Some(unlabel(s)),
     }
 }
 
@@ -157,6 +164,7 @@ impl<'a> Builder<'a, '_> {
         let mut vars = Vec::new();
         let mut seen = HashSet::new();
         for &s in items.iter().rev() {
+            let s = unlabel(s);
             if s.js_kind() == "FunctionDeclaration" {
                 let name = function_name(s)?;
                 if seen.insert(name) {
@@ -174,6 +182,18 @@ impl<'a> Builder<'a, '_> {
             variables(s, &mut vars)?;
         }
         vars.retain(|name| seen.insert(*name));
+        // Annex B creates the extra global var properties before the
+        // ordinary function and variable properties.
+        let extra = self
+            .legacy
+            .publish
+            .values()
+            .copied()
+            .filter(|name| seen.insert(*name))
+            .collect::<Vec<_>>();
+        if !extra.is_empty() {
+            self.emit(format!(".globals [] [] {}", strings(&extra)));
+        }
         if !lexical.is_empty() || !functions.is_empty() || !vars.is_empty() {
             self.emit(format!(
                 ".globals {} {} {}",
@@ -201,6 +221,7 @@ impl<'a> Builder<'a, '_> {
                 vars.push(function_name(f)?);
             }
         }
+        vars.extend(self.legacy.publish.values().copied());
         let mut seen = HashSet::new();
         for name in vars {
             if !seen.insert(name) {
@@ -327,6 +348,9 @@ impl<'a> Builder<'a, '_> {
             return Ok(());
         }
         let items = body.list("body");
+        if !self.strict {
+            self.legacy = super::legacy::Legacy::collect(&items, &job.node.list("params"))?;
+        }
         if module && self.script {
             self.globals(&items)?;
         } else {
@@ -335,6 +359,9 @@ impl<'a> Builder<'a, '_> {
                 &params,
                 job.node.list("params").into_iter().any(parameter_effects),
             )?;
+        }
+        if !module && !self.legacy.publish.is_empty() {
+            self.emit(".saveVars");
         }
         self.predeclare(&items, true)?;
         if module && self.script && job.node.has("fragments") {

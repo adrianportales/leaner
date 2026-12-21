@@ -203,6 +203,8 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .scriptScope =>
     let scope := (← frame).scope
     editWorld fun w => { w with moduleScope := scope }
+  | .saveVars => editFrame fun f => { f with varScope := some f.scope }
+  | .publishBlock name => Environments.publishBlock name
   | .openWith => reserve "*with*" false (some (.obj (← toObject (← pop))))
   | .methodName name =>
     let base ← Environments.resolve name

@@ -55,6 +55,8 @@ inductive Instr where
   | typeName (name : String)
   | globals (lexical functions variables : List String)
   | scriptScope
+  | saveVars
+  | publishBlock (name : String)
   | openWith
   | methodName (name : String)
   | eraseName (name : String)
