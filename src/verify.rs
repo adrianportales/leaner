@@ -49,6 +49,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Binary",
     "Source/Heap/Binary/Base",
     "Source/Heap/Binary/Buffer",
+    "Source/Heap/Binary/Codecs",
     "Source/Heap/Binary/Methods",
     "Source/Heap/Binary/Typed",
     "Source/Heap/Bytes",

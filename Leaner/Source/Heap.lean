@@ -89,7 +89,7 @@ private def native : Native := fun name receiver args newTarget =>
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 599
+private def librarySize := 605
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize
