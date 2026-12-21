@@ -5,7 +5,7 @@ code or select string concatenation. Operand evaluation belongs to the caller. -
 namespace Leaner.Source
 
 inductive BinOp where
-  | add | sub | mul | div | rem | strictEq | lt | le
+  | add | sub | mul | div | rem | strictEq | lt | le | bitOr | ushr
   deriving Repr, DecidableEq
 
 def Value.strictEq (l r : Value) : Bool :=
@@ -22,6 +22,26 @@ private def toNumeric : Value → Numeric
   | .bool b => .number (if b then JS.Number.ofNat 1 else JS.Number.zero)
   | .bigint i => .bigint i
   | .number x => .number x
+
+/-- BigInt uses unbounded two's complement. The bits of `-x - 1` are
+the complement of those of `x`. For mixed signs clear the bits of the
+negative operand's complement wherever the positive operand is set. -/
+def BigInt.bitOr : Int → Int → Int
+  | .ofNat x, .ofNat y => .ofNat (x ||| y)
+  | .negSucc x, .negSucc y => .negSucc (x &&& y)
+  | .negSucc x, .ofNat y | .ofNat y, .negSucc x => .negSucc (x ^^^ (x &&& y))
+
+def BigInt.bit (i : Nat) : Int → Bool
+  | .ofNat x => x.testBit i
+  | .negSucc x => !x.testBit i
+
+theorem BigInt.bit_bitOr (x y : Int) (i : Nat) :
+    bit i (bitOr x y) = (bit i x || bit i y) := by
+  cases x <;> cases y <;>
+    simp only [bit, bitOr, Nat.testBit_or, Nat.testBit_and, Nat.testBit_xor]
+  all_goals
+    rename_i a b
+    cases a.testBit i <;> cases b.testBit i <;> rfl
 
 private def arithmetic (op : BigInt.Op) : Numeric → Numeric → Except Fault Value
   | .bigint x, .bigint y =>
@@ -61,6 +81,32 @@ def binary (op : BinOp) (l r : Value) : Except Fault Value :=
   | .mul => arithmetic .mul (toNumeric l) (toNumeric r)
   | .div => arithmetic .div (toNumeric l) (toNumeric r)
   | .rem => arithmetic .rem (toNumeric l) (toNumeric r)
+  | .bitOr =>
+    match toNumeric l, toNumeric r with
+    | .number x, .number y => .ok (.number (x.bitOr y))
+    | .bigint x, .bigint y => .ok (.bigint (BigInt.bitOr x y))
+    | _, _ => .error .typeError
+  | .ushr =>
+    match toNumeric l, toNumeric r with
+    | .number x, .number y => .ok (.number (x.ushr y))
+    | _, _ => .error .typeError
+
+theorem bitOr_zero (x : JS.Number) :
+    binary .bitOr (.number x) (.number .zero) = .ok (.number (.ofInt x.toInt32)) := by
+  let w := BitVec.ofInt 32 x.truncInt
+  change Except.ok (ε := Fault) (Value.number (.ofInt (w ||| 0#32).toInt)) =
+    .ok (.number (.ofInt w.toInt))
+  rw [BitVec.or_zero]
+
+theorem ushr_zero (x : JS.Number) :
+    binary .ushr (.number x) (.number .zero) = .ok (.number (.ofNat x.toUint32)) := by
+  let w := BitVec.ofInt 32 x.truncInt
+  change Except.ok (ε := Fault) (Value.number (.ofNat (w >>> 0).toNat)) =
+    .ok (.number (.ofNat w.toNat))
+  rw [BitVec.ushiftRight_zero]
+
+theorem bigint_ushr_throws (x y : Int) :
+    binary .ushr (.bigint x) (.bigint y) = .error .typeError := rfl
 
 theorem Value.strictEq_self (x : Value) : x.strictEq x = false ↔ x = .number .nan := by
   cases x with
@@ -97,5 +143,15 @@ example : binary .strictEq (.bool false) (.bigint 0) = .ok (.bool false) := by r
 example : binary .div (.bool true) (.bool false) = .ok (.number JS.Number.posInf) := by rfl
 example : binary .div (.bigint 1) (.bigint 0) = .error .rangeError := by rfl
 example : binary .add .undefined (.number JS.Number.zero) = .ok (.number .nan) := by rfl
+
+-- OR and unsigned shift use numeric coercion on each operand.
+example : binary .bitOr (.bool true) .undefined = .ok (.number (.ofInt 1)) := by rfl
+example : binary .ushr (.number (.ofInt (-1))) .undefined =
+    .ok (.number (.ofNat 4294967295)) := by rfl
+example : binary .ushr (.number (.ofInt (-1))) (.number (.ofInt 33)) =
+    .ok (.number (.ofNat 2147483647)) := by rfl
+example : binary .bitOr (.bigint (-2)) (.bool true) = .error .typeError := by rfl
+example : binary .bitOr (.bigint (-2)) (.bigint 5) = .ok (.bigint (-1)) := by rfl
+example : binary .bitOr (.bigint (2^80)) (.bigint 1) = .ok (.bigint (2^80 + 1)) := by rfl
 
 end Leaner.Source
