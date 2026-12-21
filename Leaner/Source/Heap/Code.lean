@@ -51,6 +51,18 @@ inductive Instr where
   | actuals
   | closure (index : Nat)
   | inferName
+  | privateName (name : String)
+  /-- The optional inferred name is the computed key below the heritage. -/
+  | classStart (index : Nat) (dynamicName : Bool)
+  | classMethod (mode : Define) (isStatic : Bool)
+  | classField (isStatic : Bool)
+  | classBlock
+  | classFinish
+  | superRef
+  | superCtor
+  | superCall (count : Nat)
+  | superApply
+  | superDefault
   | unary (op : UnaryOp)
   | binary (op : BinOp)
   | logicalNot

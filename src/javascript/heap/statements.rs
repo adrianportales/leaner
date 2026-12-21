@@ -245,6 +245,11 @@ impl<'a> Builder<'a, '_> {
                 self.mark(exit);
             }
             "Directive" | "EmptyStatement" | "DebuggerStatement" | "FunctionDeclaration" => {}
+            "ClassDeclaration" => {
+                self.class(n, "default", false)?;
+                let binding = declarations::function_name(n)?;
+                self.emit(format!(".init {}", super::quote(binding)));
+            }
             "ExportNamedDeclaration" => {
                 if let Some(decl) = n.child("declaration") {
                     self.statement(decl)?;

@@ -21,6 +21,29 @@ inductive IterKind where
   | keys | values | entries
   deriving DecidableEq, Repr
 
+inductive PrivateMember where
+  | field (value : Val)
+  | method (id : Nat)
+  | accessor (getter setter : Option Nat)
+  deriving Repr
+
+inductive Field where
+  | field (k : Key) (initializerId : Option Nat)
+  | staticBlock (id : Nat)
+  deriving Repr
+
+/-- Methods are installed as a group before any field initializer runs.
+Both lists are accumulated in reverse order during class definition. -/
+structure Elements where
+  methods : List (Nat × PrivateMember) := []
+  fields : List Field := []
+  deriving Repr
+
+structure ClassData where
+  instances : Elements := {}
+  statics : Elements := {}
+  deriving Repr
+
 inductive Slot where
   | function (fn : Callable)
   | box (primitive : Val)
@@ -35,6 +58,8 @@ inductive Slot where
   | regexpIterator (matcher : Val) (text : Units) (global unicode done running : Bool)
   | collection (brand : String) (table : Table)
   | collectionIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
+  /-- A transient Reference Record held only by instructions. -/
+  | superRef (parent receiver : Val)
   | arguments
 
 structure SymbolInfo where
@@ -59,6 +84,11 @@ structure World where
   intrinsics : List (String × Nat) := []
   global : Nat := 0
   moduleScope : Lexical := []
+  classes : List (Nat × ClassData) := []
+  /-- Hidden tokens allocated afresh at each class evaluation. They
+  cannot appear in descriptors, ownKeys or the global symbol registry. -/
+  privateNames : List (Nat × Units) := []
+  privateSlots : List ((Nat × Nat) × PrivateMember) := []
   /-- Arrays currently being converted to strings, for cyclic join. -/
   joining : List Nat := []
   setupError : Option String := none

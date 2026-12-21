@@ -1,6 +1,7 @@
 //! Strict ECMAScript lowering for Leaner.Source.Heap. Control flow uses
 //! absolute instruction indices. Every abrupt transfer also knows how many
 //! lexical scopes, iterator records and exception frames it crosses.
+mod classes;
 mod declarations;
 mod expressions;
 mod patterns;
@@ -50,7 +51,7 @@ fn quote(text: &str) -> String {
     // names, control codes, and quotes are emitted as scalar values.
     if text
         .bytes()
-        .all(|c| c.is_ascii_alphanumeric() || b"_$.*".contains(&c))
+        .all(|c| c.is_ascii_alphanumeric() || b"_$.*#".contains(&c))
     {
         format!("\"{text}\"")
     } else {
@@ -58,7 +59,7 @@ fn quote(text: &str) -> String {
             .chars()
             .map(|c| format!("Char.ofNat {}", c as u32))
             .collect::<Vec<_>>();
-        format!("(String.ofList [{}])", chars.join(", "))
+        format!("(String.mk [{}])", chars.join(", "))
     }
 }
 

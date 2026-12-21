@@ -40,6 +40,7 @@ function flatten(root) {
     if (node.prefix) out.prefix = true;
     if (node.optional) out.optional = true;
     if (node.method) out.method = true;
+    if (node.static) out.static_member = true;
     if (node.shorthand) out.shorthand = true;
     if (node.computed || node.generator || node.async) out.original = node.type;
     if (node.computed) out.computed = true;

@@ -1,4 +1,4 @@
-import Leaner.Source.Heap.Iterator
+import Leaner.Source.Heap.Elements
 
 /-!
 Strict functions retain addresses for captured names. A normal call makes
@@ -110,6 +110,9 @@ private def userCall (id index : Nat) (captured : Lexical) (home : Option Nat)
     scope ← bindValue scope "*new.target*" false (some (newTarget.getD .undefined))
     scope ← bindValue scope "*callee*" false (some (.obj id))
     scope ← bindValue scope "*home*" false (some (protoValue home))
+    if fn.form == .baseClass then
+      let some (.obj instanceId) := self | block "missing base constructor receiver"
+      Elements.initializeInstance id instanceId
   let v ← askValue (.enterUser { index, scope, args })
   if newTarget.isNone || v.isObject then return v
   if derived && v != .undefined then fault .typeError

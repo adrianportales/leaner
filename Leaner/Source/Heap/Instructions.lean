@@ -1,4 +1,4 @@
-import Leaner.Source.Heap.Functions
+import Leaner.Source.Heap.Classes
 import Leaner.Source.Heap.RegexObjects
 
 /-!
@@ -115,23 +115,24 @@ private def defineElement (mode : Define) (enumerable : Bool) : Eval Unit := do
     if v == .null || v.isObject then
       ensure (← askBool (.setPrototype id (← requireProto v)))
   | .data => ensure (← define id k { Descriptor.data v with enumerable := some enumerable })
-  | _ =>
-    let fn ← requireCallable v
-    setHome fn id k mode
-    let d : Descriptor := { enumerable := some enumerable, configurable := some true }
-    let desc := match mode with
-      | .getter => { d with getter := some (some fn) }
-      | .setter => { d with setter := some (some fn) }
-      | _ => { d with value := some v, writable := some true }
-    ensure (← define id k desc)
+  | _ => Classes.publicMethod id k (← requireCallable v) mode enumerable
 
 private def readRef (base raw : Val) : Eval Val := do
   if base.nullish then fault .typeError
-  readKey base (← toKey raw)
+  if let some (parent, receiver) ← Classes.superParts base then
+    let p ← requireObject parent
+    return ← getKey p (← toKey raw) (some receiver)
+  let k ← toKey raw
+  if let some i ← Elements.token k then return ← Elements.read (← requireObject base) i
+  readKey base k
 
 private def writeRef (base raw v : Val) : Eval Unit := do
   if base.nullish then fault .typeError
+  if let some (parent, receiver) ← Classes.superParts base then
+    let p ← requireObject parent
+    return ← setKey p (← toKey raw) v (some receiver)
   let k ← toKey raw
+  if let some i ← Elements.token k then return ← Elements.write (← requireObject base) i v
   setKey (← toObject base) k v (some base)
 
 private def updateRef (increment prefixForm : Bool) : Eval Unit := do
@@ -185,6 +186,35 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .inferName =>
     let k ← toKey (← peek 1)
     defineValue (← requireCallable (← peek)) "name" (.string (← staticName k))
+  | .privateName name => Classes.privateName name
+  | .classStart i dynamicName =>
+    let parent ← if (← functionAt i).form == .derivedClass then some <$> pop else pure none
+    let name ← if dynamicName then do some <$> toKey (← peek) else pure none
+    push (.obj (← Classes.beginClass i parent name))
+  | .classMethod mode isStatic =>
+    let fn ← requireCallable (← pop)
+    let k ← toKey (← pop)
+    Classes.method (← requireObject (← peek)) k fn mode isStatic
+  | .classField isStatic =>
+    let init ← pop
+    let k ← toKey (← pop)
+    Classes.field (← requireObject (← peek)) k init isStatic
+  | .classBlock =>
+    let fn ← requireCallable (← pop)
+    Classes.staticBlock (← requireObject (← peek)) fn
+  | .classFinish => Classes.finish (← requireObject (← peek))
+  | .superRef =>
+    let raw ← pop
+    push (← Classes.superReference (← pop))
+    push raw
+  | .superCtor => push (← Classes.superConstructor)
+  | .superCall n =>
+    let args ← popArgs n
+    push (← Classes.superCall (← pop) args)
+  | .superApply =>
+    let args ← listLike (← pop)
+    push (← Classes.superCall (← pop) args)
+  | .superDefault => push (← Classes.superCall (← Classes.superConstructor) (← frame).args)
   | .unary op => push (← unaryValue op (← pop))
   | .binary op =>
     let y ← pop
@@ -193,7 +223,9 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .typeOf => push (← unaryValue .typeOf (← pop))
   | .inOp =>
     let id ← requireObject (← pop)
-    push (.bool (← hasKey id (← toKey (← pop))))
+    let k ← toKey (← pop)
+    if let some i ← Elements.token k then push (.bool (← Elements.lookup id i).isSome)
+    else push (.bool (← hasKey id k))
   | .instanceOf =>
     let ctor ← pop
     push (.bool (← instanceOf (← pop) ctor))
@@ -229,8 +261,9 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     push v
   | .erase =>
     let raw ← pop
-    let base ← toObject (← pop)
-    deleteKey base (← toKey raw)
+    let base ← pop
+    if (← Classes.superParts base).isSome then fault .referenceError
+    deleteKey (← toObject base) (← toKey raw)
     push (.bool true)
   | .update inc pre => updateRef inc pre
   | .call n => callArgs false (some n)

@@ -64,6 +64,8 @@ impl<'a> Builder<'a, '_> {
             self.emit(".key");
         } else if key.js_kind() == "Identifier" {
             self.text(key.identifier()?);
+        } else if key.js_kind() == "PrivateIdentifier" {
+            self.expression(key)?;
         } else {
             self.emit(format!(".lit {}", modules::literal(key)?));
             self.emit(".key");
@@ -102,18 +104,8 @@ impl<'a> Builder<'a, '_> {
             };
             match mode {
                 "getter" | "setter" | "method" => self.function(v, "", mode)?,
-                _ => {
-                    self.expression(v)?;
-                    if mode == "data"
-                        && !v.has("id")
-                        && matches!(
-                            v.js_kind(),
-                            "FunctionExpression" | "ArrowFunctionExpression"
-                        )
-                    {
-                        self.emit(".inferName");
-                    }
-                }
+                "data" => self.property_value(v)?,
+                _ => self.expression(v)?,
             }
             self.emit(format!(".define .{mode} true"));
         }
@@ -140,9 +132,12 @@ impl<'a> Builder<'a, '_> {
 
     fn arguments(&mut self, n: Node<'a>, construct: bool) -> Result<()> {
         let args = n.list("arguments");
+        let super_call = n.get("callee").js_kind() == "Super";
         if args.iter().any(|n| n.js_kind() == "SpreadElement") {
             self.elements(&args)?;
-            self.emit(if construct {
+            self.emit(if super_call {
+                ".superApply"
+            } else if construct {
                 ".constructArray"
             } else {
                 ".apply"
@@ -151,7 +146,13 @@ impl<'a> Builder<'a, '_> {
             for &a in &args {
                 self.expression(a)?;
             }
-            let op = if construct { ".construct" } else { ".call" };
+            let op = if super_call {
+                ".superCall"
+            } else if construct {
+                ".construct"
+            } else {
+                ".call"
+            };
             self.emit(format!("{op} {}", args.len()));
         }
         Ok(())
@@ -159,12 +160,15 @@ impl<'a> Builder<'a, '_> {
 
     fn member_key(&mut self, n: Node<'a>) -> Result<()> {
         let key = n.get("property");
-        if n.computed() {
+        if n.computed() || key.js_kind() == "PrivateIdentifier" {
             self.expression(key)?;
         } else if key.js_kind() == "Identifier" {
             self.text(key.identifier()?);
         } else {
             return Err(unsupported(key));
+        }
+        if n.get("object").js_kind() == "Super" {
+            self.emit(".superRef");
         }
         Ok(())
     }
@@ -228,7 +232,11 @@ impl<'a> Builder<'a, '_> {
                 return Ok(());
             }
             "CallExpression" => {
-                self.access(n.get("callee"), chain, Use::Method)?;
+                if n.get("callee").js_kind() == "Super" {
+                    self.emit(".superCtor");
+                } else {
+                    self.access(n.get("callee"), chain, Use::Method)?;
+                }
                 self.optional(n, chain, true)?;
                 self.arguments(n, false)?;
             }
@@ -344,6 +352,7 @@ impl<'a> Builder<'a, '_> {
         match n.js_kind() {
             "ArrowFunctionExpression" => self.function(n, name, "arrow"),
             "FunctionExpression" => self.function(n, name, "ordinary"),
+            "ClassExpression" => self.class(n, name, false),
             _ => self.expression(n),
         }
     }
@@ -359,9 +368,12 @@ impl<'a> Builder<'a, '_> {
                 n.text().encode_utf16().collect::<Vec<_>>()
             )),
             "Identifier" => self.emit(format!(".read {}", quote(n.identifier()?))),
-            "ThisExpression" => self.emit(".read \"*this*\""),
+            "PrivateIdentifier" => self.emit(format!(".read {}", super::classes::private_name(n))),
+            "ThisExpression" | "Super" => self.emit(".read \"*this*\""),
             "MetaProperty" if n.get("meta").text() == "new" => self.emit(".read \"*new.target*\""),
-            "ArrowFunctionExpression" | "FunctionExpression" => self.named(n, "")?,
+            "ArrowFunctionExpression" | "FunctionExpression" | "ClassExpression" => {
+                self.named(n, "")?
+            }
             "ArrayExpression" | "SparseArray" => self.elements(&n.list("elements"))?,
             "ObjectExpression" => self.object(n)?,
             "CallExpression" | "MemberExpression" | "ChainExpression" => {

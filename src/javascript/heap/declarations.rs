@@ -200,15 +200,33 @@ impl<'a> Builder<'a, '_> {
     }
 
     pub(super) fn body(&mut self, job: &Job<'a>) -> Result<()> {
+        match job.node.js_kind() {
+            "ClassExpression" | "ClassDeclaration" => {
+                self.emit(if job.form == "derivedClass" {
+                    ".superDefault"
+                } else {
+                    UNDEFINED
+                });
+                self.emit(".ret");
+                return Ok(());
+            }
+            "PropertyDefinition" => {
+                self.field_value(job.node.get("value"))?;
+                self.emit(".ret");
+                return Ok(());
+            }
+            _ => {}
+        }
         let module = job.form == "module";
+        let static_block = job.node.js_kind() == "StaticBlock";
         let mut params = HashSet::new();
-        let body = if module {
+        let body = if module || static_block {
             job.node
         } else {
             params = self.parameters(job)?;
             job.node.get("body")
         };
-        if !module && body.js_kind() != "BlockStatement" {
+        if !module && !static_block && body.js_kind() != "BlockStatement" {
             self.expression(body)?;
             self.emit(".ret");
             return Ok(());

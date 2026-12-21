@@ -24,6 +24,7 @@ pub(crate) struct Syntax {
     optional: bool,
     original: String,
     method: bool,
+    static_member: bool,
     shorthand: bool,
     computed: bool,
     generator: bool,
@@ -120,6 +121,9 @@ impl<'a> Node<'a> {
 
     pub fn method(self) -> bool {
         self.data.method
+    }
+    pub fn is_static(self) -> bool {
+        self.data.static_member
     }
     pub fn shorthand(self) -> bool {
         self.data.shorthand
