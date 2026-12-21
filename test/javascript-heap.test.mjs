@@ -733,3 +733,48 @@ def run (done poison : Bool) :=
 #print axioms AsyncIterators.closed_rejection
 `);
 });
+
+compare('heap shared buffers, single-agent atomics and immediate waits match Node', [
+  "let b=new SharedArrayBuffer(4), a=new Int32Array(b);return [Atomics.store(a,0,13),Atomics.add(a,0,5),Atomics.sub(a,0,1),Atomics.load(a,0)].join()",
+  "let a=new Uint8Array(new SharedArrayBuffer(1));return [Atomics.store(a,0,511),Atomics.and(a,0,23),Atomics.or(a,0,64),Atomics.xor(a,0,3),a[0]].join()",
+  "let a=new Int8Array(new SharedArrayBuffer(1));Atomics.store(a,0,129);return [Atomics.compareExchange(a,0,129,42),Atomics.compareExchange(a,0,43,8),Atomics.exchange(a,0,-3),a[0]].join()",
+  "let a=new BigUint64Array(new SharedArrayBuffer(8));Atomics.store(a,0,-1n);return Atomics.add(a,0,3n)+a[0]",
+  "let a=new BigInt64Array(new SharedArrayBuffer(16));Atomics.store(a,1,1n<<63n);return Atomics.sub(a,1,1n)-a[1]",
+  "let a=new Int16Array([1]);return Atomics.add(a,0,2)*10+a[0]",
+  "return Atomics.add(new Float64Array(1),0,2)",
+  "return Atomics.store(new BigInt64Array(1),0,2)",
+  "return Atomics.load(new Uint32Array(2),2)",
+  "let a=new Int32Array(new SharedArrayBuffer(4));return Atomics.notify(a,0)+Atomics.notify(new Int32Array(2),0,1)",
+  "let a=new Int32Array(new SharedArrayBuffer(4));return [Atomics.wait(a,0,1,0),Atomics.wait(a,0,0,0)].join()",
+  "let a=new BigInt64Array(new SharedArrayBuffer(8));let r=Atomics.waitAsync(a,0,0n,0);return r.async+'/'+r.value",
+  "let a=new Int32Array(new SharedArrayBuffer(4));let r=Atomics.waitAsync(a,0,1,0);return r.async+'/'+r.value",
+  "return Atomics.wait(new Int32Array(1),0,1,0)",
+  "return [0,1,2,3,4,5,8,16].map(Atomics.isLockFree).join()",
+  "let b=new SharedArrayBuffer(2,{maxByteLength:16});let a=new Uint8Array(b);b.grow(10);Atomics.store(a,9,42);return [b.growable,b.byteLength,a.length,b.maxByteLength,a[9]].join()",
+  "let b=new SharedArrayBuffer(4,{maxByteLength:16});let a=new DataView(b);a.setInt32(0,7,true);b.grow(12);a.setInt32(8,14,true);return Array.from(new Int32Array(b)).join()",
+  "let b=new SharedArrayBuffer(4);let a=new Uint8Array(b);a[2]=7;let c=b.slice(1,3);a[2]=1;return new Uint8Array(c)[1]",
+  "let b=new SharedArrayBuffer(4);return ArrayBuffer.prototype.slice.call(b)",
+  "let b=new ArrayBuffer(4);return SharedArrayBuffer.prototype.slice.call(b)",
+  "let b=new SharedArrayBuffer(5);return ArrayBuffer.prototype.transfer.call(b)",
+  "let b=new SharedArrayBuffer(5,{maxByteLength:10});return b.grow(4)",
+  "let b=new SharedArrayBuffer(5,{maxByteLength:10});return b.grow(11)",
+  "return Object.prototype.toString.call(Atomics)+Object.prototype.toString.call(new SharedArrayBuffer(0))",
+  "let a=new Int32Array(new SharedArrayBuffer(4));let x=Atomics.add(a,0,{valueOf(){a[0]=6;return 5}});return 100*x+a[0]",
+  "class S extends SharedArrayBuffer{};let s=new S(2);return (s.slice() instanceof S)&&s instanceof SharedArrayBuffer",
+]);
+
+test('waiting for another agent or a timer blocks the single-agent model', t => {
+  verify(t, translate(`
+    export function wait(){
+      try{return Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0)}
+      catch{return 1}
+    }
+    export function pending(){
+      return Atomics.waitAsync(new BigInt64Array(new SharedArrayBuffer(8)),0,0n,10);
+    }
+  `) + `
+open Leaner.Source.Heap
+#guard observe 3000 (Generated.wait []) == .blocked "pending Atomics.wait"
+#guard observe 3000 (Generated.pending []) == .blocked "pending Atomics.waitAsync promise"
+`);
+});

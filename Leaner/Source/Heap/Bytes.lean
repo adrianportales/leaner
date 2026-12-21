@@ -1,10 +1,11 @@
 import Leaner.Source.TypedArray
 
 /-!
-ECMA-262 2025 §§10.4.5, 23.2, 25.1 and 25.3. Unshared byte buffers
+ECMA-262 2025 §§10.4.5, 23.2 and 25.1–25.3. Single-agent byte buffers
 and views over evaluated primitive arguments, with ordinary intrinsic
 constructors. The heap owns identities and fetches the current Buffer
 for every access, so all views observe writes, resizes and detachment.
+World.shared distinguishes the shared blocks and their growth rules.
 No host memory, floating-point operations or native byte order are used.
 -/
 namespace Leaner.Source.Heap.Bytes
