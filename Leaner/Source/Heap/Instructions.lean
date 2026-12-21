@@ -1,4 +1,5 @@
 import Leaner.Source.Heap.Classes
+import Leaner.Source.Heap.Generators
 import Leaner.Source.Heap.RegexObjects
 
 /-!
@@ -228,6 +229,14 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     let args ← listLike (← pop)
     push (← Classes.superCall (← pop) args)
   | .superDefault => push (← Classes.superCall (← Classes.superConstructor) (← frame).args)
+  | .startGenerator => Generators.start
+  | .yieldValue => Generators.yieldValue (← pop)
+  | .resumeYield => push (← Generators.receive)
+  | .delegateYield =>
+    let it ← match (← frame).delegate with
+      | some it => pure it
+      | none => do iterator (← pop)
+    push (← Generators.delegateYield it)
   | .unary op => push (← unaryValue op (← pop))
   | .binary op =>
     let y ← pop

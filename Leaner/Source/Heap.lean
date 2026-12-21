@@ -41,6 +41,7 @@ private def setup : Realm.Setup Unit := do
   Binary.setup
   Strings.setup
   Proxies.setup
+  Generators.setup
 
 private def native : Native := fun name receiver args newTarget =>
   if "Object".toList.isPrefixOf name.toList || "Reflect.".toList.isPrefixOf name.toList then
@@ -53,12 +54,13 @@ private def native : Native := fun name receiver args newTarget =>
   else if "RegExp".toList.isPrefixOf name.toList then RegexObjects.run name receiver args newTarget
   else if "Proxy".toList.isPrefixOf name.toList then Proxies.run name receiver args newTarget
   else if Strings.handles name then Strings.run name receiver args newTarget
+  else if "Generator".toList.isPrefixOf name.toList then Generators.run name receiver args newTarget
   else if ["Map", "Set", "Weak"].any (fun p => p.toList.isPrefixOf name.toList) then
     Maps.run name receiver args newTarget
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 485
+private def librarySize := 491
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize

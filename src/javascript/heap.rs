@@ -227,9 +227,10 @@ impl<'a, 'b> Builder<'a, 'b> {
         form: &'static str,
         source: Node<'a>,
     ) -> Result<()> {
-        if node.generator() || node.asynchronous() {
+        if node.asynchronous() {
             return Err(unsupported(node));
         }
+        let form = if node.generator() { "generator" } else { form };
         let id = node.child("id").map(Node::identifier).transpose()?;
         let name = id.unwrap_or(inferred).to_owned();
         let self_name = if node.js_kind() == "FunctionExpression" {

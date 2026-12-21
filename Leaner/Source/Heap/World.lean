@@ -44,7 +44,60 @@ structure ClassData where
   statics : Elements := {}
   deriving Repr
 
+inductive Abrupt where
+  | returned (v : Val)
+  | thrown (v : Val)
+  | jump (target handlers : Nat)
+  deriving Repr, DecidableEq
+
+structure Iterator where
+  id : Nat
+  next : Val
+  deriving Repr, DecidableEq
+
+structure Enumeration where
+  target : Option Nat
+  remaining : Option (List Key) := none
+  seen : List Key := []
+  deriving Repr
+
+inductive Handler where
+  | scope (outer : Lexical)
+  | iterator (record : Option Iterator)
+  | enumerate (record : Enumeration)
+  | catchAt (pc : Nat) (outer : Lexical) (stack : List Val)
+  | finallyAt (pc : Nat) (outer : Lexical) (stack : List Val)
+  | restore (pending : Abrupt)
+  deriving Repr
+
+inductive ResumeKind where
+  | next | throwing | returning
+  deriving Repr, DecidableEq, Inhabited
+
+structure Sent where
+  kind : ResumeKind := .next
+  value : Val := .undefined
+  deriving Repr
+
+structure Frame where
+  index : Nat := 0
+  pc : Nat := 0
+  stack : List Val := []
+  scope : Lexical := []
+  args : List Val := []
+  handlers : List Handler := []
+  generator : Option Nat := none
+  sent : Sent := {}
+  delegate : Option Iterator := none
+  deriving Repr
+
+inductive GeneratorState where
+  | executing
+  | paused (frame : Frame) (atStart : Bool)
+  | completed
+
 inductive Slot where
+  | generator (state : GeneratorState)
   | function (fn : Callable)
   /-- Target and handler are cleared together. The internal call and
   construct methods are fixed at creation, including after revocation. -/
@@ -143,41 +196,6 @@ theorem alloc_preserves (w : World) (o : Object) (s : Option Slot)
   simp [alloc, Store.alloc, h]
 
 end World
-
-inductive Abrupt where
-  | returned (v : Val)
-  | thrown (v : Val)
-  | jump (target handlers : Nat)
-  deriving Repr, DecidableEq
-
-structure Iterator where
-  id : Nat
-  next : Val
-  deriving Repr, DecidableEq
-
-structure Enumeration where
-  target : Option Nat
-  remaining : Option (List Key) := none
-  seen : List Key := []
-  deriving Repr
-
-inductive Handler where
-  | scope (outer : Lexical)
-  | iterator (record : Option Iterator)
-  | enumerate (record : Enumeration)
-  | catchAt (pc : Nat) (outer : Lexical) (stack : List Val)
-  | finallyAt (pc : Nat) (outer : Lexical) (stack : List Val)
-  | restore (pending : Abrupt)
-  deriving Repr
-
-structure Frame where
-  index : Nat := 0
-  pc : Nat := 0
-  stack : List Val := []
-  scope : Lexical := []
-  args : List Val := []
-  handlers : List Handler := []
-  deriving Repr
 
 structure Context where
   program : Program

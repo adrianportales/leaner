@@ -34,6 +34,7 @@ pub(crate) struct Syntax {
     generator: bool,
     asynchronous: bool,
     await_loop: bool,
+    delegate: bool,
     invalid_unicode: bool,
     non_decimal: bool,
     declaration: String,
@@ -143,6 +144,9 @@ impl<'a> Node<'a> {
     }
     pub fn await_loop(self) -> bool {
         self.data.await_loop
+    }
+    pub fn delegate(self) -> bool {
+        self.data.delegate
     }
 
     pub fn units(self) -> &'a [u16] {

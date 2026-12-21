@@ -56,6 +56,7 @@ function flatten(root) {
     if (node.generator) out.generator = true;
     if (node.async) out.asynchronous = true;
     if (node.await) out.await_loop = true;
+    if (node.delegate) out.delegate = true;
     if (node.computed) out.kind = 'ComputedMember';
     if (node.async || node.generator) out.kind = 'AsyncOrGenerator';
     if (node.directive !== undefined) out.kind = 'Directive';

@@ -422,6 +422,19 @@ impl<'a> Builder<'a, '_> {
                     self.expression(x)?;
                 }
             }
+            "YieldExpression" => {
+                if let Some(v) = n.child("argument") {
+                    self.expression(v)?;
+                } else {
+                    self.emit(UNDEFINED);
+                }
+                if n.delegate() {
+                    self.emit(".delegateYield");
+                } else {
+                    self.emit(".yieldValue");
+                    self.emit(".resumeYield");
+                }
+            }
             "TaggedTemplateExpression" => {
                 self.access(n.get("tag"), None, Use::Method)?;
                 let template = n.get("quasi");

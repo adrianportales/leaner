@@ -238,6 +238,9 @@ impl<'a> Builder<'a, '_> {
             job.node.list("params").into_iter().any(parameter_effects),
         )?;
         self.predeclare(&items, true)?;
+        if job.form == "generator" {
+            self.emit(".startGenerator");
+        }
         for s in items {
             self.statement(s)?;
         }

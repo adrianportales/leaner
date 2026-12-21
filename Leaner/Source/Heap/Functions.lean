@@ -63,7 +63,8 @@ def namedFunction (fn : Callable) (proto : Option Nat) (name : Units) (len : JS.
 def closure (index : Nat) : Eval Nat := do
   let fn ← functionAt index
   let scope := (← frame).scope
-  let id ← namedFunction (.closure index scope) ((← world).proto "Function")
+  let kind := if fn.form == .generator then "GeneratorFunction" else "Function"
+  let id ← namedFunction (.closure index scope) ((← world).proto kind)
     (utf16 fn.name) (.ofNat fn.arity)
   if let some selfName := fn.selfName then
     let named ← bindValue scope selfName false (some (.obj id))
@@ -72,6 +73,8 @@ def closure (index : Nat) : Eval Nat := do
     let proto ← make
     defineValue proto "constructor" (.obj id) true
     defineValue id "prototype" (.obj proto) (fn.form == .ordinary) false
+  if fn.form == .generator then
+    defineValue id "prototype" (.obj (← make "Generator")) true false
   return id
 
 /-- Only methods and accessors acquire a [[HomeObject]]. -/

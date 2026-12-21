@@ -11,6 +11,7 @@ namespace Leaner.Source.Heap
 inductive Form where
   | module | ordinary | arrow | method | getter | setter
   | baseClass | derivedClass
+  | generator
   deriving Repr, DecidableEq, Inhabited
 
 def Form.constructable : Form → Bool
@@ -64,6 +65,10 @@ inductive Instr where
   | superCall (count : Nat)
   | superApply
   | superDefault
+  | startGenerator
+  | yieldValue
+  | resumeYield
+  | delegateYield
   | unary (op : UnaryOp)
   | binary (op : BinOp)
   | logicalNot
