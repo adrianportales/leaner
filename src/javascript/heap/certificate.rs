@@ -1,14 +1,16 @@
 //! Propose witnesses for exact strict modules. Lean reads the raw bytes,
 //! identifies the entire heap program and wrapper, and checks the symbolic
-//! VM reduction for all inputs. Only fixed words and decimal digits are
-//! interpolated into Lean terms.
+//! VM reduction for all inputs. Interpolation is limited to fixed words,
+//! checked integer tokens and ASCII identifiers.
+
+mod expressions;
 
 const HEAP: &str = "_root_.Leaner.Source.Heap";
 const CERT: &str = "_root_.Leaner.Source.Heap.Certified";
 const PROOF: &str = "certify (by decide +kernel) rfl rfl (by\n    intro x y\n    heap_refl)";
 
-// Limit the size of the proof for a decimal source token. The kernel
-// renders the number back to decimal and checks the entire byte list.
+// Limit source-token proof costs by counting digits in the written radix.
+// The update profile also renders the number back to decimal in Lean.
 // Mathematical BigInt parameters have no size restriction in the theorem.
 const MAX_LITERAL_DIGITS: usize = 512;
 
@@ -196,6 +198,7 @@ pub(super) fn certificate(source: &str) -> Option<String> {
         .or_else(|| twice(source))
         .or_else(|| arithmetic(source))
         .or_else(|| boolean(source))
+        .or_else(|| expressions::propose(source))
 }
 
 #[cfg(test)]
