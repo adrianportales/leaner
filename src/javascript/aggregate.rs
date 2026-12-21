@@ -513,7 +513,7 @@ impl<'a> Scope<'a> {
         let (guard, current, next) = if let Some(arr) = arr {
             (
                 if arr.vector.is_some() {
-                    format!("(.bin .lt {index} {})", arr.length())
+                    format!("(.bin .lt {index} (.arraySize {}))", arr.reference())
                 } else {
                     format!("(.bin .lt {index} (.lit (.bigint {})))", arr.fields.len())
                 },
@@ -537,11 +537,14 @@ impl<'a> Scope<'a> {
         } else {
             format!("(.assign \"{name}\" {current})")
         };
+        let zero = if arr.is_some_and(|a| a.vector.is_some()) {
+            "(.bigint 0)"
+        } else {
+            "(.number .zero)"
+        };
         let body = self.stmt(s.get("body"))?;
         let update = format!("(.assign \"{counter}\" {next})");
-        parts.push(format!(
-            "(.declare \"{counter}\" true (.lit (.number .zero)))"
-        ));
+        parts.push(format!("(.declare \"{counter}\" true (.lit {zero}))"));
         parts.push(super::labelled(
             labels,
             format!("(.forLoop {guard} (.seq {binding} {body}) {update})"),

@@ -33,6 +33,8 @@ inductive Expr where
   | uriOp (op : Uri.Op) (value : Expr)
   | arrayOp (op : ArrayOp) (source : ArrayRef) (first second : Expr) (secondSupplied : Bool)
   | arrayLength (source : ArrayRef)
+  /-- Exact private iterator bound. The source length property remains a Number. -/
+  | arraySize (source : ArrayRef)
   | arrayIndex (source : ArrayRef) (index : Expr)
   | arrayOwn (source : ArrayRef) (key : Expr)
   | variadic (op : Variadic) (args : ArrayRef)
@@ -82,6 +84,7 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     let values ← source.read env
     op.apply values a b supplied
   | .arrayLength source => do return .number (.ofNat (← source.read env).length)
+  | .arraySize source => do return .bigint (Int.ofNat (← source.read env).length)
   | .variadic op args => do op.apply (← args.read env)
   | .arrayApply op source args => do
     let xs ← args.read env
