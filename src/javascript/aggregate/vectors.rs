@@ -69,7 +69,7 @@ impl Scope<'_> {
         e: Node,
         steps: &mut Vec<String>,
     ) -> Result<bool> {
-        if self.vector_result(e) || mutator(e).is_some() {
+        if self.vector_result(e) || mutator(e).is_some() || self.collection_result(e).is_some() {
             self.data(e, steps)?;
             return Ok(true);
         }
@@ -123,6 +123,14 @@ impl Scope<'_> {
             let spread = item.kind() == "SpreadElement";
             let input = if spread { item.get("argument") } else { item };
             let part = if spread {
+                if let Some(view) = self.consume_collection(input, steps)? {
+                    if !scalars.is_empty() {
+                        parts.push(format!("(.slots {scalars:?})"));
+                        scalars.clear();
+                    }
+                    parts.push(view);
+                    continue;
+                }
                 let builder = if let Some(layout) = self.data(input, steps)? {
                     if !layout.array {
                         return Err(unsupported(input));
@@ -257,7 +265,9 @@ impl Scope<'_> {
                 format!("(.drop {} 0)", self.vector_args(&args, steps)?)
             }
             "from" if obj.text() == "Array" && self.intrinsic("Array") && args.len() == 1 => {
-                if let Some(layout) = self.data(args[0], steps)? {
+                if let Some(view) = self.consume_collection(args[0], steps)? {
+                    format!("(.drop {view} 0)")
+                } else if let Some(layout) = self.data(args[0], steps)? {
                     if !layout.array {
                         return Err(unsupported(args[0]));
                     }

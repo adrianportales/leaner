@@ -12,6 +12,7 @@ import Leaner.Source.Json
 import Leaner.Source.TypedArray
 import Leaner.Source.Regexp
 import Leaner.Source.Date
+import Leaner.Source.Keyed
 
 /-!
 Strict function bodies with primitive locals only. Expressions have no writes,
@@ -52,6 +53,7 @@ inductive Expr where
   | dateParse (text : Expr)
   | dateGet (op : Date.Get) (time : Expr)
   | dateSet (op : Date.Set) (time : Expr) (args : ArrayRef)
+  | collection (query : Collection.Query)
   | stringOp (op : StringOp) (receiver first second : Expr)
   | bin (op : BinOp) (left right : Expr)
   /-- Exponentiation restricted to a BigInt literal on the right. -/
@@ -114,6 +116,7 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
   | .dateParse text => do Date.parse (← text.eval env)
   | .dateGet op time => do Date.get op (← time.eval env)
   | .dateSet op time args => do Date.set op (← time.eval env) (← args.read env)
+  | .collection query => query.eval env
   | .primitiveOwn base key => do
     let v ← base.eval env
     let name := (← key.eval env).text
@@ -190,6 +193,7 @@ inductive Stmt where
   | initialize (name : String) (value : Expr)
   | assign (name : String) (value : Expr)
   | makeArray (dest : ArrayRef) (source : ArraySource)
+  | makeCollection (dest : ArrayRef) (source : Collection.Build)
   | seq (first rest : Stmt)
   | block (body : Stmt)
   | branch (guard : Expr) (yes no : Stmt)
@@ -366,6 +370,7 @@ private def execute (env : Env) (k : Kont) : Stmt → State
   | .initialize name e => change env k (do initReserved env name (← e.eval env))
   | .assign name e => change env k (do env.write name (← e.eval env))
   | .makeArray dest source => change env k (do dest.write env (← source.eval env))
+  | .makeCollection dest source => change env k (do dest.write env (← source.eval env))
   | .seq s rest => .exec env s (.next rest k)
   | .block body => enter env body k
   | .switchDo body => enter env body (.switchExit k)

@@ -1,10 +1,11 @@
 //! Internal slots for non-escaping built-in objects. The source binding
 //! remains a separate TDZ guard, even if a method only reads hidden data.
-use super::{Aggregate, Node, Result, Scope, unsupported};
+use super::{Aggregate, Node, Result, Scope, collections, unsupported};
 
 #[derive(Clone)]
 pub(super) struct Internal<'a> {
     init: Node<'a>,
+    pub(super) collection: Option<collections::Kind>,
     pub(super) slot: String,
 }
 
@@ -15,6 +16,12 @@ impl Internal<'_> {
         steps: &mut Vec<String>,
         reserved: bool,
     ) -> Result<()> {
+        if let Some(kind) = self.collection {
+            if !reserved {
+                steps.push(format!("(.reserve \"{}\" false)", self.slot));
+            }
+            return scope.collection_build(kind, self.init, &self.slot, steps);
+        }
         if !scope.intrinsic("Date") {
             return Err(unsupported(self.init));
         }
@@ -41,6 +48,9 @@ impl Internal<'_> {
     }
 
     pub(super) fn json(&self) -> String {
+        if self.collection.is_some() {
+            return "(.jsonRecord [])".into();
+        }
         format!("(.jsonValue (.dateGet .json (.read \"{}\")))", self.slot)
     }
 }
@@ -48,7 +58,8 @@ impl Internal<'_> {
 impl Scope<'_> {
     pub(super) fn special_layout<'b>(&self, init: Node<'b>) -> Option<Aggregate<'b>> {
         let callee = init.child("callee")?;
-        if callee.kind() != "Identifier" || callee.text() != "Date" {
+        let collection = self.collection_result(init);
+        if collection.is_none() && (callee.kind() != "Identifier" || callee.text() != "Date") {
             return None;
         }
         Some(Aggregate {
@@ -56,6 +67,7 @@ impl Scope<'_> {
             typed: None,
             internal: Some(Internal {
                 init,
+                collection,
                 slot: self.temp(),
             }),
             fields: vec![],
@@ -69,6 +81,9 @@ impl Scope<'_> {
         obj: Node,
         steps: &mut Vec<String>,
     ) -> Result<Option<String>> {
+        if self.collection_result(obj).is_some() {
+            return Ok(None);
+        }
         match obj.kind() {
             "NewExpression" => {
                 let Some(layout) = self.special_layout(obj) else {
@@ -96,6 +111,9 @@ impl Scope<'_> {
         args: &[Node],
         steps: &mut Vec<String>,
     ) -> Result<Option<String>> {
+        if self.collection_result(obj).is_some() {
+            return self.collection_call(obj, name, args, steps).map(Some);
+        }
         let Some(slot) = self.date_slot(obj, steps)? else {
             return Ok(None);
         };

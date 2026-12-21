@@ -289,6 +289,58 @@ test('elementary Math handles domains, signed zero and coercion before hypot', a
     returned(0.4597937361688819) + ' := by decide +kernel\n');
 });
 
+test('Set and Map preserve insertion order, SameValueZero and saved iterator values', async t => {
+  await checkBodies(t, [
+    ['return new Set([-0,0,1,1n,NaN,NaN]).size;'],
+    ['return Object.is([...new Set([-0])][0],0);'],
+    ['return new Set("a🚀a🚀").size;'],
+    ['return new Set(x).has(undefined);', null],
+    ['return new Set(x).size;', 1],
+    ['return new Set().add(x).add(x).has(x);', NaN],
+    ['const s = new Set([2,3]); s.add(1); s.delete(3); s.add(3); return [...s].join();'],
+    ['const s = new Set([1,2]); const a = [...s,s.delete(1),...s]; return a.join();'],
+    ['const s = new Set([2,3]); return s.has(2,s.clear());'],
+    ['const s = new Set([2]); return s.delete(2,s.delete(2));'],
+    ['const s = new Set([2,3]); return JSON.stringify(s);'],
+    ['const s = new Set([2,3]); return (s.clear(),s.size);'],
+    ['const s = new Set([2,3]); return new Set(s).has(2);'],
+    ['const s = new Set([1n, 2n, 1n]); let n=0n; for(const v of s) n+=v; return n;'],
+    ['const a = [1,2]; return new Set(a, a[1]++).has(3);'],
+    ['const m = new Map([[0,-0],[-0,3],[NaN,1],[NaN,2]]); return m.get(0)+m.get(NaN)+m.size;'],
+    ['const m = new Map([[1],[],[1,null]]); return m.has(undefined) && m.get(1);'],
+    ['const p = ["a",1]; const m = new Map([p,["b",p[1]++]]); return [...m.values()].join();'],
+    ['const m = new Map(); m.set("a",1).set("b",2); return m.get("b");'],
+    ['return new Map().set(1,1n).set(1,2n).get(1);'],
+    ['const m = new Map([[1,0]]); return m.delete(1) && !m.delete(1);'],
+    ['const m = new Map(); m.set(); return m.has() && m.get() === undefined;'],
+    ['const m = new Map([[1,2]]); m.clear(); return m.get(1);'],
+    ['const m = new Map(); m.set(x,x++); return m.get(3);', 3],
+    ['const m = new Map([[-0,-0]]); return Object.is(m.get(0), -0);'],
+    ['const m = new Map([[-0,-0]]); return Object.is(Array.from(m.keys())[0],0);'],
+    ['const m = new Map([[1,"a"],[2,"b"]]); m.delete(1); m.set(1,"c"); return Array.from(m.keys()).join();'],
+    ['const m = new Map([[1,"a"],[2,"b"]]); let y=""; for(const v of m.values()) y+=v; return y;'],
+    ['const m = new Map([[1,"a"],[2,"b"]]); return new Set(m.values()).has("b");'],
+    ['const m = new Map([[1,1]]); return new Map(m,m.clear()).has(1);'],
+    ['const m = new Map([["a",1]]); return m.get("a",1n/0n);'],
+    ['return s.has(1n/0n); const s=new Set();'],
+    ['return Object.hasOwn(new Map(),"size");'],
+    ['return Array.isArray(new Set());'],
+  ], 600);
+});
+
+test('Set algebra follows the shorter input order and treats Map operands as keys', async t => {
+  await checkBodies(t, [
+    ['const a=new Set([1,2,3,4]); const b=new Set([3,1]); return [...a.intersection(b)].join();'],
+    ['const a=new Set([1,2]); const b=new Set([2,1]); return [...a.intersection(b)].join();'],
+    ['const a=new Set([1,2]); const b=new Map([[2,0],[3,0]]); const c=a.union(b); return Array.from(c).join();'],
+    ['const a=new Set([1,2]); const b=new Set([2,3]); return [...a.symmetricDifference(b)].join();'],
+    ['const a=new Set([1,2]); return a.difference(a).size;'],
+    ['const a=new Set([NaN,2]); return a.isSubsetOf(new Set([2,NaN,0]));'],
+    ['const a=new Set([1n,2]); return a.isSupersetOf(new Set([1,2]));'],
+    ['const a=new Set([1,2]); return a.isDisjointFrom(new Map([[3,2]]));'],
+  ], 600);
+});
+
 test('UTC dates clip, normalize, parse and update the private time slot', async t => {
   await checkBodies(t, [
     ['return Date.UTC();'],

@@ -4,6 +4,7 @@
 //! Any operation that can expose the object identity is rejected.
 use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
 mod callbacks;
+mod collections;
 mod methods;
 mod pattern;
 mod special;
@@ -94,7 +95,16 @@ impl Aggregate<'_> {
     }
 
     fn read_key(&self, e: Node, k: &[u16]) -> Result<String> {
-        if self.internal.is_some() {
+        if let Some(internal) = &self.internal {
+            if is(k, "size")
+                && let Some(kind) = internal.collection
+            {
+                return Ok(format!(
+                    "(.collection (.count .{} (.stored \"{}\")))",
+                    kind.op(),
+                    internal.slot
+                ));
+            }
             return Err(unsupported(e));
         }
         if let Some(slot) = self.field(k) {
@@ -262,7 +272,7 @@ impl<'a> Scope<'a> {
     }
 
     fn layout<'b>(&self, init: Node<'b>) -> Result<Aggregate<'b>> {
-        if init.kind() == "NewExpression" {
+        if init.kind() == "NewExpression" || collections::algebra(init).is_some() {
             if let Some(layout) = self.special_layout(init) {
                 return Ok(layout);
             }
@@ -341,10 +351,11 @@ impl<'a> Scope<'a> {
             self.aggregates
                 .insert(self.locals.len(), Aggregate::stored(self.temp(), false));
         } else if let Some(init) = d.child("init")
-            && matches!(
-                init.kind(),
-                "ArrayExpression" | "ObjectExpression" | "NewExpression"
-            )
+            && (collections::algebra(init).is_some()
+                || matches!(
+                    init.kind(),
+                    "ArrayExpression" | "ObjectExpression" | "NewExpression"
+                ))
         {
             let layout = self.layout(init)?;
             self.aggregates.insert(self.locals.len(), layout);
@@ -455,6 +466,14 @@ impl<'a> Scope<'a> {
         e: Node<'b>,
         steps: &mut Vec<String>,
     ) -> Result<Option<Cow<'b, Aggregate<'b>>>> {
+        if let Some(a) = self.insertion_result(e, steps)? {
+            return Ok(Some(Cow::Owned(a)));
+        }
+        if collections::algebra(e).is_some() {
+            let layout = self.layout(e)?;
+            layout.initialize(self, steps, false)?;
+            return Ok(Some(Cow::Owned(layout)));
+        }
         if self.vector_result(e) {
             let layout = self.new_vector(steps);
             self.vector_build(e, &layout.reference(), steps)?;
@@ -520,6 +539,16 @@ impl<'a> Scope<'a> {
             let source = self.properties(rhs, true, true, &mut parts)?;
             parts.push(format!("(.makeArray {} {source})", keys.reference()));
             Some(Cow::Owned(keys))
+        } else if let Some(view) = self.consume_collection(rhs, &mut parts)? {
+            if collections::may_mutate(s.get("body")) {
+                return Err(unsupported(s));
+            }
+            let values = self.new_vector(&mut parts);
+            parts.push(format!(
+                "(.makeArray {} (.drop {view} 0))",
+                values.reference()
+            ));
+            Some(Cow::Owned(values))
         } else {
             self.data(rhs, &mut parts)?
         };

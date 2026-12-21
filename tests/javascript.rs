@@ -319,6 +319,27 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
 }
 
 #[test]
+fn keyed_collections_cannot_expose_stale_snapshots_or_storage() {
+    for body in [
+        "const s = new Set([1]); return s;",
+        "const m = new Map(); return m.set(1,2);",
+        "const m = new Map(); const a = m.keys(); m.set(1,2); return [...a][0];",
+        "const s = new Set([1]); for (const v of s) s.add(v+1);",
+        "const m = new Map(); for (const v of m.keys()) m.clear();",
+        "const a = new Set([{}]); return a.size;",
+        "let Set; const a = new Set(); return a.size;",
+        "const a = new Map(); return a.get;",
+        "const a = new Set(); a.size = 1;",
+    ] {
+        let src = format!("export function f(){{{body}}}");
+        assert!(
+            compile_javascript(&src, &CompileOptions::default()).is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn dates_require_a_deterministic_constructor_and_an_unshadowed_intrinsic() {
     for body in [
         "return Date.now();",
