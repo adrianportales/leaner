@@ -6,6 +6,26 @@ const API: &str = include_str!("../examples/javascript/modules/lib/api.js");
 const RATES: &str = include_str!("../examples/javascript/modules/rates.js");
 
 #[test]
+fn imported_rest_arguments_are_preserved_through_reexports() {
+    let files = [
+        (
+            "main.js",
+            "import {f} from './a.js';export function entry(){return f(1,2,3);}",
+        ),
+        ("a.js", "export {count as f} from './b.js';"),
+        (
+            "b.js",
+            "export function count(x,...xs){return xs.length + arguments.length;}",
+        ),
+    ];
+    let code = compile_javascript_modules("main.js", &files, &CompileOptions::default())
+        .unwrap()
+        .code;
+    assert!(code.contains(".callArray") && code.contains(".drop (.stored \"#actual\") 1"));
+    assert!(code.contains(".arrayLength (.stored \"#rest\")"));
+}
+
+#[test]
 fn static_links_are_discovered_from_executable_source() {
     let files = [("main.js", MAIN), ("lib/api.js", API), ("rates.js", RATES)];
     let options = CompileOptions::default();

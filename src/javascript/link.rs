@@ -347,19 +347,25 @@ fn link(
         Binding::Literal(value) => values.push((name, value.to_owned())),
     };
     let key = |id: usize| format!("#fn{id}");
+    let callees = parsed
+        .iter()
+        .flat_map(|m| &m.functions)
+        .enumerate()
+        .map(|(i, f)| super::Callable::new(key(i), f.node))
+        .collect::<Vec<_>>();
     for (i, module) in parsed.iter().enumerate() {
         let offset = graph.links[i].offset;
         let mut constants = module.constants.clone();
         let mut globals = HashMap::new();
         for (j, f) in module.functions.iter().enumerate() {
             if let Some(name) = f.binding {
-                globals.insert(name, key(offset + j));
+                globals.insert(name, callees[offset + j].clone());
             }
         }
         for &(local, reference) in &module.imports {
             match graph.lookup(i, reference)? {
                 Binding::Function(id) => {
-                    globals.insert(local, key(id));
+                    globals.insert(local, callees[id].clone());
                 }
                 Binding::Literal(value) => {
                     constants.insert(local, value.to_owned());

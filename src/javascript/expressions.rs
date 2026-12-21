@@ -28,9 +28,14 @@ impl Scope<'_> {
     }
 
     pub(super) fn save(&self, steps: &mut Vec<String>, value: String) -> String {
+        let t = self.save_slot(steps, value);
+        format!("(.read \"{t}\")")
+    }
+
+    pub(super) fn save_slot(&self, steps: &mut Vec<String>, value: String) -> String {
         let t = self.temp();
         steps.push(format!("(.declare \"{t}\" false {value})"));
-        format!("(.read \"{t}\")")
+        t
     }
 
     // An earlier read or exception must take place before a later write/call.
@@ -167,21 +172,29 @@ impl Scope<'_> {
             return Ok(format!("(.regexTest {pattern} {input})"));
         }
         if callee.kind() == "Identifier"
-            && let Some(name) = self.globals.get(callee.text())
+            && let Some(function) = self.globals.get(callee.text())
             && !self.locals.contains(&callee.text())
         {
+            let name = &function.key;
             self.called.borrow_mut().insert(name.clone());
             let mut values = Vec::new();
             for arg in args {
                 let v = self.expr(arg, steps)?;
-                values.push(self.save(steps, v));
+                values.push(self.save_slot(steps, v));
             }
             let t = self.temp();
             steps.push(format!("(.declare \"{t}\" true {UNDEFINED})"));
-            steps.push(format!(
-                "(.call \"{t}\" \"{name}\" [{}])",
-                values.join(", ")
-            ));
+            if function.actuals {
+                steps.push(format!(
+                    "(.callArray \"{t}\" \"{name}\" (.slots {values:?}))"
+                ));
+            } else {
+                let reads = values
+                    .iter()
+                    .map(|s| format!("(.read \"{s}\")"))
+                    .collect::<Vec<_>>();
+                steps.push(format!("(.call \"{t}\" \"{name}\" [{}])", reads.join(", ")));
+            }
             return Ok(format!("(.read \"{t}\")"));
         }
         if let Some(value) = self.data_call(e, steps)? {

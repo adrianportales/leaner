@@ -14,6 +14,11 @@ theorem read_initialized {env next : Env} {name : String} {v : Value}
     subst next
     simp only [Env.read]
     exact ih he
+  | vector key values rest ih =>
+    cases he : initReserved rest name v <;> simp [initReserved, he, Except.map] at h
+    subst next
+    simp only [Env.read]
+    exact ih he
   | bind key writable cell rest ih =>
     by_cases hk : key = name
     · simp only [initReserved, if_pos hk] at h
@@ -33,6 +38,7 @@ theorem already_initialized {env : Env} {name : String} {old : Value}
   induction env with
   | empty => contradiction
   | scope outer ih => simp [initReserved, ih h, Except.map]
+  | vector key values rest ih => simp [initReserved, ih h, Except.map]
   | bind key writable cell rest ih =>
     by_cases hk : key = name
     · subst key

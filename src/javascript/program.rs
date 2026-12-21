@@ -6,6 +6,7 @@ use std::fmt::Write;
 
 struct Body {
     key: Option<String>,
+    actuals: bool,
     params: Vec<String>,
     entry: String,
     callee: String,
@@ -22,7 +23,7 @@ impl Program {
         &mut self,
         node: Node,
         key: Option<String>,
-        globals: &HashMap<&str, String>,
+        globals: &HashMap<&str, super::Callable>,
         constants: &HashMap<&str, String>,
     ) -> Result<()> {
         let mut scope = Scope {
@@ -39,6 +40,7 @@ impl Program {
         let params = functions::parameter_slots(&node.list("params"));
         self.bodies.push(Body {
             key,
+            actuals: functions::needs_actuals(node),
             params,
             entry,
             callee,
@@ -100,7 +102,7 @@ impl Program {
         }
         for &(name, i) in exports {
             let body = &self.bodies[i];
-            let args = if body.params.is_empty() {
+            let args = if body.params.is_empty() && !body.actuals {
                 "_args"
             } else {
                 "args"

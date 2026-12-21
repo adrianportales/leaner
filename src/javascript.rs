@@ -70,7 +70,10 @@ pub(super) fn emit<'a>(
     } = modules::Module::read(root, false, true)?;
     let globals = funcs
         .iter()
-        .filter_map(|f| f.binding.map(|name| (name, name.to_owned())))
+        .filter_map(|f| {
+            f.binding
+                .map(|name| (name, Callable::new(name.to_owned(), f.node)))
+        })
         .collect();
     let certificate = if certify {
         let witness = match exports.as_slice() {
@@ -108,8 +111,23 @@ pub(super) fn emit<'a>(
     ))
 }
 
+#[derive(Clone)]
+struct Callable {
+    key: String,
+    actuals: bool,
+}
+
+impl Callable {
+    fn new(key: String, function: Node) -> Self {
+        Self {
+            key,
+            actuals: functions::needs_actuals(function),
+        }
+    }
+}
+
 struct Scope<'a> {
-    globals: &'a HashMap<&'a str, String>,
+    globals: &'a HashMap<&'a str, Callable>,
     constants: &'a HashMap<&'a str, String>,
     locals: Vec<&'a str>,
     aggregates: HashMap<usize, aggregate::Aggregate<'a>>,
@@ -232,6 +250,9 @@ impl<'a> Scope<'a> {
                     match s.declaration_kind() {
                         "var" => {
                             if let Some(init) = d.child("init") {
+                                if self.aggregate(name).is_some() {
+                                    return Err(unsupported(d));
+                                }
                                 let e = self.expr(init, &mut parts)?;
                                 parts.push(format!("(.assign \"{name}\" {e})"));
                             }

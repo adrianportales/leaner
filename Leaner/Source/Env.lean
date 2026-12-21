@@ -12,6 +12,9 @@ inductive Env where
   | empty
   | scope (outer : Env)
   | bind (name : String) (writable : Bool) (value : Option Value) (rest : Env)
+  /-- Private dense data, addressed only by compiler-generated names.
+  This cell never participates in source identifier resolution. -/
+  | vector (name : String) (values : List Value) (rest : Env)
   deriving Repr, DecidableEq
 
 namespace Env
@@ -25,11 +28,13 @@ def leave : Env → Env
   | .empty => .empty
   | .scope outer => outer
   | .bind _ _ _ rest => rest.leave
+  | .vector _ _ rest => rest.leave
 
 def read (env : Env) (name : String) : Except Fault Value :=
   match env with
   | .empty => .error .referenceError
   | .scope outer => outer.read name
+  | .vector _ _ rest => rest.read name
   | .bind key _ cell rest =>
     if key = name then
       match cell with
@@ -45,6 +50,8 @@ def update (env : Env) (name : String) (v : Value) (initializing : Bool) : Excep
   | .scope outer =>
     if initializing then .error .referenceError
     else Except.map .scope (outer.update name v false)
+  | .vector key values rest =>
+    Except.map (.vector key values) (rest.update name v initializing)
   | .bind key writable cell rest =>
     if key = name then
       match cell with
@@ -93,6 +100,11 @@ theorem read_update {initializing : Bool} (h : env.update name v initializing = 
       subst next
       simp only [read]
       exact ih he
+  | vector key values rest ih =>
+    cases he : rest.update name v initializing <;> simp [update, he, Except.map] at h
+    subst next
+    simp only [read]
+    exact ih he
   | bind key writable cell rest ih =>
     by_cases hk : key = name
     · subst key

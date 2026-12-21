@@ -21,6 +21,8 @@ pub(super) struct Aggregate<'a> {
     array: bool,
     typed: Option<typed::Kind<'a>>,
     fields: Vec<Field<'a>>,
+    vector: Option<String>,
+    arguments: bool,
 }
 
 fn digits(n: u64) -> Vec<u16> {
@@ -46,6 +48,32 @@ fn is(text: &[u16], name: &str) -> bool {
 }
 
 impl Aggregate<'_> {
+    fn stored(name: String, arguments: bool) -> Self {
+        Self {
+            array: true,
+            typed: None,
+            fields: Vec::new(),
+            vector: Some(name),
+            arguments,
+        }
+    }
+
+    fn reference(&self) -> String {
+        if let Some(name) = &self.vector {
+            return format!("(.stored \"{name}\")");
+        }
+        let names: Vec<_> = self.fields.iter().map(|field| &field.slot).collect();
+        format!("(.slots {names:?})")
+    }
+
+    fn length(&self) -> String {
+        if self.vector.is_some() {
+            format!("(.arrayLength {})", self.reference())
+        } else {
+            format!("(.lit (.number (.ofNat {})))", self.fields.len())
+        }
+    }
+
     fn field(&self, key: &[u16]) -> Option<&str> {
         // Duplicate data keys overwrite earlier values, whose initializers
         // must still have run in source order.
@@ -65,7 +93,7 @@ impl Aggregate<'_> {
             return Ok(format!("(.read \"{slot}\")"));
         }
         if self.array && is(k, "length") {
-            return Ok(format!("(.lit (.number (.ofNat {})))", self.fields.len()));
+            return Ok(self.length());
         }
         if let Some(kind) = self.typed
             && let Some(size) = kind.metadata(k, self.fields.len())
@@ -75,6 +103,12 @@ impl Aggregate<'_> {
         // On standard unmodified prototypes numeric keys cannot resolve to
         // an inherited method, including beyond the end of a dense array.
         if !k.is_empty() && k.iter().all(|c| (48..=57).contains(c)) {
+            if self.vector.is_some() {
+                return Ok(format!(
+                    "(.arrayIndex {} (.lit (.string {k:?})))",
+                    self.reference()
+                ));
+            }
             return Ok(UNDEFINED.into());
         }
         // Absent properties of plain records are undefined except for
@@ -138,6 +172,9 @@ impl Aggregate<'_> {
 
     // A balanced selection keeps the Lean expression depth logarithmic.
     fn select(&self, index: &str) -> String {
+        if self.vector.is_some() {
+            return format!("(.arrayIndex {} {index})", self.reference());
+        }
         fn tree(fields: &[Field], base: usize, index: &str) -> String {
             match fields {
                 [] => UNDEFINED.into(),
@@ -236,7 +273,15 @@ impl<'a> Scope<'a> {
             array,
             fields,
             typed: None,
+            vector: None,
+            arguments: false,
         })
+    }
+
+    pub(super) fn bind_vector(&mut self, name: &'a str, slot: String, arguments: bool) {
+        self.aggregates
+            .insert(self.locals.len(), Aggregate::stored(slot, arguments));
+        self.locals.push(name);
     }
 
     pub(super) fn aggregate(&self, name: &str) -> Option<&Aggregate<'a>> {
@@ -417,7 +462,11 @@ impl<'a> Scope<'a> {
         let index = format!("(.read \"{counter}\")");
         let (guard, current, next) = if let Some(arr) = arr {
             (
-                format!("(.bin .lt {index} (.lit (.bigint {})))", arr.fields.len()),
+                if arr.vector.is_some() {
+                    format!("(.bin .lt {index} {})", arr.length())
+                } else {
+                    format!("(.bin .lt {index} (.lit (.bigint {})))", arr.fields.len())
+                },
                 arr.select(&index),
                 format!("(.unary .inc {index})"),
             )

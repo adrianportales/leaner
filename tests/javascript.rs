@@ -195,6 +195,25 @@ fn infix_witness_preserves_source_precedence_and_encoded_entry() {
 }
 
 #[test]
+fn rest_arrays_and_strict_arguments_cannot_escape_into_scalar_bindings() {
+    for source in [
+        "export function f(...xs){return xs;}",
+        "export function f(...xs){var xs=42;return xs.length;}",
+        "export function f(){return arguments;}",
+        "export function f(){return arguments.join();}",
+        "export function f(){return arguments.callee;}",
+        "export function f(){arguments[0]=7;return arguments[0];}",
+        "export const f = (...xs) => arguments.length;",
+    ] {
+        let error = compile_javascript(source, &CompileOptions::default()).unwrap_err();
+        assert!(
+            matches!(error[0].code.as_str(), "JS_UNSUPPORTED" | "JS_FREE"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn unsupported_object_semantics_never_collapse_to_primitive_bindings() {
     for body in [
         "const a = [1]; return a;",

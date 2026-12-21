@@ -174,6 +174,36 @@ async function checkFunctions(t, source, calls) {
   verify(t, code);
 }
 
+test('rest parameters and strict arguments preserve the complete original argument list', async t => {
+  const source = `
+    export const list = (...xs) => JSON.stringify(xs);
+    export function tail(x=10, ...xs) { return x + ":" + xs.join("-"); }
+    export function first(x) { x = 42; return arguments[0]; }
+    export function count() { return arguments.length; }
+    export function defaults(x = arguments[1], y = 5) { return x; }
+    export function early(x = xs.length, ...xs) { return x; }
+    export function args() { return Array.isArray(arguments); }
+    export function own(k) { return Object.hasOwn(arguments, k); }
+    export function indexed(...xs) { let i=0; return xs[i++] + xs[i]; }
+    export function data(...xs) { return [xs[0],xs.at(-1),xs.length].join(); }
+    export function total() { let sum=0; for (const x of arguments) sum+=x; return sum; }
+    export function inner(i) { return list(first(i++), i++, tail(i++,i++,i), count()); }
+    export function recurse(n) { return n > 0 ? recurse(n-1,n,n) + arguments.length : arguments.length; }
+    export function head(...xs) { const [a = 4, b = a] = xs; return b; }
+    export function bounds(...xs) { return Object.hasOwn(xs,"1") && !Object.hasOwn(xs,"01"); }
+  `;
+  await checkFunctions(t, source, [
+    ['list', []], ['list', [1, true, 'b', undefined]], ['tail', []],
+    ['tail', [undefined, 3, 4, 5]], ['first', [3]], ['first', []],
+    ['count', []], ['count', [undefined, null, 7]], ['defaults', [undefined, 1]],
+    ['defaults', []], ['early', []], ['early', [1, 2]], ['args', []],
+    ['own', ['callee']], ['own', ['0']], ['own', ['length']], ['own', ['01']],
+    ['indexed', [3n, 2n]], ['data', [1, 3, 8]], ['data', []],
+    ['total', [2, 5, 7]], ['inner', [2]], ['recurse', [2]],
+    ['head', []], ['head', [2, 3]], ['bounds', [null, undefined]],
+  ]);
+});
+
 test('dense arrays and records preserve initialization, updates and array iteration', async t => {
   await checkBodies(t, [
     ['const a = [x++, ++x, x]; return a[0] + a[1] + a[2];', 3],

@@ -3,6 +3,20 @@
 //! initializers, left to right, before instantiating body declarations.
 use super::{Node, Result, Scope, UNDEFINED, sequence};
 
+fn uses_arguments(f: Node) -> bool {
+    fn found(n: Node) -> bool {
+        n.kind() == "Identifier" && n.text() == "arguments" || n.children().any(found)
+    }
+    f.kind() != "ArrowFunctionExpression" && found(f)
+}
+
+pub(super) fn needs_actuals(f: Node) -> bool {
+    f.list("params")
+        .last()
+        .is_some_and(|p| p.kind() == "RestElement")
+        || uses_arguments(f)
+}
+
 fn has_defaults(params: &[Node]) -> bool {
     params.iter().any(|p| p.kind() == "AssignmentPattern")
 }
@@ -11,6 +25,7 @@ pub(super) fn parameter_slots(params: &[Node]) -> Vec<String> {
     let defaults = has_defaults(params);
     params
         .iter()
+        .filter(|p| p.kind() != "RestElement")
         .enumerate()
         .map(|(i, p)| {
             if defaults {
@@ -25,7 +40,13 @@ pub(super) fn parameter_slots(params: &[Node]) -> Vec<String> {
 impl<'a> Scope<'a> {
     pub(super) fn function(&mut self, f: Node<'a>) -> Result<(String, String)> {
         self.record_writes(f);
-        let params = f.list("params");
+        let mut params = f.list("params");
+        let rest = if params.last().is_some_and(|p| p.kind() == "RestElement") {
+            Some(params.pop().unwrap().get("argument").identifier()?)
+        } else {
+            None
+        };
+        let arguments = uses_arguments(f);
         let defaults = has_defaults(&params);
         for p in &params {
             let id = if p.kind() == "AssignmentPattern" {
@@ -37,6 +58,13 @@ impl<'a> Scope<'a> {
         }
         let slots = parameter_slots(&params);
         let mut init = Vec::new();
+        if arguments {
+            self.bind_vector("arguments", "#actual".into(), true);
+            init.push(format!("(.declare \"arguments\" false {UNDEFINED})"));
+        }
+        if let Some(name) = rest {
+            self.bind_vector(name, "#rest".into(), false);
+        }
         if defaults {
             for (i, p) in params.iter().enumerate() {
                 let name = self.locals[i];
@@ -59,6 +87,15 @@ impl<'a> Scope<'a> {
             }
         }
 
+        if let Some(name) = rest {
+            init.push("(.reserve \"#rest\" false)".to_owned());
+            init.push(format!(
+                "(.makeArray (.stored \"#rest\") (.drop (.stored \"#actual\") {}))",
+                params.len()
+            ));
+            init.push(format!("(.declare \"{name}\" true {UNDEFINED})"));
+        }
+
         let b = f.get("body");
         let mut hoisted = Vec::new();
         let mut callee = if b.kind() == "BlockStatement" {
@@ -73,7 +110,7 @@ impl<'a> Scope<'a> {
         for binding in hoisted.into_iter().rev() {
             callee = format!("(.seq {binding}\n    {callee})");
         }
-        if defaults {
+        if !init.is_empty() {
             // Body var/lexical bindings cannot shadow parameter initializers.
             init.push(format!("(.block {callee})"));
             callee = sequence(&init);
@@ -82,6 +119,11 @@ impl<'a> Scope<'a> {
         for (i, name) in slots.iter().enumerate().rev() {
             let binding = format!("(.declare \"{name}\" true (.lit (args[{i}]?.getD .undefined)))");
             entry = format!("(.seq {binding}\n    {entry})");
+        }
+        if arguments || rest.is_some() {
+            entry = format!(
+                "(.seq (.reserve \"#actual\" false) (.seq (.makeArray (.stored \"#actual\") (.literal args))\n    {entry}))"
+            );
         }
         Ok((entry, callee))
     }

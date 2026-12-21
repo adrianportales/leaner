@@ -17,11 +17,6 @@ pub(super) fn index(key: &[u16]) -> u32 {
 }
 
 impl Aggregate<'_> {
-    fn slots(&self) -> String {
-        let names: Vec<_> = self.fields.iter().map(|field| &field.slot).collect();
-        format!("{names:?}")
-    }
-
     fn enumerable(&self) -> Vec<&Field<'_>> {
         let mut fields = Vec::new();
         let mut positions = HashMap::new();
@@ -38,7 +33,7 @@ impl Aggregate<'_> {
 
     fn json(&self) -> String {
         if self.array && self.typed.is_none() {
-            return format!("(.jsonArray {})", self.slots());
+            return format!("(.jsonArray {})", self.reference());
         }
         let entries = self
             .enumerable()
@@ -69,6 +64,9 @@ impl Scope<'_> {
                         return Ok(Some(UNDEFINED.into()));
                     };
                     if let Some(layout) = self.data(arg, steps)? {
+                        if layout.arguments {
+                            return Err(unsupported(arg));
+                        }
                         return Ok(Some(layout.json()));
                     }
                     return Ok(Some(format!("(.jsonValue {})", self.expr(arg, steps)?)));
@@ -95,11 +93,21 @@ impl Scope<'_> {
                         }
                     }
                     if name != "hasOwn" {
-                        let matches = data
-                            .is_some_and(|a| a.array && a.typed.is_some() == (name == "isView"));
+                        let matches = data.is_some_and(|a| {
+                            a.array && !a.arguments && a.typed.is_some() == (name == "isView")
+                        });
                         return Ok(Some(format!("(.lit (.bool {matches}))")));
                     }
                     if let Some(a) = data {
+                        if a.vector.is_some() {
+                            let own = format!("(.arrayOwn {} {key})", a.reference());
+                            return Ok(Some(if a.arguments {
+                                // Strict arguments objects have their own poison-pill callee.
+                                format!("(.orElse {own} (.ownKey [[99,97,108,108,101,101]] {key}))")
+                            } else {
+                                own
+                            }));
+                        }
                         let mut keys: Vec<_> = a.fields.iter().map(|f| f.key.as_slice()).collect();
                         if a.array && a.typed.is_none() {
                             keys.push(&[108, 101, 110, 103, 116, 104]);
@@ -120,7 +128,7 @@ impl Scope<'_> {
         let Some(a) = self.data(obj, steps)? else {
             return Ok(None);
         };
-        if !a.array {
+        if !a.array || a.arguments {
             return Err(unsupported(e));
         }
         // Array.prototype.toString calls join with no arguments. Ignored
@@ -137,7 +145,7 @@ impl Scope<'_> {
         }
         Ok(Some(format!(
             "(.arrayOp .{op} {} {} {} {})",
-            a.slots(),
+            a.reference(),
             values[0],
             values[1],
             args.len() >= 2

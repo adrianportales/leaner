@@ -7,6 +7,7 @@ import Leaner.Source.Decimal
 import Leaner.Source.Radix
 import Leaner.Source.Uri
 import Leaner.Source.ArrayOps
+import Leaner.Source.Vector
 import Leaner.Source.Json
 import Leaner.Source.TypedArray
 import Leaner.Source.Regexp
@@ -30,9 +31,12 @@ inductive Expr where
   | decimal (op : Decimal.Op) (receiver first : Expr)
   | toRadix (receiver first : Expr)
   | uriOp (op : Uri.Op) (value : Expr)
-  | arrayOp (op : ArrayOp) (slots : List String) (first second : Expr) (secondSupplied : Bool)
+  | arrayOp (op : ArrayOp) (source : ArrayRef) (first second : Expr) (secondSupplied : Bool)
+  | arrayLength (source : ArrayRef)
+  | arrayIndex (source : ArrayRef) (index : Expr)
+  | arrayOwn (source : ArrayRef) (key : Expr)
   | jsonValue (value : Expr)
-  | jsonArray (slots : List String)
+  | jsonArray (source : ArrayRef)
   | jsonRecord (fields : List (List UInt16 × String))
   | ownKey (keys : List (List UInt16)) (key : Expr)
   | primitiveOwn (base key : Expr)
@@ -70,13 +74,20 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     let arg ← first.eval env
     Radix.apply value arg
   | .uriOp op value => do Uri.apply op (← value.eval env)
-  | .arrayOp op slots first second supplied => do
+  | .arrayOp op source first second supplied => do
     let a ← first.eval env
     let b ← second.eval env
-    let values ← slots.mapM env.read
+    let values ← source.read env
     op.apply values a b supplied
+  | .arrayLength source => do return .number (.ofNat (← source.read env).length)
+  | .arrayIndex source index => do
+    let key ← index.eval env
+    return ArrayRef.item (← source.read env) key
+  | .arrayOwn source key => do
+    let name := (← key.eval env).text
+    return .bool (ArrayRef.has (← source.read env).length name)
   | .jsonValue value => do Json.stringify (← value.eval env)
-  | .jsonArray slots => do Json.array (← slots.mapM env.read)
+  | .jsonArray source => do Json.array (← source.read env)
   | .jsonRecord fields => do
     let values ← fields.mapM fun (key, slot) => do return (key, ← env.read slot)
     Json.record values
@@ -88,13 +99,7 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     let name := (← key.eval env).text
     if v.nullish then throw .typeError
     let .string units := v | return .bool false
-    if name == [108,101,110,103,116,104] then return .bool true -- length
-    -- Canonical nonnegative decimal indices only. The Number -0 key has
-    -- already become "0", whereas the string "-0" remains distinct.
-    if name.isEmpty || (name.head? == some 48 && name.length > 1) ||
-        name.any (fun u => u < 48 || u > 57) then return .bool false
-    let index := name.foldl (fun n u => 10 * n + (u.toNat - 48)) 0
-    return .bool (decide (index < units.length))
+    return .bool (ArrayRef.has units.length name)
   | .stringOp op receiver first second => do
     let value ← receiver.eval env
     let a ← first.eval env
@@ -164,6 +169,7 @@ inductive Stmt where
   /-- Reaching a lexical declaration in a selected case initializes its cell. -/
   | initialize (name : String) (value : Expr)
   | assign (name : String) (value : Expr)
+  | makeArray (dest : ArrayRef) (source : ArraySource)
   | seq (first rest : Stmt)
   | block (body : Stmt)
   | branch (guard : Expr) (yes no : Stmt)
@@ -188,6 +194,9 @@ inductive Stmt where
   /-- The lowerer resolves the callee statically and supplies a fresh,
   initialized, writable temporary for the result. -/
   | call (dest name : String) (args : List Expr)
+  /-- A call with a materialized list of actual arguments. The callee
+  can read the original list independently of its mutable parameters. -/
+  | callArray (dest name : String) (args : ArrayRef)
   deriving Repr, DecidableEq
 
 /-- Instantiate the whole lexical scope before its first statement.
@@ -321,6 +330,7 @@ def initReserved (env : Env) (name : String) (v : Value) : Except Fault Env :=
   match env with
   | .empty => .error .referenceError
   | .scope outer => Except.map .scope (initReserved outer name v)
+  | .vector key xs rest => Except.map (.vector key xs) (initReserved rest name v)
   | .bind key writable cell rest =>
     if key = name then env.init name v
     else Except.map (.bind key writable cell) (initReserved rest name v)
@@ -334,6 +344,7 @@ private def execute (env : Env) (k : Kont) : Stmt → State
   | .declare name _ e => change env k (do env.init name (← e.eval env))
   | .initialize name e => change env k (do initReserved env name (← e.eval env))
   | .assign name e => change env k (do env.write name (← e.eval env))
+  | .makeArray dest source => change env k (do dest.write env (← source.eval env))
   | .seq s rest => .exec env s (.next rest k)
   | .block body => enter env body k
   | .switchDo body => enter env body (.switchExit k)
@@ -378,6 +389,13 @@ private def execute (env : Env) (k : Kont) : Stmt → State
       match args.mapM (Expr.eval env) with
       | .error f => .unwind env (.thrown f) k
       | .ok vs => enter (bindParams params vs) body (.callReturn env dest k)
+  | .callArray dest name args =>
+    match k.lookup name with
+    | none => .unwind env (.thrown .referenceError) k
+    | some (params, body) =>
+      match args.read env with
+      | .error f => .unwind env (.thrown f) k
+      | .ok vs => enter (.vector "#actual" vs (bindParams params vs)) body (.callReturn env dest k)
 
 /-- Refresh the loop cell before the update. The body frame has already
 been removed, so updates see the header variable and surviving outer writes. -/
