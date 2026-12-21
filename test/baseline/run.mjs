@@ -175,6 +175,9 @@ function reproduce() {
     mkdirSync(memory);
     const tap = run(process.execPath, ['--import', './test/baseline/memory.mjs', '--test',
       '--test-reporter=tap', ...suites.map(f => 'test/' + f)], checkout, {
+      // This is the budget for the entire suite, including all Lean
+      // subprocesses. Individual fixtures retain their own deadlines.
+      timeout: 2_400_000,
       env: { ...env, LEANER_BASELINE_DIR: traces, LEANER_MEMORY_DIR: memory },
     }, output => {
       report.fixtures = readTraces(traces);
