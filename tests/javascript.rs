@@ -47,10 +47,10 @@ fn distinguishes_parse_errors_external_names_and_unsupported_forms() {
         ("export const f = async x => x;", "JS_UNSUPPORTED"),
         ("export function* f() { yield 0; }", "JS_UNSUPPORTED"),
         (
-            "export const f = () => { const a = 1; return a++; }",
+            "function a(x) { return x; } export const f = a => a(3);",
             "JS_UNSUPPORTED",
         ),
-        ("export const f = x => x &&= 1;", "JS_UNSUPPORTED"),
+        ("export const f = () => new Number(1);", "JS_UNSUPPORTED"),
         (
             "import './run.js'; export const f = () => 0;",
             "JS_UNSUPPORTED",
@@ -146,4 +146,17 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("JS_CERTIFICATE"));
     assert_eq!(fs::read_to_string(output).unwrap(), "previous");
+}
+
+#[test]
+fn generated_recursive_example_is_current() {
+    let source = include_str!("../examples/javascript/factorial.js");
+    let options = CompileOptions {
+        namespace: "Factorial".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        compile_javascript(source, &options).unwrap(),
+        include_str!("../examples/javascript/Factorial.lean")
+    );
 }

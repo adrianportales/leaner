@@ -20,6 +20,7 @@ pub(crate) struct Syntax {
     children: HashMap<String, Child>,
     text: String,
     units: Vec<u16>,
+    prefix: bool,
     invalid_unicode: bool,
     declaration: String,
     operator: String,
@@ -78,6 +79,10 @@ impl<'a> Node<'a> {
 
     pub fn text(self) -> &'a str {
         &self.data.text
+    }
+
+    pub fn prefix(self) -> bool {
+        self.data.prefix
     }
 
     pub fn units(self) -> &'a [u16] {

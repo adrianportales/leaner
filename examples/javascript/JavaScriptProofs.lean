@@ -1,9 +1,11 @@
+import Factorial
+import Leaner.Source.Local.Calls
 import Grant
 import Negate
 import FormulaExample
 
 /-! Properties of the actual compiled functions. The certificates in the
-imports also classify the source traces for their exact module bytes. -/
+imports also classify source traces for negate, grant and compute42. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
@@ -31,5 +33,12 @@ theorem formula (a b : Int) (nonzero : b ≠ 1) (ys : List Local.Event) :
   have h : b - 1 ≠ 0 := by omega
   simp [BigInt.Term.eval, BigInt.applyOp, Bind.bind, Except.bind,
     Pure.pure, Except.pure, h, Local.bigIntEvent]
+
+/-- This proof applies to the generated recursive program. Its source
+translation is trusted, unlike the three independently parsed examples. -/
+theorem factorial (n : Nat) (xs : List Local.Event) :
+    Local.Observes (Factorial.fact [.bigint n]) xs ↔
+      xs = [.returned (.bigint (Local.Calls.factorial n))] :=
+  Local.Calls.factorial_exact n xs
 
 end JavaScriptProofs

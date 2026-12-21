@@ -1,0 +1,335 @@
+//! Split effectful expressions into ordered statements and a residual pure
+//! expression. No temporary spelling can be an ECMAScript identifier.
+use super::{Node, Result, Scope, UNDEFINED, sequence, unsupported};
+
+impl Scope<'_> {
+    pub(super) fn temp(&self) -> String {
+        let i = self.fresh.get();
+        self.fresh.set(i + 1);
+        format!("#{i}")
+    }
+
+    fn save(&self, steps: &mut Vec<String>, value: String) -> String {
+        let t = self.temp();
+        steps.push(format!("(.declare \"{t}\" false {value})"));
+        format!("(.read \"{t}\")")
+    }
+
+    // An earlier read or exception must take place before a later write/call.
+    // Without effects the Lean expression evaluator already does this.
+    fn ordered(
+        &self,
+        steps: &mut Vec<String>,
+        left: String,
+        right: Node,
+    ) -> Result<(String, String)> {
+        let mut after = Vec::new();
+        let r = self.expr(right, &mut after)?;
+        let l = if after.is_empty() {
+            left
+        } else {
+            self.save(steps, left)
+        };
+        steps.extend(after);
+        Ok((l, r))
+    }
+
+    fn conditional(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        let guard = self.expr(e.get("test"), steps)?;
+        let mut yes = Vec::new();
+        let mut no = Vec::new();
+        let y = self.expr(e.get("consequent"), &mut yes)?;
+        let n = self.expr(e.get("alternate"), &mut no)?;
+        if yes.is_empty() && no.is_empty() {
+            return Ok(format!("(.choose {guard} {y} {n})"));
+        }
+        let t = self.temp();
+        steps.push(format!("(.declare \"{t}\" true {UNDEFINED})"));
+        yes.push(format!("(.assign \"{t}\" {y})"));
+        no.push(format!("(.assign \"{t}\" {n})"));
+        steps.push(format!(
+            "(.branch {guard} {} {})",
+            sequence(&yes),
+            sequence(&no)
+        ));
+        Ok(format!("(.read \"{t}\")"))
+    }
+
+    fn logical(&self, e: Node, steps: &mut Vec<String>, target: Option<&str>) -> Result<String> {
+        let left = self.expr(e.get("left"), steps)?;
+        let mut taken = Vec::new();
+        let right = self.expr(e.get("right"), &mut taken)?;
+        let op = e.operator().trim_end_matches('=');
+        if taken.is_empty() && target.is_none() {
+            let tag = match op {
+                "&&" => "andThen",
+                "||" => "orElse",
+                "??" => "coalesce",
+                _ => return Err(unsupported(e)),
+            };
+            return Ok(format!("(.{tag} {left} {right})"));
+        }
+        let name = if let Some(name) = target {
+            name.to_string()
+        } else {
+            let t = self.temp();
+            steps.push(format!("(.declare \"{t}\" true {left})"));
+            t
+        };
+        let value = format!("(.read \"{name}\")");
+        let guard = match op {
+            "&&" => value.clone(),
+            "||" => format!("(.negated {value})"),
+            "??" => format!("(.bin .eq {value} (.lit .null))"),
+            _ => return Err(unsupported(e)),
+        };
+        taken.push(format!("(.assign \"{name}\" {right})"));
+        steps.push(format!("(.branch {guard} {} .skip)", sequence(&taken)));
+        Ok(value)
+    }
+
+    fn assignment(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        let target = if e.kind() == "UpdateExpression" {
+            e.get("argument")
+        } else {
+            e.get("left")
+        };
+        let name = target.identifier()?;
+        if !self.locals.contains(&name) {
+            return Err(unsupported(target));
+        }
+        let read = format!("(.read \"{name}\")");
+        let mut result = read.clone();
+        let value = match e.operator() {
+            "++" | "--" => {
+                if !e.prefix() {
+                    result = self.save(steps, format!("(.unary .numeric {read})"));
+                }
+                let op = if e.operator() == "++" { "inc" } else { "dec" };
+                format!("(.unary .{op} {read})")
+            }
+            "=" => self.expr(e.get("right"), steps)?,
+            "&&=" | "||=" | "??=" => return self.logical(e, steps, Some(name)),
+            op => self.binary(e, op.trim_end_matches('='), read, e.get("right"), steps)?,
+        };
+        steps.push(format!("(.assign \"{name}\" {value})"));
+        Ok(result)
+    }
+
+    fn intrinsic(&self, name: &str) -> bool {
+        !self.locals.contains(&name) && !self.globals.contains(name)
+    }
+
+    fn call(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        let callee = e.get("callee");
+        let args = e.list("arguments");
+        if callee.kind() == "Identifier"
+            && self.globals.contains(callee.text())
+            && !self.locals.contains(&callee.text())
+        {
+            let name = callee.text();
+            self.called.borrow_mut().insert(name.to_string());
+            let mut values = Vec::new();
+            for arg in args {
+                let v = self.expr(arg, steps)?;
+                values.push(self.save(steps, v));
+            }
+            let t = self.temp();
+            steps.push(format!("(.declare \"{t}\" true {UNDEFINED})"));
+            steps.push(format!(
+                "(.call \"{t}\" \"{name}\" [{}])",
+                values.join(", ")
+            ));
+            return Ok(format!("(.read \"{t}\")"));
+        }
+        let op = match callee.kind() {
+            "Identifier" if self.intrinsic(callee.text()) => match callee.text() {
+                "String" if args.is_empty() => return Ok("(.lit (.string []))".into()),
+                "Number" if args.is_empty() => return Ok("(.lit (.number .zero))".into()),
+                "String" => "toString",
+                "Boolean" => "boolean",
+                "Number" => "number",
+                "BigInt" => "bigint",
+                _ => return Err(unsupported(e)),
+            },
+            "MemberExpression" => {
+                let name = callee.get("object").identifier()?;
+                if !self.intrinsic(name) {
+                    return Err(unsupported(e));
+                }
+                match (name, callee.get("property").identifier()?) {
+                    ("Number", "isFinite") => "isFinite",
+                    ("Number", "isNaN") => "isNaN",
+                    ("Number", "isInteger") => "isInteger",
+                    ("Number", "isSafeInteger") => "isSafeInteger",
+                    ("Object", "is") if args.len() == 2 => {
+                        let first = self.expr(args[0], steps)?;
+                        let (x, y) = self.ordered(steps, first, args[1])?;
+                        return Ok(format!("(.sameValue {x} {y})"));
+                    }
+                    _ => return Err(unsupported(e)),
+                }
+            }
+            _ => return Err(unsupported(e)),
+        };
+        let arg = match args.as_slice() {
+            [] => UNDEFINED.into(),
+            [a] => self.expr(*a, steps)?,
+            _ => return Err(unsupported(e)),
+        };
+        Ok(format!("(.unary .{op} {arg})"))
+    }
+
+    fn template(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        let chunks = e.list("quasis");
+        let mut result = format!("(.lit (.string {:?}))", chunks[0].units());
+        for (expr, chunk) in e.list("expressions").into_iter().zip(&chunks[1..]) {
+            let (l, r) = self.ordered(steps, result, expr)?;
+            result = format!(
+                "(.bin .add (.bin .add {l} {r}) (.lit (.string {:?})))",
+                chunk.units()
+            );
+        }
+        Ok(result)
+    }
+
+    pub(super) fn expr(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
+        Ok(match e.kind() {
+            "Identifier" => {
+                let id = e.text();
+                if self.locals.contains(&id) {
+                    format!("(.read \"{id}\")")
+                } else if self.globals.contains(id) {
+                    return Err(unsupported(e));
+                } else {
+                    match id {
+                        "undefined" => UNDEFINED.into(),
+                        "NaN" => "(.lit (.number .nan))".into(),
+                        "Infinity" => "(.lit (.number .posInf))".into(),
+                        _ => {
+                            return Err(
+                                e.reject("JS_FREE", format!("Unbound or external name: {id}."))
+                            );
+                        }
+                    }
+                }
+            }
+            "CallExpression" => self.call(e, steps)?,
+            "TemplateLiteral" => self.template(e, steps)?,
+            "string" => format!("(.lit (.string {:?}))", e.units()),
+            "ComputedMember" if e.has("property") && e.get("property").kind() == "number" => {
+                let index = e.get("property").constant().ok_or_else(|| unsupported(e))? as u64;
+                format!(
+                    "(.unary (.index {index}) {})",
+                    self.expr(e.get("object"), steps)?
+                )
+            }
+            "MemberExpression"
+                if e.get("property").text() == "length"
+                    && e.get("property").kind() == "Identifier" =>
+            {
+                format!("(.unary .length {})", self.expr(e.get("object"), steps)?)
+            }
+            "MemberExpression"
+                if e.get("object").kind() == "Identifier"
+                    && e.get("object").text() == "Number"
+                    && self.intrinsic("Number") =>
+            {
+                let word = match e.get("property").identifier()? {
+                    "MAX_VALUE" => "7fefffffffffffff",
+                    "MIN_VALUE" => "0000000000000001",
+                    "MAX_SAFE_INTEGER" => "433fffffffffffff",
+                    "MIN_SAFE_INTEGER" => "c33fffffffffffff",
+                    "EPSILON" => "3cb0000000000000",
+                    "POSITIVE_INFINITY" => "7ff0000000000000",
+                    "NEGATIVE_INFINITY" => "fff0000000000000",
+                    "NaN" => "7ff8000000000000",
+                    _ => return Err(unsupported(e)),
+                };
+                format!("(.lit (.number (.ofBits 0x{word})))")
+            }
+            "null" => "(.lit .null)".into(),
+            "boolean" => format!("(.lit (.bool {}))", e.text()),
+            "number" => format!("(.lit (.number (.ofBits 0x{})))", e.text()),
+            "bigint" => format!("(.lit (.bigint {}))", e.text()),
+            "ConditionalExpression" => self.conditional(e, steps)?,
+            "AssignmentExpression" | "UpdateExpression" => self.assignment(e, steps)?,
+            "UnaryExpression" => {
+                let op = match e.operator() {
+                    "!" => "negated",
+                    "+" => "unary .plus",
+                    "-" => "unary .minus",
+                    "~" => "unary .bitNot",
+                    "void" => "unary .voidOp",
+                    "typeof" => "unary .typeOf",
+                    _ => return Err(unsupported(e)),
+                };
+                format!("(.{op} {})", self.expr(e.get("argument"), steps)?)
+            }
+            "BinaryExpression" => {
+                let left = self.expr(e.get("left"), steps)?;
+                self.binary(e, e.operator(), left, e.get("right"), steps)?
+            }
+            "LogicalExpression" => self.logical(e, steps, None)?,
+            "SequenceExpression" => {
+                let exprs = e.list("expressions");
+                let (last, before) = exprs.split_last().unwrap();
+                for x in before {
+                    let value = self.expr(*x, steps)?;
+                    steps.push(format!("(.evaluate {value})"));
+                }
+                self.expr(*last, steps)?
+            }
+            _ => return Err(unsupported(e)),
+        })
+    }
+
+    fn binary(
+        &self,
+        e: Node,
+        token: &str,
+        left: String,
+        right: Node,
+        steps: &mut Vec<String>,
+    ) -> Result<String> {
+        let op = match token {
+            "+" => "add",
+            "-" => "sub",
+            "*" => "mul",
+            "/" => "div",
+            "%" => "rem",
+            "<" => "lt",
+            "<=" => "le",
+            ">" => "gt",
+            ">=" => "ge",
+            "===" | "!==" => "strictEq",
+            "==" | "!=" => "eq",
+            "&" => "bitAnd",
+            "|" => "bitOr",
+            "^" => "bitXor",
+            "<<" => "shl",
+            ">>" => "shr",
+            ">>>" => "ushr",
+            "**" if right.kind() == "UnaryExpression"
+                && right.operator() == "-"
+                && right.get("argument").kind() == "bigint" =>
+            {
+                return Ok(format!(
+                    "(.powBigInt {left} (-{}))",
+                    right.get("argument").text()
+                ));
+            }
+            "**" if right.kind() == "bigint" => {
+                return Ok(format!("(.powBigInt {left} {})", right.text()));
+            }
+            _ => return Err(unsupported(e)),
+        };
+        let (l, r) = self.ordered(steps, left, right)?;
+        let value = format!("(.bin .{op} {l} {r})");
+        Ok(if matches!(token, "!=" | "!==") {
+            format!("(.negated {value})")
+        } else {
+            value
+        })
+    }
+}

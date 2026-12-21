@@ -31,6 +31,7 @@ function flatten(root) {
         children[key] = value.filter(Boolean).map(n => index(n, depth + 1));
       }
     }
+    if (node.prefix) out.prefix = true;
     if (node.computed) out.kind = 'ComputedMember';
     if (node.async || node.generator) out.kind = 'AsyncOrGenerator';
     if (node.directive !== undefined) out.kind = 'Directive';

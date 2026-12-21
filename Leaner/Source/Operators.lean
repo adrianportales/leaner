@@ -6,7 +6,7 @@ import Leaner.Source.StringNumeric
 namespace Leaner.Source
 
 inductive UnaryOp where
-  | plus | minus | bitNot | inc | dec | voidOp
+  | numeric | plus | minus | bitNot | inc | dec | voidOp
   | length | index (i : Nat)
   | typeOf | toString | number | bigint | boolean
   | isNaN | isFinite | isInteger | isSafeInteger
@@ -102,7 +102,8 @@ def unary (op : UnaryOp) (x : Value) : Except Fault Value :=
   | .typeOf, _ => .ok (.string (ascii x.typeName))
   | .toString, _ => .ok (.string x.text)
   | .boolean, _ => .ok (.bool x.truthy)
-  | .number, .number n => .ok (.number n)
+  | .numeric, .bigint i => .ok (.bigint i)
+  | .numeric, .number n | .number, .number n => .ok (.number n)
   | .number, .bigint i => .ok (.number (.ofInt i))
   | .bigint, _ => asBigInt x
   | .isNaN, _ => numberTest JS.Number.isNaN x

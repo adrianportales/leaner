@@ -64,6 +64,18 @@ test('generated strict functions match Node returns, faults and binding rules', 
     ['return 2n ** -1n;'],
     ['return -1e-999;'],
     ['return null;'],
+    ['return x + x++;', 3],
+    ['return ++x * x--;', '4'],
+    ['return x++ + x;', true],
+    ['return x++ + x;', 1n],
+    ['return x &&= 4;', 0],
+    ['return x ??= 7;', undefined],
+    ['const a = 1; return a++;'],
+    ['return (x || (x = 3)) + x;', 0],
+    ['return x ? (x += 3) : (x = 7);', 0],
+    ['return Object.is(x, x++);', 0],
+    ['return `${x}:${++x}`;', 2],
+    ['return x++ + (x = x * 3);', 2],
     ['return "🚀".length;'],
     ['return "\\ud800" + x;', '\udfff'],
     ['return x[1];', '🚀'],
@@ -180,4 +192,51 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     assert.equal(run.status, 1, from);
     assert.match(run.stdout + run.stderr, /error:.*(?:type mismatch|decide|failed)/i);
   }
+});
+
+test('direct calls preserve recursion, argument order, caller scope and exceptions', async t => {
+  const source = `
+    export function factorial(n) { return n === 0n ? 1n : n * factorial(n - 1n); }
+    function even(n) { return n === 0 || odd(n - 1); }
+    const odd = n => n !== 0 && even(n - 1);
+    export { odd as parity };
+    function combine(a, b) { return a * 10 + b; }
+    function first(x) { return x; }
+    function empty(x) { x++; }
+    function fail() { throw 'stop'; }
+    export function order(x) { return combine(x++, ++x) + x; }
+    export function extra() { return first(17n, fail()); }
+    export function less() { return combine(2); }
+    export function unused(x) { return first(x, 1n / 0n); }
+    export function caught(x) {
+      try { return fail(); } catch { x += 2n; }
+      return first(x);
+    }
+    export function isolated(x) { empty(x); return x; }
+    export function skipped() { return false && fail(); }
+    export function nested(n) { return first(combine(first(n), first(n + 1))); }
+    export function loop(n) { while (first(n--)) { if (first(n)) continue; } return n; }
+    export function repeat(n) { do { if (first(n)) continue; } while (first(--n)); return n; }
+    export function sequence(x) { return (x += first(x++), first(x)); }
+    export function before() { return 1n / 0n + fail(); }
+    export function after() { return fail() + 1n / 0n; }
+    export default n => even(n);
+  `;
+  const module = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const inputs = { factorial: [6n], parity: [5], order: [1], extra: [], less: [], unused: [false],
+    caught: [2n], isolated: [4n], skipped: [], nested: [8], loop: [3], repeat: [2], sequence: [5],
+    before: [], after: [], default: [4] };
+  assert.deepEqual(Object.keys(module).sort(), Object.keys(inputs).sort());
+  let code = translate(source) + observer;
+  for (const [name, args] of Object.entries(inputs)) {
+    let expected;
+    try { expected = returned(module[name](...args)); }
+    catch (e) {
+      if (e instanceof RangeError) expected = '(.threw .rangeError)';
+      else { assert.equal(e, 'stop'); expected = '(.threwValue ' + value(e) + ')'; }
+    }
+    code += 'example : result (Generated.«' + name + '» [' + args.map(value) +
+      ']) 800 = some ' + expected + ' := by decide +kernel\n';
+  }
+  verify(t, code);
 });

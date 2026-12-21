@@ -1,12 +1,14 @@
 //! Lower a closed, strict module to the resumable Lean local machine.
 //! Only parser-validated identifiers and canonical numeric digits reach the
-//! printer. No expression can call user code or write an enclosing binding.
+//! printer. Effectful expressions are sequenced before their residual terms.
 mod certificate;
+mod expressions;
 
 use crate::ast::Node;
 use crate::names::safe_name;
 use crate::{Rejection, Result};
 use sha2::{Digest, Sha256};
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -33,29 +35,59 @@ fn sequence(parts: &[String]) -> String {
     }
 }
 
-pub(super) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> Result<String> {
+struct Function<'a> {
+    binding: Option<&'a str>,
+    node: Node<'a>,
+}
+
+/// The module is instantiated before any call. All initializers must be
+/// function values. A local export alias never introduces a second binding.
+pub(super) fn emit<'a>(
+    root: Node<'a>,
+    source: &str,
+    namespace: &str,
+    certify: bool,
+) -> Result<String> {
+    let mut funcs = Vec::new();
     let mut exports = Vec::new();
+    let mut aliases = Vec::new();
     let mut globals = HashSet::new();
     for item in root.list("body") {
-        let default = match item.kind() {
+        let (decl, exported, default) = match item.kind() {
             "EmptyStatement" | "Directive" => continue,
-            "ExportNamedDeclaration" => false,
-            "ExportDefaultDeclaration" => true,
-            _ => return Err(unsupported(item)),
+            "ExportNamedDeclaration" if item.has("source") => return Err(unsupported(item)),
+            "ExportNamedDeclaration" if !item.has("declaration") => {
+                for spec in item.list("specifiers") {
+                    aliases.push((
+                        spec.get("exported").identifier()?,
+                        spec.get("local").identifier()?,
+                    ));
+                }
+                continue;
+            }
+            "ExportNamedDeclaration" => (item.get("declaration"), true, false),
+            "ExportDefaultDeclaration" => (item.get("declaration"), true, true),
+            _ => (item, false, false),
         };
-        let decl = item.child("declaration").ok_or_else(|| unsupported(item))?;
+        let mut register = |binding: Option<&'a str>, node| {
+            let index = funcs.len();
+            if exported {
+                let name = if default {
+                    "default"
+                } else {
+                    binding.expect("named declaration")
+                };
+                exports.push((name, index));
+            }
+            globals.extend(binding);
+            funcs.push(Function { binding, node });
+        };
         match decl.kind() {
             "FunctionDeclaration" | "ArrowFunctionExpression" | "FunctionExpression" => {
-                let name = decl.child("id").map(|id| id.text());
-                globals.extend(name);
-                exports.push((
-                    if default {
-                        "default"
-                    } else {
-                        name.ok_or_else(|| unsupported(decl))?
-                    },
-                    decl,
-                ));
+                if decl.kind() == "FunctionExpression" && decl.has("id") {
+                    return Err(unsupported(decl));
+                }
+                register(decl.child("id").map(|id| id.text()), decl);
             }
             "VariableDeclaration" if decl.declaration_kind() == "const" => {
                 for d in decl.list("declarations") {
@@ -66,19 +98,25 @@ pub(super) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> 
                     {
                         return Err(unsupported(f));
                     }
-                    globals.insert(name);
-                    exports.push((name, f));
+                    register(Some(name), f);
                 }
             }
             _ => return Err(unsupported(decl)),
         }
     }
+    for (name, local) in aliases {
+        let index = funcs
+            .iter()
+            .position(|f| f.binding == Some(local))
+            .ok_or_else(|| unsupported(root))?;
+        exports.push((name, index));
+    }
     if exports.is_empty() {
         return Err(root.reject("JS_EXPORT", "Expected at least one exported function."));
     }
-
     let certificate = if certify {
-        let (name, f) = exports[0];
+        let (name, index) = exports[0];
+        let f = funcs[index].node;
         Some(certificate::propose(source, name, f).ok_or_else(|| {
             root.reject(
                 "JS_CERTIFICATE",
@@ -95,18 +133,54 @@ pub(super) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> 
         "import Leaner.Source.{module}\n\n-- ECMAScript module SHA-256: {:x}\nnamespace {namespace}\n",
         Sha256::digest(source)
     );
-    for (name, f) in exports {
+    let called = RefCell::new(HashSet::new());
+    let mut bodies = Vec::new();
+    for f in &funcs {
         let mut scope = Scope {
             globals: &globals,
             locals: Vec::new(),
+            fresh: Cell::new(0),
+            called: &called,
         };
-        let body = scope.function(f)?;
-        let args = if f.list("params").is_empty() {
+        bodies.push(scope.function(f.node)?);
+    }
+    // Store each callee once, even for mutual recursion. The machine keeps
+    // the module table on the continuation stack, outside all local scopes.
+    let called = called.into_inner();
+    if !called.is_empty() {
+        writeln!(out,"\nprivate def ts_moduleFunctions (entry : _root_.Leaner.Source.Local.Stmt) : _root_.Leaner.Source.Local.Stmt :=").unwrap();
+        for (i, f) in funcs.iter().enumerate() {
+            if let Some(name) = f.binding.filter(|n| called.contains(*n)) {
+                let params = f
+                    .node
+                    .list("params")
+                    .iter()
+                    .map(|p| format!("\"{}\"", p.text()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(
+                    out,
+                    "  (.withFunction \"{name}\" [{params}] {}",
+                    bodies[i].1
+                )
+                .unwrap();
+            }
+        }
+        writeln!(out, "  entry{}", ")".repeat(called.len())).unwrap();
+    }
+    for (name, i) in exports {
+        let body = &bodies[i].0;
+        let args = if funcs[i].node.list("params").is_empty() {
             "_args"
         } else {
             "args"
         };
-        writeln!(out, "\ndef «{}» ({args} : List _root_.Leaner.Source.Value) : _root_.Leaner.Source.Local.Stmt :=\n  {body}", safe_name(name)).unwrap();
+        let wrap = if called.is_empty() {
+            ""
+        } else {
+            "ts_moduleFunctions "
+        };
+        writeln!(out, "\ndef «{}» ({args} : List _root_.Leaner.Source.Value) : _root_.Leaner.Source.Local.Stmt :=\n  {wrap}{body}", safe_name(name)).unwrap();
     }
     if let Some(c) = certificate {
         out.push_str(&c.theorem);
@@ -118,10 +192,12 @@ pub(super) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> 
 struct Scope<'a> {
     globals: &'a HashSet<&'a str>,
     locals: Vec<&'a str>,
+    fresh: Cell<usize>,
+    called: &'a RefCell<HashSet<String>>,
 }
 
 impl<'a> Scope<'a> {
-    fn function(&mut self, f: Node<'a>) -> Result<String> {
+    fn function(&mut self, f: Node<'a>) -> Result<(String, String)> {
         let mut bindings = Vec::new();
         for (i, p) in f.list("params").into_iter().enumerate() {
             let name = p.identifier()?;
@@ -130,23 +206,27 @@ impl<'a> Scope<'a> {
                 "(.declare \"{name}\" true (.lit (args[{i}]?.getD .undefined)))"
             ));
         }
+        let params = bindings.len();
         let b = f.get("body");
         let body = if b.kind() == "BlockStatement" {
             self.hoist(b, &mut bindings)?;
             self.block(b)?
         } else {
-            format!("(.ret {})", self.expr(b)?)
+            let mut steps = Vec::new();
+            let result = self.expr(b, &mut steps)?;
+            steps.push(format!("(.ret {result})"));
+            sequence(&steps)
         };
-        if bindings.is_empty() {
-            return Ok(body);
+        // Caller-supplied environments already contain the parameters.
+        let mut callee = body;
+        for binding in bindings.drain(params..).rev() {
+            callee = format!("(.seq {binding}\n    {callee})");
         }
-        // Parameters share a scope with function-scoped var declarations.
-        // The strict parser has already rejected conflicting lexical names.
-        let mut result = body;
+        let mut entry = callee.clone();
         for binding in bindings.into_iter().rev() {
-            result = format!("(.seq {binding}\n    {result})");
+            entry = format!("(.seq {binding}\n    {entry})");
         }
-        Ok(result)
+        Ok((entry, callee))
     }
 
     fn hoist(&mut self, s: Node<'a>, bindings: &mut Vec<String>) -> Result<()> {
@@ -220,14 +300,18 @@ impl<'a> Scope<'a> {
     }
 
     fn stmt(&mut self, s: Node<'a>) -> Result<String> {
-        Ok(match s.kind() {
+        let mut steps = Vec::new();
+        let stmt = match s.kind() {
             "EmptyStatement" | "Directive" => ".skip".into(),
             "BlockStatement" => format!("(.block {})", self.block(s)?),
             "VariableDeclaration" => {
                 let mut parts = Vec::new();
                 for d in s.list("declarations") {
                     let name = d.get("id").identifier()?;
-                    let init = d.child("init").map(|e| self.expr(e)).transpose()?;
+                    let init = d
+                        .child("init")
+                        .map(|e| self.expr(e, &mut parts))
+                        .transpose()?;
                     match s.declaration_kind() {
                         "var" => {
                             if let Some(e) = init {
@@ -248,14 +332,14 @@ impl<'a> Scope<'a> {
             "ReturnStatement" => format!(
                 "(.ret {})",
                 s.child("argument")
-                    .map(|e| self.expr(e))
+                    .map(|e| self.expr(e, &mut steps))
                     .transpose()?
                     .as_deref()
                     .unwrap_or(UNDEFINED)
             ),
             "IfStatement" => format!(
                 "(.branch {} {} {})",
-                self.expr(s.get("test"))?,
+                self.expr(s.get("test"), &mut steps)?,
                 self.branch(s.get("consequent"))?,
                 s.child("alternate")
                     .map(|b| self.branch(b))
@@ -263,17 +347,11 @@ impl<'a> Scope<'a> {
                     .as_deref()
                     .unwrap_or(".skip")
             ),
-            "WhileStatement" => format!(
-                "(.whileDo {} {})",
-                self.expr(s.get("test"))?,
-                self.branch(s.get("body"))?
+            "WhileStatement" | "DoWhileStatement" => self.loop_body(s, ".skip".into())?,
+            "ThrowStatement" => format!(
+                "(.throwValue {})",
+                self.expr(s.get("argument"), &mut steps)?
             ),
-            "DoWhileStatement" => format!(
-                "(.doWhile {} {})",
-                self.branch(s.get("body"))?,
-                self.expr(s.get("test"))?
-            ),
-            "ThrowStatement" => format!("(.throwValue {})", self.expr(s.get("argument"))?),
             "TryStatement" => {
                 let mut body = self.block(s.get("block"))?;
                 if let Some(catch) = s.child("handler") {
@@ -294,7 +372,9 @@ impl<'a> Scope<'a> {
             "ContinueStatement" if !s.has("label") => ".continueLoop".into(),
             "BreakStatement" if !s.has("label") => ".breakLoop".into(),
             _ => return Err(unsupported(s)),
-        })
+        };
+        steps.push(stmt);
+        Ok(sequence(&steps))
     }
 
     fn for_loop(&mut self, s: Node<'a>) -> Result<String> {
@@ -313,276 +393,49 @@ impl<'a> Scope<'a> {
             }
             Some(e) => self.effect(e)?,
         };
-        let guard = self.guard(s)?;
-        let body = self.branch(s.get("body"))?;
         let update = s
             .child("update")
             .map(|e| self.effect(e))
             .transpose()?
             .unwrap_or_else(|| ".skip".into());
+        let body = self.loop_body(s, update)?;
         self.locals.truncate(base);
-        Ok(format!(
-            "(.block (.seq {init} (.forLoop {guard} {body} {update})))"
-        ))
+        Ok(format!("(.block (.seq {init} {body}))"))
     }
 
-    fn guard(&self, s: Node) -> Result<String> {
-        Ok(s.child("test")
-            .map(|e| self.expr(e))
+    fn loop_body(&mut self, s: Node<'a>, update: String) -> Result<String> {
+        let body = self.branch(s.get("body"))?;
+        let mut steps = Vec::new();
+        let guard = s
+            .child("test")
+            .map(|e| self.expr(e, &mut steps))
             .transpose()?
-            .unwrap_or_else(|| TRUE.into()))
-    }
-
-    fn effect(&self, e: Node<'a>) -> Result<String> {
-        match e.kind() {
-            "AssignmentExpression" if matches!(e.operator(), "&&=" | "||=" | "??=") => {
-                let target = e.get("left");
-                let name = target.identifier()?;
-                if !self.locals.contains(&name) {
-                    return Err(unsupported(target));
-                }
-                let guard = format!("(.read \"{name}\")");
-                let assign = format!("(.assign \"{name}\" {})", self.expr(e.get("right"))?);
-                Ok(match e.operator() {
-                    "&&=" => format!("(.branch {guard} {assign} .skip)"),
-                    "||=" => format!("(.branch {guard} .skip {assign})"),
-                    _ => format!("(.branch (.bin .eq {guard} (.lit .null)) {assign} .skip)"),
-                })
-            }
-            "AssignmentExpression" | "UpdateExpression" => {
-                let (name, value) = self.assignment(e)?;
-                Ok(format!("(.assign \"{name}\" {value})"))
-            }
-            "SequenceExpression" => Ok(sequence(
-                &e.list("expressions")
-                    .into_iter()
-                    .map(|x| self.effect(x))
-                    .collect::<Result<Vec<_>>>()?,
-            )),
-            _ => Ok(format!("(.evaluate {})", self.expr(e)?)),
+            .unwrap_or_else(|| TRUE.into());
+        if steps.is_empty() {
+            return Ok(match s.kind() {
+                "WhileStatement" => format!("(.whileDo {guard} {body})"),
+                "DoWhileStatement" => format!("(.doWhile {body} {guard})"),
+                _ => format!("(.forLoop {guard} {body} {update})"),
+            });
         }
-    }
-
-    fn assignment(&self, e: Node<'a>) -> Result<(&'a str, String)> {
-        let target = match e.kind() {
-            "AssignmentExpression" => e.get("left"),
-            "UpdateExpression" => e.get("argument"),
-            _ => return Err(unsupported(e)),
-        };
-        let name = target.identifier()?;
-        if !self.locals.contains(&name) {
-            return Err(unsupported(target));
-        }
-        let read = format!("(.read \"{name}\")");
-        let value = match e.operator() {
-            "++" => format!("(.unary .inc {read})"),
-            "--" => format!("(.unary .dec {read})"),
-            "=" => self.expr(e.get("right"))?,
-            op => self.binary(e, op.trim_end_matches('='), read, e.get("right"))?,
-        };
-        Ok((name, value))
-    }
-
-    fn intrinsic(&self, name: &str) -> bool {
-        !self.locals.contains(&name) && !self.globals.contains(name)
-    }
-
-    fn call(&self, e: Node) -> Result<String> {
-        let callee = e.get("callee");
-        let args = e.list("arguments");
-        let op = match callee.kind() {
-            "Identifier" if self.intrinsic(callee.text()) => match callee.text() {
-                "String" if args.is_empty() => return Ok("(.lit (.string []))".into()),
-                "Number" if args.is_empty() => return Ok("(.lit (.number .zero))".into()),
-                "String" => "toString",
-                "Boolean" => "boolean",
-                "Number" => "number",
-                "BigInt" => "bigint",
-                _ => return Err(unsupported(e)),
-            },
-            "MemberExpression" => {
-                let name = callee.get("object").identifier()?;
-                if !self.intrinsic(name) {
-                    return Err(unsupported(e));
-                }
-                match (name, callee.get("property").identifier()?) {
-                    ("Number", "isFinite") => "isFinite",
-                    ("Number", "isNaN") => "isNaN",
-                    ("Number", "isInteger") => "isInteger",
-                    ("Number", "isSafeInteger") => "isSafeInteger",
-                    ("Object", "is") if args.len() == 2 => {
-                        return Ok(format!(
-                            "(.sameValue {} {})",
-                            self.expr(args[0])?,
-                            self.expr(args[1])?
-                        ));
-                    }
-                    _ => return Err(unsupported(e)),
-                }
-            }
-            _ => return Err(unsupported(e)),
-        };
-        let arg = match args.as_slice() {
-            [] => UNDEFINED.into(),
-            [a] => self.expr(*a)?,
-            _ => return Err(unsupported(e)),
-        };
-        Ok(format!("(.unary .{op} {arg})"))
-    }
-
-    fn template(&self, e: Node) -> Result<String> {
-        let chunks = e.list("quasis");
-        let mut result = format!("(.lit (.string {:?}))", chunks[0].units());
-        for (expr, chunk) in e.list("expressions").into_iter().zip(&chunks[1..]) {
-            result = format!(
-                "(.bin .add (.bin .add {result} {}) (.lit (.string {:?})))",
-                self.expr(expr)?,
-                chunk.units()
-            );
-        }
-        Ok(result)
-    }
-
-    fn expr(&self, e: Node) -> Result<String> {
-        Ok(match e.kind() {
-            "Identifier" => {
-                let id = e.text();
-                if self.locals.contains(&id) {
-                    format!("(.read \"{id}\")")
-                } else if self.globals.contains(id) {
-                    return Err(unsupported(e));
-                } else {
-                    match id {
-                        "undefined" => UNDEFINED.into(),
-                        "NaN" => "(.lit (.number .nan))".into(),
-                        "Infinity" => "(.lit (.number .posInf))".into(),
-                        _ => {
-                            return Err(
-                                e.reject("JS_FREE", format!("Unbound or external name: {id}."))
-                            );
-                        }
-                    }
-                }
-            }
-            "CallExpression" => self.call(e)?,
-            "TemplateLiteral" => self.template(e)?,
-            "string" => format!("(.lit (.string {:?}))", e.units()),
-            "ComputedMember" if e.has("property") && e.get("property").kind() == "number" => {
-                let index = e.get("property").constant().ok_or_else(|| unsupported(e))? as u64;
-                format!("(.unary (.index {index}) {})", self.expr(e.get("object"))?)
-            }
-            "MemberExpression"
-                if e.get("property").text() == "length"
-                    && e.get("property").kind() == "Identifier" =>
-            {
-                format!("(.unary .length {})", self.expr(e.get("object"))?)
-            }
-            "MemberExpression"
-                if e.get("object").kind() == "Identifier"
-                    && e.get("object").text() == "Number"
-                    && self.intrinsic("Number") =>
-            {
-                let word = match e.get("property").identifier()? {
-                    "MAX_VALUE" => "7fefffffffffffff",
-                    "MIN_VALUE" => "0000000000000001",
-                    "MAX_SAFE_INTEGER" => "433fffffffffffff",
-                    "MIN_SAFE_INTEGER" => "c33fffffffffffff",
-                    "EPSILON" => "3cb0000000000000",
-                    "POSITIVE_INFINITY" => "7ff0000000000000",
-                    "NEGATIVE_INFINITY" => "fff0000000000000",
-                    "NaN" => "7ff8000000000000",
-                    _ => return Err(unsupported(e)),
-                };
-                format!("(.lit (.number (.ofBits 0x{word})))")
-            }
-            "null" => "(.lit .null)".into(),
-            "boolean" => format!("(.lit (.bool {}))", e.text()),
-            "number" => format!("(.lit (.number (.ofBits 0x{})))", e.text()),
-            "bigint" => format!("(.lit (.bigint {}))", e.text()),
-            "ConditionalExpression" => format!(
-                "(.choose {} {} {})",
-                self.expr(e.get("test"))?,
-                self.expr(e.get("consequent"))?,
-                self.expr(e.get("alternate"))?
-            ),
-            "UnaryExpression" => {
-                let op = match e.operator() {
-                    "!" => "negated",
-                    "+" => "unary .plus",
-                    "-" => "unary .minus",
-                    "~" => "unary .bitNot",
-                    "void" => "unary .voidOp",
-                    "typeof" => "unary .typeOf",
-                    _ => return Err(unsupported(e)),
-                };
-                format!("(.{op} {})", self.expr(e.get("argument"))?)
-            }
-            "BinaryExpression" => {
-                self.binary(e, e.operator(), self.expr(e.get("left"))?, e.get("right"))?
-            }
-            "LogicalExpression" => {
-                let op = match e.operator() {
-                    "&&" => "andThen",
-                    "||" => "orElse",
-                    "??" => "coalesce",
-                    _ => return Err(unsupported(e)),
-                };
-                format!(
-                    "(.{op} {} {})",
-                    self.expr(e.get("left"))?,
-                    self.expr(e.get("right"))?
-                )
-            }
-            "SequenceExpression" => {
-                let mut xs = e.list("expressions").into_iter();
-                let mut val = self.expr(xs.next().unwrap())?;
-                for x in xs {
-                    val = format!("(.comma {val} {})", self.expr(x)?);
-                }
-                val
-            }
-            _ => return Err(unsupported(e)),
-        })
-    }
-
-    fn binary(&self, e: Node, token: &str, left: String, right: Node) -> Result<String> {
-        let op = match token {
-            "+" => "add",
-            "-" => "sub",
-            "*" => "mul",
-            "/" => "div",
-            "%" => "rem",
-            "<" => "lt",
-            "<=" => "le",
-            ">" => "gt",
-            ">=" => "ge",
-            "===" | "!==" => "strictEq",
-            "==" | "!=" => "eq",
-            "&" => "bitAnd",
-            "|" => "bitOr",
-            "^" => "bitXor",
-            "<<" => "shl",
-            ">>" => "shr",
-            ">>>" => "ushr",
-            "**" if right.kind() == "UnaryExpression"
-                && right.operator() == "-"
-                && right.get("argument").kind() == "bigint" =>
-            {
-                return Ok(format!(
-                    "(.powBigInt {left} (-{}))",
-                    right.get("argument").text()
-                ));
-            }
-            "**" if right.kind() == "bigint" => {
-                return Ok(format!("(.powBigInt {left} {})", right.text()));
-            }
-            _ => return Err(unsupported(e)),
-        };
-        let value = format!("(.bin .{op} {left} {})", self.expr(right)?);
-        Ok(if matches!(token, "!=" | "!==") {
-            format!("(.negated {value})")
+        // Effectful guards must run on every test, including after continue.
+        if s.kind() == "DoWhileStatement" {
+            let flag = self.temp();
+            steps.push(format!("(.assign \"{flag}\" {guard})"));
+            Ok(format!(
+                "(.block (.seq (.declare \"{flag}\" true {TRUE}) (.forLoop (.read \"{flag}\") {body} {})))",
+                sequence(&steps)
+            ))
         } else {
-            value
-        })
+            steps.push(format!("(.branch {guard} {body} .breakLoop)"));
+            Ok(format!("(.forLoop {TRUE} {} {update})", sequence(&steps)))
+        }
+    }
+
+    fn effect(&self, e: Node) -> Result<String> {
+        let mut steps = Vec::new();
+        let value = self.expr(e, &mut steps)?;
+        steps.push(format!("(.evaluate {value})"));
+        Ok(sequence(&steps))
     }
 }
