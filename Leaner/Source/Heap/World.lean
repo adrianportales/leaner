@@ -47,6 +47,7 @@ structure World where
   moduleScope : Lexical := []
   /-- Arrays currently being converted to strings, for cyclic join. -/
   joining : List Nat := []
+  setupError : Option String := none
 
 namespace World
 

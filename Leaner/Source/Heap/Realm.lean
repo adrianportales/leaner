@@ -1,0 +1,201 @@
+import Leaner.Source.Heap.Functions
+import Leaner.Source.Heap.Primitive
+
+/-!
+Build a fresh single-agent realm without calling any user code. Constructors,
+prototypes, well-known symbols and aliases have stable identities. Registry
+entries are internal references, independent of subsequent global writes.
+-/
+namespace Leaner.Source.Heap.Realm
+
+abbrev Setup := StateT World (Except String)
+
+def ref (name : String) : Setup Nat := do
+  let some id := (← get).intrinsic name | throw ("missing intrinsic " ++ name)
+  return id
+
+def sym (name : String) : Setup Nat := do
+  let some id := (← get).wellKnown.lookup name | throw ("missing symbol " ++ name)
+  return id
+
+def register (name : String) (id : Nat) : Setup Unit := do
+  let w ← get
+  if (w.intrinsic name).isSome then throw ("duplicate intrinsic " ++ name)
+  set { w with intrinsics := (name, id) :: w.intrinsics }
+
+def add (name : String) (o : Object) (slot : Option Slot := none) : Setup Nat := do
+  let (w,id) := (← get).alloc o slot
+  set w
+  register name id
+  return id
+
+def install (id : Nat) (k : Key) (p : Property) : Setup Unit := do
+  let (store,ok) := (← get).store.define id k p.descriptor
+  if !ok then throw "invalid intrinsic descriptor"
+  modify fun w => { w with store }
+
+def value (id : Nat) (key : String) (v : Val) (writable := true) (configurable := true) :
+    Setup Unit := install id (.name key) (.data v writable false configurable)
+
+def native (path name : String) (arity : Nat) (constructable := false)
+    (parent := "Function.prototype") : Setup Nat := do
+  let proto ← ref parent
+  add path { proto := some proto, properties := [
+    (.length, .data (.nat arity) false false true),
+    (.name "name", .data (.str name) false false true)] }
+    (some (.function (.native path constructable)))
+
+def global (name : String) (v : Val) : Setup Unit := do value (← get).global name v
+
+def attach (className : String) (arity : Nat) (constructable := true)
+    (parent := "Function.prototype") : Setup Nat := do
+  let proto ← ref (className ++ ".prototype")
+  let ctor ← native className className arity constructable parent
+  value ctor "prototype" (.obj proto) false false
+  value proto "constructor" (.obj ctor)
+  global className (.obj ctor)
+  return ctor
+
+def constructor (className : String) (arity : Nat) (constructable := true)
+    (parent := "Object.prototype") (ctorParent := "Function.prototype") : Setup Nat := do
+  discard <| add (className ++ ".prototype") { proto := some (← ref parent) }
+  attach className arity constructable ctorParent
+
+def literal (name : String) (parent := "Object.prototype") : Setup Nat := do
+  add name { proto := some (← ref parent) }
+
+def tag (owner name : String) : Setup Unit := do
+  install (← ref owner) (.sym (← sym "toStringTag")) (.data (.str name) false false true)
+
+def methods (owner : String) (items : List (String × Nat)) : Setup Unit := do
+  let id ← ref owner
+  for (key, arity) in items do
+    let fn ← native (owner ++ "." ++ key) key arity
+    value id key (.obj fn)
+
+def alias (owner key source : String) : Setup Unit := do
+  let id ← ref source
+  register (owner ++ "." ++ key) id
+  value (← ref owner) key (.obj id)
+
+def symbolAlias (owner key source : String) : Setup Unit := do
+  let id ← ref source
+  register (owner ++ ".@@" ++ key) id
+  install (← ref owner) (.sym (← sym key)) (.data (.obj id) true false true)
+
+def symbolMethod (owner key : String) (arity : Nat) (writable := true) (configurable := true) :
+    Setup Unit := do
+  let fn ← native (owner ++ ".@@" ++ key) ("[Symbol." ++ key ++ "]") arity
+  install (← ref owner) (.sym (← sym key)) (.data (.obj fn) writable false configurable)
+
+def species (owner : String) : Setup Unit := do
+  let fn ← native (owner ++ ".get @@species") "get [Symbol.species]" 0
+  install (← ref owner) (.sym (← sym "species")) (.accessor (some fn) none false true)
+
+def getter (owner key : String) (setter := false) : Setup Unit := do
+  let read ← native (owner ++ ".get " ++ key) ("get " ++ key) 0
+  let write ← if setter then some <$> native (owner ++ ".set " ++ key) ("set " ++ key) 1
+    else pure none
+  install (← ref owner) (.name key) (.accessor (some read) write false true)
+
+def singleton (name : String) (rows : List (String × Nat)) : Setup Nat := do
+  let id ← literal name
+  global name (.obj id)
+  methods name rows
+  tag name name
+  return id
+
+def iteratorPrototype (name : String) : Setup Unit := do
+  let path := name ++ "Iterator.prototype"
+  discard <| literal path "Iterator.prototype"
+  methods path [("next", 0)]
+  tag path (name ++ " Iterator")
+
+def knownSymbols : List String :=
+  ["asyncIterator", "hasInstance", "isConcatSpreadable", "iterator", "match", "matchAll",
+   "replace", "search", "species", "split", "toPrimitive", "toStringTag", "unscopables"]
+
+private def symbols : Setup Unit := do
+  let ctor ← constructor "Symbol" 0 false
+  for name in knownSymbols do
+    let (w,id) := (← get).symbol ⟨some (utf16 ("Symbol." ++ name)), false⟩
+    set { w with wellKnown := (name,id) :: w.wellKnown }
+    value ctor name (.sym id) false false
+  methods "Symbol" [("for",1), ("keyFor",1)]
+  methods "Symbol.prototype" [("toString",0), ("valueOf",0)]
+  getter "Symbol.prototype" "description"
+  symbolMethod "Symbol.prototype" "toPrimitive" 1 false
+  tag "Symbol.prototype" "Symbol"
+
+def errorTypes : List String :=
+  ["EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError"]
+
+private def errors : Setup Unit := do
+  discard <| constructor "Error" 1
+  for cls in "Error" :: errorTypes do
+    if cls != "Error" then
+      discard <| constructor cls (if cls == "AggregateError" then 2 else 1) true "Error.prototype" "Error"
+    let proto ← ref (cls ++ ".prototype")
+    value proto "message" (.str "")
+    value proto "name" (.str cls)
+  methods "Error.prototype" [("toString",0)]
+
+private def boxed (name : String) (v : Val) (rows : List (String × Nat)) : Setup Unit := do
+  discard <| add (name ++ ".prototype") (boxObject (some (← ref "Object.prototype")) v) (some (.box v))
+  discard <| attach name 1
+  methods (name ++ ".prototype") rows
+
+private def primitives : Setup Unit := do
+  boxed "String" (.str "") Primitive.stringPrototype
+  boxed "Boolean" (.bool false) Primitive.booleanPrototype
+  boxed "Number" (.nat 0) Primitive.numberPrototype
+  discard <| constructor "BigInt" 1 false
+  tag "BigInt.prototype" "BigInt"
+  methods "BigInt.prototype" Primitive.bigintPrototype
+  for (name, arity) in Primitive.global do
+    unless ["Number","Boolean","String","BigInt"].contains name do
+      global name (.obj (← native name name arity))
+  for (name, v) in Primitive.globalConstants do value (← get).global name (.prim v) false false
+  methods "Number" (Primitive.number.filter fun row => !row.1.startsWith "parse")
+  for key in ["parseInt","parseFloat"] do alias "Number" key key
+  for (key, v) in Primitive.numberConstants do value (← ref "Number") key (.prim v) false false
+  methods "BigInt" Primitive.bigint
+  methods "String" Primitive.string
+  symbolMethod "String.prototype" "iterator" 0
+  alias "String.prototype" "trimLeft" "String.prototype.trimStart"
+  alias "String.prototype" "trimRight" "String.prototype.trimEnd"
+  let math ← singleton "Math" Primitive.math
+  for (key,v) in Primitive.mathConstants do value math key (.prim v) false false
+  methods "Math" [("random",0)]
+
+def core : Setup Unit := do
+  let base ← add "Object.prototype" {}
+  let globalId ← literal "globalThis"
+  modify fun w => { w with global := globalId }
+  global "globalThis" (.obj globalId)
+  discard <| add "Function.prototype" { proto := some base, properties := [
+    (.length, .data (.nat 0) false false true), (.name "name", .data (.str "") false false true)] }
+    (some (.function (.native "Function.prototype")))
+  discard <| attach "Object" 1
+  discard <| attach "Function" 1
+  let thrower ← native "%ThrowTypeError%" "" 0
+  modify fun w => { w with store := (w.store.freeze thrower).1 }
+  for name in ["caller","arguments"] do
+    let id ← ref "Function.prototype"
+    install id (.name name) (.accessor (some thrower) (some thrower) false true)
+  methods "Function.prototype" [("apply",2),("bind",1),("call",1),("toString",0)]
+  global "eval" (.obj (← native "eval" "eval" 1))
+  symbols
+  symbolMethod "Function.prototype" "hasInstance" 1 false false
+  discard <| literal "Iterator.prototype"
+  symbolMethod "Iterator.prototype" "iterator" 0
+  iteratorPrototype "String"
+  primitives
+  errors
+
+def build (setup : Setup Unit) : World :=
+  match setup.run {} with
+  | .ok (_,w) => w
+  | .error message => { setupError := some message }
+
+end Leaner.Source.Heap.Realm

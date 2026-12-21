@@ -192,7 +192,9 @@ def start (p : Program) (w : World) (action : Eval Val) : State :=
     | .ok _ => .error (.blocked "invalid entry result") ctx
     | .error e => .error e ctx
   let beginAction : Resume := fun _ ctx => (Reply.value <$> action) ctx
-  .running c (.deliver (.ok (.value .undefined))) [beginAction, endAction] []
+  match w.setupError with
+  | some message => .blocked message c
+  | none => .running c (.deliver (.ok (.value .undefined))) [beginAction, endAction] []
 
 def initializeModule : Eval Val := do
   let scope ← bindValue [] "*this*" false (some .undefined)

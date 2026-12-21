@@ -65,16 +65,19 @@ private def enumerateNext (record : Enumeration) : Eval (Option (Val × Enumerat
 
 /-- Remove the iterator during next. An exception there cannot close it.
 Destructuring retains an exhausted record to supply undefined to later slots. -/
-private def advance (done : Option Nat) : Eval Unit := do
+private def advance (done : Option Nat) (skip : Bool := false) : Eval Unit := do
   match ← unhandle with
   | .iterator record =>
     if let some it := record then
-      if let some v ← it.step then
-        handler (.iterator record)
-        return ← push v
+      if skip then
+        let id ← requireObject (← call it.next (.obj it.id))
+        if !(← getName id "done").truthy then return ← handler (.iterator record)
+      else if let some v ← it.step then
+          handler (.iterator record)
+          return ← push v
     if let some pc := done then return ← jump pc
     handler (.iterator none)
-    push .undefined
+    if !skip then push .undefined
   | .enumerate record =>
     let some pc := done | block "enumeration in pattern"
     let some (v, rest) ← enumerateNext record | return ← jump pc
@@ -177,6 +180,9 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .rest i => push (.obj (← arrayOf ((← frame).args.drop i)))
   | .actuals => push (← argumentsObject (← frame).args)
   | .closure i => push (.obj (← closure i))
+  | .inferName =>
+    let k ← toKey (← peek 1)
+    defineValue (← requireCallable (← peek)) "name" (.string (← staticName k))
   | .unary op => push (← unaryValue op (← pop))
   | .binary op =>
     let y ← pop
@@ -208,6 +214,7 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     handler (.enumerate { target })
   | .next done => advance (some done)
   | .take => advance none
+  | .elision => advance none true
   | .collect => collect
   | .define mode enumerable => defineElement mode enumerable
   | .get =>

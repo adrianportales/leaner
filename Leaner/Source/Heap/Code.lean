@@ -49,6 +49,7 @@ inductive Instr where
   | rest (index : Nat)
   | actuals
   | closure (index : Nat)
+  | inferName
   | unary (op : UnaryOp)
   | binary (op : BinOp)
   | logicalNot
@@ -69,6 +70,7 @@ inductive Instr where
   | enumerate
   | next (done : Nat)
   | take
+  | elision
   | collect
   /-- Object, key, value to object. Used by literal properties and class elements. -/
   | define (mode : Define) (enumerable : Bool)
