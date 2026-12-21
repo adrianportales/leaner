@@ -1,0 +1,133 @@
+import Leaner.Source.Heap.Code
+import Leaner.Source.Heap.Cells
+import Leaner.Source.Heap.Object
+import Leaner.Source.Heap.Bytes
+
+/-!
+A realm records internal slots separately from ordinary properties. Replacing
+a property cannot forge a brand or a call target. Captured lexical names
+resolve to locations in the same realm as the caller, even on abrupt exit.
+-/
+namespace Leaner.Source.Heap
+
+inductive Callable where
+  | closure (index : Nat) (captured : Lexical) (home : Option Nat := none)
+  | native (name : String) (constructable : Bool := false)
+  | bound (target receiver : Val) (args : List Val)
+
+inductive IterKind where
+  | keys | values | entries
+  deriving DecidableEq, Repr
+
+inductive Slot where
+  | function (fn : Callable)
+  | box (primitive : Val)
+  | date (time : JS.Number)
+  | error (name : String)
+  | buffer (b : Bytes.Buffer)
+  | typed (buffer : Nat) (view : Bytes.TypedView)
+  | view (buffer : Nat) (view : Bytes.DataView)
+  | arrayIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
+  | stringIterator (rest : Units)
+  | arguments
+
+structure SymbolInfo where
+  description : Option Units
+  registered : Bool := false
+  deriving Repr, DecidableEq
+
+structure World where
+  store : Store := {}
+  cells : Cells := {}
+  slots : Array (Option Slot) := #[]
+  symbols : Array SymbolInfo := #[]
+  wellKnown : List (String × Nat) := []
+  intrinsics : List (String × Nat) := []
+  global : Nat := 0
+  moduleScope : Lexical := []
+
+namespace World
+
+def alloc (w : World) (o : Object) (slot : Option Slot := none) : World × Nat :=
+  let (store, id) := w.store.alloc o
+  ({ w with store, slots := w.slots.push slot }, id)
+
+def slot (w : World) (id : Nat) : Option Slot := w.slots[id]?.join
+
+def update (w : World) (id : Nat) (slot : Slot) : World :=
+  { w with slots := w.slots.setIfInBounds id (some slot) }
+
+def callable (w : World) : Val → Option Callable
+  | .obj id => match w.slot id with
+    | some (.function fn) => some fn
+    | _ => none
+  | _ => none
+
+def hasCall (w : World) (v : Val) : Bool := (w.callable v).isSome
+
+def intrinsic (w : World) (name : String) : Option Nat := w.intrinsics.lookup name
+
+def proto (w : World) (name : String) : Option Nat := w.intrinsic (name ++ ".prototype")
+
+def symbol (w : World) (info : SymbolInfo) : World × Nat :=
+  ({ w with symbols := w.symbols.push info }, w.symbols.size)
+
+def typeName (w : World) : Val → String
+  | .prim v => v.typeName
+  | .sym _ => "symbol"
+  | .obj id => if w.hasCall (.obj id) then "function" else "object"
+
+theorem alloc_slot (w : World) (o : Object) (s : Option Slot)
+    (h : w.store.objects.size = w.slots.size) :
+    (w.alloc o s).1.slot (w.alloc o s).2 = s := by
+  simp [alloc, Store.alloc, slot, h]
+
+theorem alloc_preserves (w : World) (o : Object) (s : Option Slot)
+    (h : w.store.objects.size = w.slots.size) :
+    (w.alloc o s).1.store.objects.size = (w.alloc o s).1.slots.size := by
+  simp [alloc, Store.alloc, h]
+
+end World
+
+inductive Abrupt where
+  | returned (v : Val)
+  | thrown (v : Val)
+  | jump (target handlers : Nat)
+  deriving Repr, DecidableEq
+
+inductive Handler where
+  | scope (outer : Lexical)
+  | catchAt (pc : Nat) (outer : Lexical) (stack : List Val)
+  | finallyAt (pc : Nat) (outer : Lexical) (stack : List Val)
+  | restore (pending : Abrupt)
+  deriving Repr
+
+structure Frame where
+  index : Nat := 0
+  pc : Nat := 0
+  stack : List Val := []
+  scope : Lexical := []
+  args : List Val := []
+  handlers : List Handler := []
+  deriving Repr
+
+structure Context where
+  program : Program
+  world : World
+  frame : Frame := {}
+
+/-- A model limit cannot be turned into a JavaScript exception by catch. -/
+inductive Signal where
+  | abrupt (reason : Abrupt)
+  | fault (f : Fault)
+  | blocked (reason : String)
+  deriving Repr, DecidableEq
+
+def faultName : Fault → String
+  | .referenceError => "ReferenceError"
+  | .typeError => "TypeError"
+  | .rangeError => "RangeError"
+  | .syntaxError => "SyntaxError"
+  | .uriError => "URIError"
+
+end Leaner.Source.Heap

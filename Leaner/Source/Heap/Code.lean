@@ -1,0 +1,111 @@
+import Leaner.Source.Heap.Base
+
+/-!
+Stack instructions for strict ECMAScript execution with escaping references.
+Every jump target is an instruction index within the current function.
+User calls, accessors and implicit conversions may suspend the current action.
+The caller can inspect the whole resulting store or a projection of a trace.
+-/
+namespace Leaner.Source.Heap
+
+inductive Form where
+  | module | ordinary | arrow | method | getter | setter
+  | baseClass | derivedClass
+  deriving Repr, DecidableEq, Inhabited
+
+def Form.constructable : Form → Bool
+  | .ordinary | .baseClass | .derivedClass => true
+  | _ => false
+
+inductive Test where
+  | truthy | falsy | nullish | present | defined | absent
+  deriving Repr, DecidableEq
+
+def Test.check : Test → Val → Bool
+  | .truthy, v => v.truthy
+  | .falsy, v => !v.truthy
+  | .nullish, v => v.nullish
+  | .present, v => !v.nullish
+  | .defined, v => v != .undefined
+  | .absent, v => v == .undefined
+
+inductive Define where
+  | data | method | getter | setter | prototype
+  deriving Repr, DecidableEq
+
+/-- Operand order in the comments runs from the bottom of the stack to
+the top. A new function starts with an empty stack and its saved arguments. -/
+inductive Instr where
+  | lit (v : Value)
+  | dup (depth : Nat)
+  | swap
+  | pop
+  | read (name : String)
+  | typeName (name : String)
+  | reserve (name : String) (writable : Bool)
+  | init (name : String)
+  | write (name : String)
+  | param (index : Nat)
+  | rest (index : Nat)
+  | actuals
+  | closure (index : Nat)
+  | unary (op : UnaryOp)
+  | binary (op : BinOp)
+  | logicalNot
+  | typeOf
+  | inOp
+  | instanceOf
+  | text
+  | key
+  | object
+  | array
+  | append
+  | hole
+  | spread
+  | copyData
+  /-- Object, key, value to object. Used by literal properties and class elements. -/
+  | define (mode : Define) (enumerable : Bool)
+  /-- Receiver, referenced name to value. The conversion of a computed
+  key belongs to each access, after evaluating the right side for '='. -/
+  | get
+  | put
+  | erase
+  /-- Receiver, raw key to previous or updated numeric value. -/
+  | update (increment prefixForm : Bool)
+  /-- Function, receiver, then arguments in source order. -/
+  | call (count : Nat)
+  | apply
+  | construct (count : Nat)
+  | constructArray
+  | jump (pc : Nat)
+  | branch (cond : Test) (pc : Nat)
+  /-- Drop the operands that belong to an untaken assignment or chain. -/
+  | keep (drop : Nat)
+  | enter
+  | copy (names : List String)
+  | leave
+  | catchAt (pc : Nat)
+  | finallyAt (pc : Nat)
+  | escape (target count : Nat)
+  | resume
+  | ret
+  | raise
+  | moduleEnd
+  deriving Repr
+
+structure Function where
+  name : String
+  form : Form
+  arity : Nat
+  selfName : Option String := none
+  body : Array Instr
+  deriving Repr
+
+structure Program where
+  /-- Entry zero instantiates and evaluates the source module. -/
+  code : Array Function
+  /-- Exported name to local live binding. -/
+  exports : List (String × String)
+  deriving Repr
+
+end Leaner.Source.Heap
