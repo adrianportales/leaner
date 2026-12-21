@@ -1,4 +1,4 @@
-//! Run the TypeScript parser and strict checker in an isolated virtual program.
+//! Run the pinned syntax adapters with source on stdin.
 use crate::ast::Syntax;
 use crate::{MAX_DEPTH, Rejection};
 use serde::Deserialize;
@@ -16,25 +16,36 @@ struct Analysis {
     nodes: Vec<Syntax>,
 }
 
-fn analyze(source: &str) -> io::Result<Analysis> {
+fn analyze(
+    source: &str,
+    adapter: &str,
+    package_var: &str,
+    dependency: &str,
+) -> io::Result<Analysis> {
     // Resolve the dependency against the compiler installation, never a user's
     // input directory. The adapter is constant, even for untrusted source.
-    let package = std::env::var_os("LEANER_TYPESCRIPT")
+    let package = std::env::var_os(package_var)
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("node_modules/typescript"));
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("node_modules")
+                .join(dependency)
+        });
     if !package.is_absolute() || !package.is_dir() {
         return Err(io::Error::other(format!(
-            "Expected a TypeScript package directory at {}.",
+            "Expected a {} package directory at {}.",
+            if dependency == "typescript" {
+                "TypeScript"
+            } else {
+                "Acorn"
+            },
             package.display()
         )));
     }
     let mut child = Command::new("node")
-        .args([
-            "--input-type=commonjs",
-            "-e",
-            include_str!("typescript.cjs"),
-        ])
+        .args(["--input-type=commonjs", "-e", adapter])
         .arg(package)
+        .arg(MAX_DEPTH.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -88,7 +99,7 @@ fn directive((offset, text): &(usize, String)) -> Option<usize> {
 }
 
 pub(crate) fn check(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
-    let analysis = analyze(source).map_err(|e| vec![Rejection::at_start(
+    let analysis = analyze(source, include_str!("typescript.cjs"), "LEANER_TYPESCRIPT", "typescript").map_err(|e| vec![Rejection::at_start(
         "CLI_TYPESCRIPT",
         format!("Could not run the TypeScript checker. Install Node.js and run npm ci in the Leaner checkout. {e}"),
     )])?;
@@ -102,6 +113,26 @@ pub(crate) fn check(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
             offset: offset.unwrap_or_default(),
         }]);
     }
+    checked_tree(analysis)
+}
+
+pub(crate) fn javascript(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
+    let analysis = analyze(
+        source,
+        include_str!("javascript.cjs"),
+        "LEANER_ACORN",
+        "acorn",
+    )
+    .map_err(|e| {
+        vec![Rejection::at_start(
+            "CLI_ACORN",
+            format!("Could not parse JavaScript. Install Node.js and run npm ci. {e}"),
+        )]
+    })?;
+    checked_tree(analysis)
+}
+
+fn checked_tree(analysis: Analysis) -> Result<Vec<Syntax>, Vec<Rejection>> {
     if !analysis.errors.is_empty() {
         return Err(analysis.errors);
     }

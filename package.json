@@ -24,6 +24,7 @@
     "verify": "npm test && npm run example:quota -- --check && npm run example:numbers -- --check && npm run example:vscode -- --check && lake build && node test/audit-proofs.mjs"
   },
   "dependencies": {
+    "acorn": "8.15.0",
     "typescript": "5.9.3"
   }
 }

@@ -7,6 +7,7 @@ mod emit;
 mod evidence;
 mod expressions;
 mod ir;
+mod javascript;
 mod module;
 mod names;
 mod numbers;
@@ -78,7 +79,25 @@ pub fn compile(
     source: &str,
     options: &CompileOptions,
 ) -> std::result::Result<String, Vec<Diagnostic>> {
-    translate(source, options).map_err(|errors| {
+    compile_module(source, options, false)
+}
+
+/// Translate a strict ECMAScript module to functions over tagged values.
+/// Each function builds a Leaner.Source.Local.Stmt for the supplied arguments.
+/// Only NumberMode::Js is supported.
+pub fn compile_javascript(
+    source: &str,
+    options: &CompileOptions,
+) -> std::result::Result<String, Vec<Diagnostic>> {
+    compile_module(source, options, true)
+}
+
+fn compile_module(
+    source: &str,
+    options: &CompileOptions,
+    javascript: bool,
+) -> std::result::Result<String, Vec<Diagnostic>> {
+    translate(source, javascript, options).map_err(|errors| {
         let mut starts = vec![0];
         let mut cr = false;
         for (i, unit) in source.encode_utf16().enumerate() {
@@ -107,6 +126,7 @@ pub fn compile(
 
 fn translate(
     source: &str,
+    javascript: bool,
     options: &CompileOptions,
 ) -> std::result::Result<String, Vec<Rejection>> {
     let namespace = options.namespace.as_str();
@@ -122,13 +142,26 @@ fn translate(
             "Choose a fresh namespace starting with an uppercase ASCII letter, using only letters and digits. Prop, Sort and Type are reserved.",
         )]);
     }
-    let nodes = check::check(source)?;
+    let nodes = if javascript {
+        if options.numbers != NumberMode::Js {
+            return Err(vec![Rejection::at_start(
+                "JS_NUMBERS",
+                "JavaScript requires --numbers js.",
+            )]);
+        }
+        check::javascript(source)?
+    } else {
+        check::check(source)?
+    };
     // Recursive lowering and printing should not depend on the caller's stack
     // size. Syntax, dependency and continuation depths are separately bounded.
     std::thread::scope(|scope| {
         let worker = std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
             .spawn_scoped(scope, || {
+                if javascript {
+                    return javascript::emit(ast::Node::root(&nodes), source, namespace);
+                }
                 let model = module::lower(ast::Node::root(&nodes), options.numbers)?;
                 Ok(emit::emit(&model, source, namespace, options.numbers))
             })

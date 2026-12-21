@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { sha256 } from './baseline/observe.mjs';
-import { compile, translate, verify } from './support.mjs';
+import { compile, translate, translateJavaScript, verify } from './support.mjs';
 import { bigintCases } from './test262/bigint-selection.mjs';
 
 const bytes = readFileSync(new URL('test262/bigint.json', import.meta.url));
@@ -96,10 +96,21 @@ function returned(type, term) {
   return `some (.returned (.${tag} (${term})))`;
 }
 
-function leanChecks(selection, generated) {
+function leanChecks(selection, generated, javascript) {
   let source = 'import Leaner.Source.Local\n';
   if (generated) {
     source += translate(selection.map(({ expr }, i) => `export const v${i} = ${expr};`).join('\n'));
+  }
+  if (javascript) {
+    source = translateJavaScript(selection.map(({ expr }, i) =>
+      `export const v${i} = () => ${expr};`).join('\n'));
+    source += `
+open Leaner.Source.Local
+def call (s : Stmt) : Option Event := do
+  let initial ← start s
+  let ([event], .done) := machine.run 3 initial | none
+  return event
+`;
   }
   source += observer;
   // Bound reduction depth and check the same complete traces in the kernel.
@@ -108,7 +119,7 @@ function leanChecks(selection, generated) {
     for (const [j, row] of selection.slice(start, start + 24).entries()) {
       const i = start + j;
       const type = typeof row.expected;
-      const result = generated ? returned(type, 'Generated.v' + i) : 'execute ' + machineExpr(row);
+      const result = javascript ? 'call (Generated.v' + i + ' [])' : generated ? returned(type, 'Generated.v' + i) : 'execute ' + machineExpr(row);
       actual.push(`(${i}, ${result})`);
       const expected = row.expected === 'RangeError' ? 'some (.threw .rangeError)' : returned(type, row.expected);
       oracle.push(`(${i}, ${expected})`);
@@ -122,11 +133,11 @@ example : batch${start} = [${oracle.join(',\n')}] := by decide +kernel
   return source;
 }
 
-for (const path of ['machine', 'generated']) {
+for (const path of ['machine', 'generated', 'javascript']) {
   test('Test262 BigInt arithmetic and Number comparisons on Lean ' + path, t => {
     const generated = path === 'generated';
     const selection = generated ? normal : rows;
-    const log = verify(t, leanChecks(selection, generated));
+    const log = verify(t, leanChecks(selection, generated, path === 'javascript'));
     if (log === null) return;
     check(selection, log.trim().split(/\r?\n/).map(line => {
       const match = line.match(/^(\d+) (-?\d+n|true|false|RangeError)$/);

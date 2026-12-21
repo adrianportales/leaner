@@ -1,0 +1,63 @@
+// Only parse stdin. Never load the input as a module or resolve its imports.
+const fs = require('node:fs');
+const acorn = require(process.argv[1]);
+if (acorn.version !== '8.15.0') throw new Error('Expected Acorn 8.15.0. Run npm ci.');
+
+const nodes = [];
+const stack = [];
+function index(node, depth) {
+  const id = nodes.length;
+  nodes.push(null);
+  stack.push({ node, depth, id });
+  return id;
+}
+
+// Reuse the flat syntax transport. Keep Number bits even for literal overflow,
+// and convert BigInt literals directly to decimal without passing through Number.
+function flatten(root) {
+  index(root, 0);
+  while (stack.length) {
+    const { node, depth, id } = stack.pop();
+    if (depth > Number(process.argv[2])) return { overflow: true };
+    const children = {};
+    const out = nodes[id] = { kind: node.type, start: node.start, depth, children };
+    for (const [key, value] of Object.entries(node)) {
+      if (value?.type) children[key] = index(value, depth + 1);
+      if (Array.isArray(value)) {
+        children[key] = value.filter(Boolean).map(n => index(n, depth + 1));
+      }
+    }
+    if (node.computed) out.kind = 'ComputedMember';
+    if (node.async || node.generator) out.kind = 'AsyncOrGenerator';
+    if (node.directive !== undefined) out.kind = 'Directive';
+    if (node.kind) out.declaration = node.kind;
+    if (node.operator) out.operator = node.operator;
+    if (node.type === 'Identifier') out.text = node.name;
+    if (node.type === 'Literal') {
+      const value = node.value;
+      out.kind = value === null ? 'null' : typeof value;
+      if (typeof value === 'number') {
+        const bytes = Buffer.alloc(8);
+        bytes.writeDoubleBE(value);
+        out.text = bytes.toString('hex');
+      } else if (typeof value === 'bigint' || typeof value === 'boolean') {
+        out.text = String(value);
+      }
+    }
+  }
+  return { nodes };
+}
+
+const source = fs.readFileSync(0, 'utf8');
+try {
+  const root = acorn.parse(source, { ecmaVersion: 2025, sourceType: 'module' });
+  process.stdout.write(JSON.stringify(flatten(root)));
+} catch (error) {
+  if (error instanceof RangeError) {
+    process.stdout.write(JSON.stringify({ overflow: true }));
+  } else if (error instanceof SyntaxError) {
+    process.stdout.write(JSON.stringify({ errors: [
+      { offset: error.pos, code: 'JS_SYNTAX', message: error.message },
+    ] }));
+  } else throw error;
+}

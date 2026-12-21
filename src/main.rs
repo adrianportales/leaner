@@ -1,7 +1,7 @@
 mod verify;
 
 use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
-use leaner::{CompileOptions, Diagnostic, NumberMode, compile};
+use leaner::{CompileOptions, Diagnostic, NumberMode, compile, compile_javascript};
 use same_file::Handle;
 use std::env;
 use std::fmt::Display;
@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-/// Translate one UTF-8 TypeScript module to Lean 4. Use - to read stdin.
+/// Translate one UTF-8 TypeScript or JavaScript module to Lean 4. Use - to read stdin.
 #[derive(Parser)]
 #[command(
     name = "leaner",
@@ -19,8 +19,12 @@ use std::process::ExitCode;
     after_help = "Exit codes: 0 success, 1 translation, verification or freshness failed, 2 usage or environment error."
 )]
 struct Args {
-    #[arg(value_name = "INPUT.ts", value_parser = NonEmptyStringValueParser::new())]
+    #[arg(value_name = "INPUT", value_parser = NonEmptyStringValueParser::new())]
     input: String,
+
+    /// Parse as a strict ECMAScript module (automatic for .js and .mjs)
+    #[arg(long)]
+    javascript: bool,
 
     /// Write Lean to FILE atomically (default stdout)
     #[arg(short, long, value_name = "FILE", value_parser = NonEmptyStringValueParser::new())]
@@ -137,7 +141,12 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
         ));
     }
     let stdin = args.input == "-";
-    let file_name = if stdin { "stdin.ts" } else { &args.input };
+    let javascript = args.javascript || args.input.ends_with(".js") || args.input.ends_with(".mjs");
+    let file_name = match (stdin, javascript) {
+        (true, true) => "stdin.js",
+        (true, false) => "stdin.ts",
+        _ => &args.input,
+    };
     let source = if stdin {
         io::read_to_string(io::stdin().lock())
     } else {
@@ -157,7 +166,12 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
         namespace: args.namespace,
         numbers: args.numbers,
     };
-    let code = compile(&source, &options)?;
+    let compiler = if javascript {
+        compile_javascript
+    } else {
+        compile
+    };
+    let code = compiler(&source, &options)?;
     if args.verify {
         let file = output.unwrap_or("<generated.lean>");
         verify::check(&code).map_err(|e| match e {

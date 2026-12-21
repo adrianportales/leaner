@@ -18,14 +18,14 @@ assert.equal(new Set(expressions.map(([id]) => id)).size, 32);
 // Expected words are independent of all implementations. T9 #5 itself
 // requires inequality. Also check both results: MAX / Infinity is +0,
 // while 1 / (binary64 0.9) rounds to 0x1.1c71c71c71c72p+0.
-const words = {
+export const words = Object.freeze({
   NaN: '7ff8000000000000',
   '0': '0000000000000000', '+0': '0000000000000000', '-0': '8000000000000000',
   'Number.NEGATIVE_INFINITY': 'fff0000000000000', 'Number.POSITIVE_INFINITY': '7ff0000000000000',
   'Number.MAX_VALUE': '7fefffffffffffff', '-Number.MAX_VALUE': 'ffefffffffffffff',
   'Number.MIN_VALUE': '0000000000000001', '-Number.MIN_VALUE': '8000000000000001',
   'nested-left': '0000000000000000', 'nested-right': '3ff1c71c71c71c72',
-};
+});
 
 function bits(number) {
   if (Number.isNaN(number)) return words.NaN;

@@ -38,6 +38,16 @@ export function compile(source, { fileName = 'input.ts', namespace, numbers } = 
   return { ok: false, diagnostics };
 }
 
+export function translateJavaScript(source, args = []) {
+  const run = spawnSync(cli, ['--javascript', ...args, '-'], {
+    input: source, encoding: 'utf8', timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, '');
+  return run.stdout;
+}
+
 export function translate(source, options) {
   const result = compile(source, options);
   assert.ok(result.ok, JSON.stringify(result.diagnostics));

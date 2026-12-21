@@ -6,14 +6,25 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const RUNTIME: &[(&str, &str)] = &[
-    ("Binary64", include_str!("../Leaner/Runtime/Binary64.lean")),
-    (
-        "Arithmetic",
-        include_str!("../Leaner/Runtime/Arithmetic.lean"),
-    ),
-    ("Bitwise", include_str!("../Leaner/Runtime/Bitwise.lean")),
-    ("Number", include_str!("../Leaner/Runtime/Number.lean")),
+// Dependency order matters. Each verifier process gets a private module root.
+macro_rules! modules {
+    ($($name:literal),* $(,)?) => {
+        &[$(($name, include_str!(concat!("../Leaner/", $name, ".lean")))),*]
+    };
+}
+
+const RUNTIME: &[(&str, &str)] = modules![
+    "Runtime/Binary64",
+    "Runtime/Arithmetic",
+    "Runtime/Bitwise",
+    "Runtime/Number",
+];
+const LOCAL: &[(&str, &str)] = modules![
+    "Source/Machine",
+    "Source/Value",
+    "Source/Env",
+    "Source/Operators",
+    "Source/Local",
 ];
 
 pub enum Error {
@@ -34,15 +45,17 @@ pub fn check(code: &str) -> Result<(), Error> {
         .unwrap_or_else(|| "lean".into());
     let mut lean = Command::new(&executable);
     let dir;
-    if code.starts_with("import Leaner.Runtime.Number\n") {
+    let local = code.starts_with("import Leaner.Source.Local");
+    if local || code.starts_with("import Leaner.Runtime.Number\n") {
         // Give every invocation a private search path, independent of previously built oleans.
         dir = tempfile::Builder::new()
             .prefix("leaner-verify-")
             .tempdir()?;
-        let target = dir.path().join("Leaner/Runtime");
-        fs::create_dir_all(&target)?;
-        for (module, text) in RUNTIME {
+        let target = dir.path().join("Leaner");
+        let extra = if local { LOCAL } else { &[] };
+        for (module, text) in RUNTIME.iter().chain(extra) {
             let source = target.join(format!("{module}.lean"));
+            fs::create_dir_all(source.parent().unwrap())?;
             fs::write(&source, text)?;
             let mut build = Command::new(&executable);
             build

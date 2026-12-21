@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { sha256 } from './baseline/observe.mjs';
+import { expressions, words } from './test262/division.mjs';
+import { translateJavaScript as translate, verify } from './support.mjs';
+
+function value(v) {
+  if (v === undefined) return '.undefined';
+  if (v === null) return '.null';
+  if (typeof v === 'boolean') return '(.bool ' + v + ')';
+  if (typeof v === 'bigint') return '(.bigint (' + v + '))';
+  assert.equal(typeof v, 'number');
+  const word = Buffer.alloc(8);
+  word.writeDoubleBE(v);
+  return '(.number (.ofBits 0x' + word.toString('hex') + '))';
+}
+
+function returned(v) { return '(.returned ' + value(v) + ')'; }
+
+const observer = `
+open Leaner.Source.Local
+def result (s : Stmt) (fuel : Nat) : Option Event := do
+  let initial ← start s
+  let ([event], .done) := machine.run fuel initial | none
+  return event
+`;
+
+// Only these trusted fixtures run on Node. Their exact text goes to Acorn,
+// including any automatic semicolon insertion and strict-mode early errors.
+test('generated strict functions match Node returns, faults and binding rules', async t => {
+  const fixtures = [
+    ['let a; a = x; a += 3n; return a;', 7n],
+    ['var x; return x;', 42],
+    ['return a; if (false) { var a = 5n; }'],
+    ['return NaN; let NaN;'],
+    ['{ const x = 1n; x++; }', 2n],
+    ['let y = 0; { const x = 3; y = x; } return x + y;', 5],
+    ['x = x ?? 11n; return x;', null],
+    ['return x ?? 1n / 0n;', false],
+    ['return x ?? 7n;'],
+    ['return x === undefined && (null == x);'],
+    ['return x > (1n / 0n); let y;', 1n],
+    ['return y > (1n / 0n); let y;'],
+    ['return (void x, !x ? -0 : +x);', null],
+    ['return +x;', 123n],
+    ['return ~((x & 255n) ^ (-1n << -2n));', 128n],
+    ['return (x >> 33) >>> 0;', -4],
+    ['return x < 9007199254740993n && x != 9007199254740993n;', 2 ** 53],
+    ['return x || -Infinity;', NaN],
+    ['let i = 0n; do { ++i; if (i === 3n) break; } while (i < x); return i;', 9n],
+    ['let a = 0; for (let i = 0; i < x; i++) { if (i == 2) continue; a += i; } return a;', 5],
+    ['for (;;) { if (!x) break; --x; } return x;', 2n],
+    ['while (x) { x--; } return x;', 2],
+    ['return\n 42;'],
+    ['1n / 0n; return true;'],
+    ['return x + 1n;', 1],
+    ['return 2n ** -1n;'],
+    ['return -1e-999;'],
+    ['return null;'],
+    ['let undefined = x; return undefined;', 123n],
+  ];
+  const source = fixtures.map(([body], i) => 'export function f' + i + '(x) {' + body + '}').join('\n');
+  const module = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  let code = translate(source) + observer;
+  for (const [i, [, ...args]] of fixtures.entries()) {
+    const f = 'f' + i;
+    let expected;
+    try { expected = returned(module[f](...args)); }
+    catch (e) {
+      assert.ok([RangeError, ReferenceError, TypeError].includes(e.constructor), e);
+      expected = '(.threw .' + e.name[0].toLowerCase() + e.name.slice(1) + ')';
+    }
+    code += 'example : result (Generated.' + f + ' [' + args.map(value) +
+      ']) 200 = some ' + expected + ' := by decide +kernel\n';
+  }
+  verify(t, code);
+});
+
+test('step exhaustion preserves a resumable state, separate from completion', t => {
+  verify(t, translate('export default () => { while (true) {} };') + observer + `
+example : result (Generated.«default» []) 50 = none := by decide
+`);
+});
+
+function pinned(file, digest) {
+  const data = readFileSync(new URL('./test262/' + file + '.json', import.meta.url));
+  assert.equal(sha256(data), digest);
+  return JSON.parse(data);
+}
+
+test('compiled JavaScript replays the pinned division and conversion rows including undefined', t => {
+  const conversions = pinned('conversions', '6283bec086e59894fae87317f416d448f57a48d8b644df81d946ba7ea7c07e38');
+  const rows = expressions.map(([, expr, expected]) => [expr,
+    Buffer.from(words[expected], 'hex').readDoubleBE()]);
+  for (const [, input, signed, unsigned] of conversions) {
+    rows.push([input + ' | 0', signed], [input + ' >>> 0', unsigned]);
+  }
+  assert.equal(rows.length, 144);
+  const source = rows.map(([expr], i) => 'export const v' + i + ' = () => ' + expr + ';').join('\n');
+  let code = translate(source) + observer;
+  for (const [i, [, expected]] of rows.entries()) {
+    code += 'example : result (Generated.v' + i + ' []) 3 = some ' +
+      returned(expected) + ' := by decide +kernel\n';
+  }
+  verify(t, code);
+});
