@@ -487,3 +487,37 @@ test('defaults create a temporal dead zone and evaluate exactly once in paramete
     ['internal', []], ['early', []], ['redefine', []],
   ]);
 });
+
+test('literal module constants, shadowing, aliases and default export order', async t => {
+  const source = `
+    const floor = -5n, price = 7n, tag = "🚀", flag = true;
+    export const zero = -0;
+    export { floor as minimum };
+    const adjust = (x = price) => x < floor ? floor : x + price;
+    export function cost(x) { return adjust(x); }
+    export function text(x) { return flag ? tag + x : ""; }
+    export function shadow(price) { return price + floor; }
+    export function early() { return floor; let floor; }
+    export default adjust;
+  `;
+  await checkFunctions(t, source, [
+    ['cost', []], ['cost', [-100n]], ['cost', [3n]], ['default', [0n]],
+    ['text', [42n]], ['shadow', [0n]], ['early', []],
+  ]);
+  verify(t, translate(source) + `
+example : Generated.minimum = .bigint (-5) := rfl
+example : Generated.zero = .number (.ofBits 0x8000000000000000) := rfl
+`);
+  await checkFunctions(t, 'export default f; function f(n) { return n + 1; }', [['default', [8]]]);
+  verify(t, translate('const $v = true; export default $v;') +
+    'example : Generated.«default» = .bool true := rfl\n');
+});
+
+test('standalone function declarations become internal Lean entry points', t => {
+  const code = translate('const c = 4n; function twice(x) { return x + x; } const f = () => twice(c);');
+  assert.match(code, /Internal verification entry points/);
+  verify(t, code + observer + `
+example : result (Generated.f []) 60 = some (.returned (.bigint 8)) := by decide +kernel
+example : result (Generated.twice [.bigint 3]) 60 = some (.returned (.bigint 6)) := by decide +kernel
+`);
+});

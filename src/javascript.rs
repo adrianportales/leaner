@@ -5,6 +5,7 @@ mod aggregate;
 mod certificate;
 mod expressions;
 mod functions;
+mod modules;
 mod strings;
 mod switch;
 
@@ -48,89 +49,29 @@ fn labelled(labels: &[&str], mut body: String) -> String {
     body
 }
 
-struct Function<'a> {
-    binding: Option<&'a str>,
-    node: Node<'a>,
-}
-
-/// The module is instantiated before any call. All initializers must be
-/// function values. A local export alias never introduces a second binding.
+/// Instantiate the closed module before entering any function.
 pub(super) fn emit<'a>(
     root: Node<'a>,
     source: &str,
     namespace: &str,
     certify: bool,
 ) -> Result<String> {
-    let mut funcs = Vec::new();
-    let mut exports = Vec::new();
-    let mut aliases = Vec::new();
-    let mut globals = HashSet::new();
-    for item in root.list("body") {
-        let (decl, exported, default) = match item.kind() {
-            "EmptyStatement" | "Directive" => continue,
-            "ExportNamedDeclaration" if item.has("source") => return Err(unsupported(item)),
-            "ExportNamedDeclaration" if !item.has("declaration") => {
-                for spec in item.list("specifiers") {
-                    aliases.push((
-                        spec.get("exported").identifier()?,
-                        spec.get("local").identifier()?,
-                    ));
-                }
-                continue;
-            }
-            "ExportNamedDeclaration" => (item.get("declaration"), true, false),
-            "ExportDefaultDeclaration" => (item.get("declaration"), true, true),
-            _ => (item, false, false),
-        };
-        let mut register = |binding: Option<&'a str>, node| {
-            let index = funcs.len();
-            if exported {
-                let name = if default {
-                    "default"
-                } else {
-                    binding.expect("named declaration")
-                };
-                exports.push((name, index));
-            }
-            globals.extend(binding);
-            funcs.push(Function { binding, node });
-        };
-        match decl.kind() {
-            "FunctionDeclaration" | "ArrowFunctionExpression" | "FunctionExpression" => {
-                if decl.kind() == "FunctionExpression" && decl.has("id") {
-                    return Err(unsupported(decl));
-                }
-                register(decl.child("id").map(|id| id.text()), decl);
-            }
-            "VariableDeclaration" if decl.declaration_kind() == "const" => {
-                for d in decl.list("declarations") {
-                    let name = d.get("id").identifier()?;
-                    let f = d.child("init").ok_or_else(|| unsupported(d))?;
-                    if !matches!(f.kind(), "ArrowFunctionExpression" | "FunctionExpression")
-                        || f.has("id")
-                    {
-                        return Err(unsupported(f));
-                    }
-                    register(Some(name), f);
-                }
-            }
-            _ => return Err(unsupported(decl)),
-        }
-    }
-    for (name, local) in aliases {
-        let index = funcs
-            .iter()
-            .position(|f| f.binding == Some(local))
-            .ok_or_else(|| unsupported(root))?;
-        exports.push((name, index));
-    }
-    if exports.is_empty() {
-        return Err(root.reject("JS_EXPORT", "Expected at least one exported function."));
-    }
+    let modules::Module {
+        functions: funcs,
+        constants,
+        exports,
+        values,
+        internal,
+    } = modules::Module::read(root)?;
+    let globals = funcs.iter().filter_map(|f| f.binding).collect();
     let certificate = if certify {
-        let (name, index) = exports[0];
-        let f = funcs[index].node;
-        Some(certificate::propose(source, name, f).ok_or_else(|| {
+        let witness = match exports.as_slice() {
+            [(name, index)] if !internal && values.is_empty() => {
+                certificate::propose(source, name, funcs[*index].node)
+            }
+            _ => None,
+        };
+        Some(witness.ok_or_else(|| {
             root.reject(
                 "JS_CERTIFICATE",
                 "The exact module bytes are outside the certified Boolean and BigInt grammars.",
@@ -146,11 +87,23 @@ pub(super) fn emit<'a>(
         "import Leaner.Source.{module}\n\n-- ECMAScript module SHA-256: {:x}\nnamespace {namespace}\n",
         Sha256::digest(source)
     );
+    if internal {
+        out.push_str("\n-- Internal verification entry points. This module declares no exports.\n");
+    }
+    for (name, value) in values {
+        writeln!(
+            out,
+            "\ndef «{}» : _root_.Leaner.Source.Value :=\n  {value}",
+            safe_name(name)
+        )
+        .unwrap();
+    }
     let called = RefCell::new(HashSet::new());
     let mut bodies = Vec::new();
     for f in &funcs {
         let mut scope = Scope {
             globals: &globals,
+            constants: &constants,
             locals: Vec::new(),
             aggregates: HashMap::new(),
             numeric: HashSet::new(),
@@ -205,6 +158,7 @@ pub(super) fn emit<'a>(
 
 struct Scope<'a> {
     globals: &'a HashSet<&'a str>,
+    constants: &'a HashMap<&'a str, String>,
     locals: Vec<&'a str>,
     aggregates: HashMap<usize, aggregate::Aggregate<'a>>,
     numeric: HashSet<usize>,

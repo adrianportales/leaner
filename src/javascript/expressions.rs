@@ -132,7 +132,9 @@ impl Scope<'_> {
     }
 
     fn intrinsic(&self, name: &str) -> bool {
-        !self.locals.contains(&name) && !self.globals.contains(name)
+        !self.locals.contains(&name)
+            && !self.globals.contains(name)
+            && !self.constants.contains_key(name)
     }
 
     fn call(&self, e: Node, steps: &mut Vec<String>) -> Result<String> {
@@ -276,6 +278,8 @@ impl Scope<'_> {
                     return Err(e.reject("JS_UNSUPPORTED", "A local array or record may only be used through its supported properties or iterator."));
                 } else if self.locals.contains(&id) {
                     format!("(.read \"{id}\")")
+                } else if let Some(value) = self.constants.get(id) {
+                    format!("(.lit {value})")
                 } else if self.globals.contains(id) {
                     return Err(unsupported(e));
                 } else {

@@ -278,3 +278,28 @@ fn certificate_binders_keep_names_separate_from_literal_suffixes() {
         assert_eq!(error[0].code, "JS_CERTIFICATE");
     }
 }
+
+#[test]
+fn only_initialized_immutable_module_values_can_be_inlined() {
+    for source in [
+        "export default f; const f = () => 1;",
+        "export default n; const n = 3n;",
+        "const n = 3n; export function f() { return ++n; }",
+        "const Math = 3n; export function f() { return Math.floor(2); }",
+        "let n = 1; export function f() { return n; }",
+        "const n = sideEffect(); export function f() { return n; }",
+    ] {
+        let errors = compile_javascript(source, &CompileOptions::default()).unwrap_err();
+        assert_eq!(errors[0].code, "JS_UNSUPPORTED", "{source}: {errors:?}");
+    }
+    for source in [
+        "export const c = 42;",
+        "function twice(x) { return x + x; }",
+        "export function add(a, b) { return a + b; } export const other = true;",
+    ] {
+        assert_eq!(
+            leaner::javascript_certificate(source, &CompileOptions::default()).unwrap_err()[0].code,
+            "JS_CERTIFICATE",
+        );
+    }
+}
