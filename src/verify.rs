@@ -55,6 +55,7 @@ const BOOLEAN: &[(&str, &str)] = modules!["Source/Local/BooleanExpr"];
 const BINDING: &[(&str, &str)] = modules!["Source/Local/Binding"];
 const EQUALITY: &[(&str, &str)] = modules!["Source/Local/Equality"];
 const UNARY: &[(&str, &str)] = modules!["Source/Local/Unary"];
+const BRANCH: &[(&str, &str)] = modules!["Source/Local/Branch"];
 // Each checker in this list uses the ones above it.
 const FORMULAS: &[(&str, &str)] = modules![
     "Source/Local/Formula",
@@ -77,7 +78,14 @@ impl From<io::Error> for Error {
 pub fn check(code: &str) -> Result<(), Error> {
     let local = code.starts_with("import Leaner.Source.Local");
     // Exact-byte certificates rebuild a larger independent source model.
-    let timeout = Duration::from_secs(if local { 180 } else { 60 });
+    let certified = code.starts_with("import Leaner.Source.Local.");
+    let timeout = Duration::from_secs(if certified {
+        360
+    } else if local {
+        180
+    } else {
+        60
+    });
     let deadline = Instant::now() + timeout;
     let executable = env::var_os("LEAN")
         .filter(|s| !s.is_empty())
@@ -90,11 +98,7 @@ pub fn check(code: &str) -> Result<(), Error> {
         // Give every invocation a private search path, independent of previously built oleans.
         let target = dir.path().join("Leaner");
         let extra = if local { LOCAL } else { &[] };
-        let proofs = if code.starts_with("import Leaner.Source.Local.") {
-            CERTIFIED
-        } else {
-            &[]
-        };
+        let proofs = if certified { CERTIFIED } else { &[] };
         let empty = &FORMULAS[..0];
         let (checker, extension) = match code.lines().next() {
             Some("import Leaner.Source.Local.Certified") => (EXACT, empty),
@@ -104,6 +108,7 @@ pub fn check(code: &str) -> Result<(), Error> {
             Some("import Leaner.Source.Local.Binding") => (&FORMULAS[..2], BINDING),
             Some("import Leaner.Source.Local.Equality") => (&FORMULAS[..2], EQUALITY),
             Some("import Leaner.Source.Local.Unary") => (&FORMULAS[..2], UNARY),
+            Some("import Leaner.Source.Local.Branch") => (FORMULAS, BRANCH),
             Some("import Leaner.Source.Local.Predicate") => (&FORMULAS[..3], empty),
             Some("import Leaner.Source.Local.Named") => (FORMULAS, empty),
             _ => (empty, empty),

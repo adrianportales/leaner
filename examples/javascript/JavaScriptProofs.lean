@@ -12,6 +12,7 @@ import Revenue
 import Same
 import Strict
 import SafeInteger
+import SafeDivide
 
 /-! Properties of the actual compiled functions. The certificates in the
 imports also classify source traces for the exact-byte examples. -/
@@ -89,6 +90,18 @@ theorem quotient (a b : Int) (ys : List Local.Event) :
       Local.Predicate.fromInt, BigInt.Term.eval, BigInt.applyOp, Bind.bind, Except.bind,
       Pure.pure, Except.pure, h]
     <;> rfl
+
+/-- Rewriting the conditional expression as an early return preserves
+the complete observation, including faults, for all BigInt inputs. -/
+theorem divide_equivalent (a b : Int) (ys : List Local.Event) :
+    Local.Observes (SafeDivide.safeDivide [.bigint a, .bigint b]) ys ↔
+      Local.Observes (Safe.quotient [.bigint a, .bigint b]) ys := by
+  rw [(SafeDivide.safeDivide_correct.2 ⟨a, b⟩).2, (Safe.quotient_correct.2 ⟨a, b⟩).2]
+
+theorem safe_divide (a b : Int) (ys : List Local.Event) :
+    Local.Observes (SafeDivide.safeDivide [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (if b = 0 then 0 else a.tdiv b))] :=
+  (divide_equivalent a b ys).trans (quotient a b ys)
 
 /-- A branch-free calculation can still throw on a valid BigInt argument. -/
 theorem zero_divisor (a : Int) (ys : List Local.Event) :

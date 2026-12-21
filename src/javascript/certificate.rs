@@ -48,9 +48,7 @@ fn arithmetic(e: Node, a: &str, b: &str, local: Option<&str>) -> Option<(String,
     }
 }
 
-fn predicate(e: Node, a: &str, b: &str) -> Option<String> {
-    let cond = e.kind() == "ConditionalExpression";
-    let test = if cond { e.get("test") } else { e };
+fn comparison(test: Node, a: &str, b: &str) -> Option<String> {
     if test.kind() != "BinaryExpression" {
         return None;
     }
@@ -67,13 +65,51 @@ fn predicate(e: Node, a: &str, b: &str) -> Option<String> {
     };
     let (_, x) = formula(test.get("left"), a, b)?;
     let (_, y) = formula(test.get("right"), a, b)?;
-    if cond {
+    Some(format!(".{op} {x} {y}"))
+}
+
+fn predicate(e: Node, a: &str, b: &str) -> Option<String> {
+    if e.kind() == "ConditionalExpression" {
+        let test = comparison(e.get("test"), a, b)?;
         let (_, yes) = formula(e.get("consequent"), a, b)?;
         let (_, no) = formula(e.get("alternate"), a, b)?;
-        Some(format!("(.choose .{op} {x} {y} {yes} {no})"))
+        Some(format!("(.choose {test} {yes} {no})"))
     } else {
-        Some(format!("(.compare .{op} {x} {y})"))
+        Some(format!("(.compare {})", comparison(e, a, b)?))
     }
+}
+
+fn branch(source: &str, name: &str, a: &str, b: &str, body: &[Node]) -> Option<Witness> {
+    fn arm(node: Node, a: &str, b: &str) -> Option<String> {
+        let ret = if node.kind() == "BlockStatement" {
+            let items = node.list("body");
+            let [ret] = items.as_slice() else { return None };
+            *ret
+        } else {
+            node
+        };
+        if ret.kind() != "ReturnStatement" {
+            return None;
+        }
+        Some(formula(ret.child("argument")?, a, b)?.1)
+    }
+    let (first, rest) = body.split_first()?;
+    let (style, other) = match (first.child("alternate"), rest) {
+        (Some(alt), []) => ("ifElse", alt),
+        (None, [ret]) if ret.kind() == "ReturnStatement" => ("early", *ret),
+        _ => return None,
+    };
+    let test = comparison(first.get("test"), a, b)?;
+    let yes = arm(first.get("consequent"), a, b)?;
+    let no = arm(other, a, b)?;
+    Some(witness(
+        "Branch",
+        source,
+        name,
+        "Branch.Correct",
+        &format!(" \"{a}\" \"{b}\" .{style} (.choose {test} {yes} {no})"),
+        "Branch.certify (by decide) rfl",
+    ))
 }
 
 pub(super) fn propose(source: &str, name: &str, f: Node) -> Option<Witness> {
@@ -193,8 +229,19 @@ fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     let args = b.map_or_else(|| a.to_string(), |b| format!("{a},{b}"));
     let text = compact
         .strip_prefix(&format!("exportfunction{name}({args}){{"))?
-        .strip_suffix(";}")?;
+        .strip_suffix('}')?;
     let body = f.get("body").list("body");
+    if body.first()?.kind() == "IfStatement" {
+        if text.matches(';').count() != 2
+            || !text
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_$()+-*/%<>=!{};".contains(&c))
+        {
+            return None;
+        }
+        return branch(source, name, a, b?, &body);
+    }
+    let text = text.strip_suffix(';')?;
     let (stmt, before) = body.split_last()?;
     if stmt.kind() != "ReturnStatement" {
         return None;

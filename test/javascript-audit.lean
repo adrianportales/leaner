@@ -11,6 +11,9 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`SafeDivide.safeDivide_correct, `SafeDivide.safeDivide),
+    (`JavaScriptProofs.divide_equivalent, `SafeDivide.safeDivide),
+    (`JavaScriptProofs.safe_divide, `SafeDivide.safeDivide),
     (`SafeInteger.safeInteger_correct, `SafeInteger.safeInteger),
     (`JavaScriptProofs.safe_integer, `SafeInteger.safeInteger),
     (`Same.same_correct, `Same.same),
@@ -51,6 +54,16 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (SafeDivide.safeDivide [.bigint a, .bigint b]) ys ↔
+      Local.Observes (Safe.quotient [.bigint a, .bigint b]) ys :=
+  JavaScriptProofs.divide_equivalent a b ys
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (SafeDivide.safeDivide [.bigint a, .bigint b]) ys ↔
+      ys = [.returned (.bigint (if b = 0 then 0 else a.tdiv b))] :=
+  JavaScriptProofs.safe_divide a b ys
 
 open JS.Number in
 example (sign : Bool) (m : Fin 0x7ff0000000000000) :

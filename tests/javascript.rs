@@ -109,6 +109,7 @@ fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
         ("revenue", "Revenue"),
         ("same", "Same"),
         ("safeInteger", "SafeInteger"),
+        ("safeDivide", "SafeDivide"),
         ("strict", "Strict"),
         ("grant", "Grant"),
         ("formula", "FormulaExample"),
@@ -255,6 +256,41 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
         let source = format!("export function f(a,b) {{ return {expr}; }}");
         let diagnostics = leaner::javascript_certificate(&source, &options).unwrap_err();
         assert_eq!(diagnostics[0].code, "JS_CERTIFICATE");
+    }
+}
+
+#[test]
+fn branch_checks_distinguish_early_returns_and_else_scopes() {
+    let options = CompileOptions::default();
+    for (body, style) in [
+        ("if(x<y)return x;return y;", "early"),
+        ("if(x<y){return x;}return y;", "early"),
+        ("if(x<y)return x;else return y;", "ifElse"),
+        ("if(x<y){return x;}else{return y;}", "ifElse"),
+    ] {
+        let source = format!("export function min(x,y){{{body}}}");
+        let proof = leaner::javascript_certificate(&source, &options).unwrap();
+        assert!(proof.contains("Branch.Correct"));
+        assert!(proof.contains(&format!(
+            ".{style} (.choose .lt .first .second .first .second)"
+        )));
+    }
+    for body in [
+        "if(x<y)return x;return y",
+        "if(x<y)return x;",
+        "if(x<y)return x;{return y;}",
+        "if(x<y){return\nx;}return y;",
+        "if(x<y){return x;}else{return 2;}",
+        "if(x<y){return x;}else{return z;}",
+        "if(x<y){return x;}else{return 0x10n;}",
+        "if(x<y){return x;}else{return x?x:y;}",
+        "if(x<y){return x;}else{return y;}return 0n;",
+    ] {
+        let src = format!("export function min(x,y){{{body}}}");
+        assert_eq!(
+            leaner::javascript_certificate(&src, &options).unwrap_err()[0].code,
+            "JS_CERTIFICATE"
+        );
     }
 }
 

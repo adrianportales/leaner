@@ -270,7 +270,8 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const same = readFileSync(new URL('../examples/javascript/Same.lean', import.meta.url), 'utf8');
   const strict = readFileSync(new URL('../examples/javascript/Strict.lean', import.meta.url), 'utf8');
   const integer = readFileSync(new URL('../examples/javascript/SafeInteger.lean', import.meta.url), 'utf8');
-  for (const original of [formula, grant, negate, price, safe, budget, access, revenue, same, strict, integer]) {
+  const early = readFileSync(new URL('../examples/javascript/SafeDivide.lean', import.meta.url), 'utf8');
+  for (const original of [formula, grant, negate, price, safe, budget, access, revenue, same, strict, integer, early]) {
     if (verify(t, original) === null) return;
   }
   for (const [original, from, to] of [
@@ -303,6 +304,9 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     [integer, '.unary .isSafeInteger', '.unary .isInteger'],
     [integer, '"value" .isSafeInteger', '"value" .isFinite'],
     [integer, 'args[0]?', 'args[1]?'],
+    [early, '.early', '.ifElse'],
+    [early, '.ret (.lit (.bigint 0))', '.ret (.lit (.bigint 1))'],
+    [early, '.bin .div', '.bin .mul'],
     [revenue, '.bin .mul', '.bin .add'],
     [revenue, '"count" "total"', '"total" "count"'],
   ]) {
