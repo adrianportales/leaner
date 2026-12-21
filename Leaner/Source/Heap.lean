@@ -4,6 +4,7 @@ import Leaner.Source.Heap.Arrays
 import Leaner.Source.Heap.Dates
 import Leaner.Source.Heap.JsonObjects
 import Leaner.Source.Heap.Maps
+import Leaner.Source.Heap.WeakRefs
 import Leaner.Source.Heap.RegexObjects
 import Leaner.Source.Heap.Binary
 import Leaner.Source.Heap.Atomics
@@ -40,6 +41,7 @@ private def setup : Realm.Setup Unit := do
   Dates.setup
   Json.setup
   Maps.setup
+  WeakRefs.setup
   RegexObjects.setup
   Binary.setup
   Atomics.setup
@@ -75,12 +77,13 @@ private def native : Native := fun name receiver args newTarget =>
   else if "AsyncGenerator".toList.isPrefixOf name.toList then
     AsyncGenerators.run name receiver args newTarget
   else if "Async".toList.isPrefixOf name.toList then AsyncIterators.run name receiver args newTarget
+  else if WeakRefs.handles name then WeakRefs.run name receiver args newTarget
   else if ["Map", "Set", "Weak"].any (fun p => p.toList.isPrefixOf name.toList) then
     Maps.run name receiver args newTarget
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 564
+private def librarySize := 571
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize

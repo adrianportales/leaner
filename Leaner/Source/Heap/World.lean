@@ -221,6 +221,14 @@ structure AsyncGenerator where
   front : List AsyncRequest := []
   back : List AsyncRequest := []
 
+/-- A FinalizationRegistry cell. Each call to register creates a distinct
+entry, even when all three fields coincide. -/
+structure WeakRefs.Registration where
+  target : Val
+  heldValue : Val
+  token : Option Val
+  deriving Repr, DecidableEq
+
 inductive Slot where
   | moduleNamespace (exports : List (Units × Binding))
   | generator (state : GeneratorState)
@@ -246,6 +254,8 @@ inductive Slot where
   | promise (status : Promises.Status)
   | collection (brand : String) (table : Table)
   | collectionIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
+  | weakRef (target : Val)
+  | finalizationRegistry (callback : Nat) (cells : List WeakRefs.Registration)
   /-- A transient Reference Record held only by instructions. -/
   | superRef (parent receiver : Val)
   | arguments

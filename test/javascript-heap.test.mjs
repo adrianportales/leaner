@@ -1032,3 +1032,49 @@ test('heap linked initialization propagates rejection, TDZ and suspended depende
   }
   verify(t, 'import Leaner.Source.Heap\n' + programs + '\nopen Leaner.Source.Heap\n' + checks);
 });
+
+compare('heap weak references, registration identity and weak key validation match Node', [
+  "let a=Object.freeze({});let x=new WeakRef(a);return x.deref()===a&&Object.freeze(x).deref()===a",
+  "let a=Symbol('a'),r=new WeakRef(a);return r.deref()===a",
+  "return new WeakRef(Symbol.for('a'))",
+  "return new WeakRef(null)",
+  "return WeakRef({})",
+  "return WeakRef.prototype.deref.call({})",
+  "let a={},r=new WeakRef(a);return new Proxy(r,{}).deref()",
+  "class R extends WeakRef{};let a=()=>1,r=new R(a);return r.deref()===a&&r instanceof R",
+  "let r=new FinalizationRegistry(()=>{}),t={},a={},b={};r.register(a,1,t);r.register(b,2,t);r.register(a,3,t);return r.unregister(t)&&!r.unregister(t)",
+  "let r=new FinalizationRegistry(()=>{}),t=Symbol();r.register({},1,t);return r.unregister(t)",
+  "let r=new FinalizationRegistry(()=>{});return r.unregister(1)",
+  "let r=new FinalizationRegistry(()=>{}),a={};return r.register(a,a)",
+  "let r=new FinalizationRegistry(()=>{});return r.register({},1,Symbol.for('x'))",
+  "let r=new FinalizationRegistry(()=>{});return r.register(Symbol.for('x'),1)",
+  "return new FinalizationRegistry(1)",
+  "let r=Object.freeze(new FinalizationRegistry(()=>{}));let k={};r.register(k,1,k);return r.unregister(k)",
+  "let r=new FinalizationRegistry(()=>{});let k={};r.register({},k);return r.unregister(k)",
+  "let a={},ref=new WeakRef(a),r=new FinalizationRegistry(()=>{});return [ref,r].map(x=>Object.prototype.toString.call(x)).join()",
+  "let r=new FinalizationRegistry(()=>{});let k={};r.register({},k,k);return r.unregister(k)",
+  "let k={},r=new WeakRef(k),m=new WeakMap([[k,3]]),s=new WeakSet([k]);return m.get(r.deref())+Number(s.has(r.deref()))",
+]);
+
+test('the weak reference model retains targets across jobs and uses the 2025 descriptor', t => {
+  verify(t, translate(`
+    export async function read(){
+      let called=false;
+      let registry=new FinalizationRegistry(()=>{called=true});
+      let key={value:7};
+      let ref=new WeakRef(key);
+      registry.register(key,0);
+      key=null;
+      await 0;
+      return called?0:ref.deref().value;
+    }
+    export function descriptor(){
+      let d=Object.getOwnPropertyDescriptor(WeakRef.prototype,'constructor');
+      return d.value===WeakRef && !d.writable && !d.enumerable && d.configurable;
+    }
+  `) + `
+open Leaner.Source.Heap
+#guard observe 5000 (awaitEntry Generated.ts_program "read" []) == .returned (.nat 7)
+#guard observe 5000 (Generated.descriptor []) == .returned (.bool true)
+`);
+});
