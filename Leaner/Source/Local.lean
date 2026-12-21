@@ -5,6 +5,7 @@ import Leaner.Source.StringOps
 import Leaner.Source.ParsePrefix
 import Leaner.Source.Decimal
 import Leaner.Source.Radix
+import Leaner.Source.Uri
 
 /-!
 Strict function bodies with primitive locals only. Expressions have no writes,
@@ -24,6 +25,7 @@ inductive Expr where
   | parseFloat (value : Expr)
   | decimal (op : Decimal.Op) (receiver first : Expr)
   | toRadix (receiver first : Expr)
+  | uriOp (op : Uri.Op) (value : Expr)
   | stringOp (op : StringOp) (receiver first second : Expr)
   | bin (op : BinOp) (left right : Expr)
   /-- Exponentiation restricted to a BigInt literal on the right. -/
@@ -55,6 +57,7 @@ def Expr.eval (env : Env) : Expr → Except Fault Value
     let value ← receiver.eval env
     let arg ← first.eval env
     Radix.apply value arg
+  | .uriOp op value => do Uri.apply op (← value.eval env)
   | .stringOp op receiver first second => do
     let value ← receiver.eval env
     let a ← first.eval env

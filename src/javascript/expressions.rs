@@ -201,6 +201,9 @@ impl Scope<'_> {
             ("", "Boolean") => "boolean",
             ("", "Number") => "number",
             ("", "BigInt") => "bigint",
+            ("", "encodeURI" | "decodeURI" | "encodeURIComponent" | "decodeURIComponent") => {
+                return Ok(format!("(.uriOp .{name} {x})"));
+            }
             ("Number", "isFinite" | "isNaN" | "isInteger" | "isSafeInteger") => name,
             ("", "isNaN" | "isFinite") => {
                 return Ok(format!("(.unary .{name} (.unary .plus {x}))"));

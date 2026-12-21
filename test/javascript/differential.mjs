@@ -191,6 +191,7 @@ def observe (s : Stmt) : String :=
     | ([.threw .rangeError], .done) => "fault RangeError"
     | ([.threw .typeError], .done) => "fault TypeError"
     | ([.threw .syntaxError], .done) => "fault SyntaxError"
+    | ([.threw .uriError], .done) => "fault URIError"
     | _ => "incomplete execution"
 
 def inputs : List (List Value) := [

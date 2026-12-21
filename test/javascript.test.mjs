@@ -163,8 +163,9 @@ async function checkFunctions(t, source, calls) {
     catch (e) {
       if (!(e instanceof Error)) expected = '(.threwValue ' + value(e) + ')';
       else {
-        assert.ok([RangeError, ReferenceError, TypeError, SyntaxError].includes(e.constructor), e);
-        expected = '(.threw .' + e.name[0].toLowerCase() + e.name.slice(1) + ')';
+        assert.ok([RangeError, ReferenceError, TypeError, SyntaxError, URIError].includes(e.constructor), e);
+        const fault = e instanceof URIError ? 'uriError' : e.name[0].toLowerCase() + e.name.slice(1);
+        expected = '(.threw .' + fault + ')';
       }
     }
     code += 'example : result (Generated.«' + f + '» [' + args.map(value) +
@@ -696,5 +697,28 @@ test('binding patterns preserve initialization order, holes, TDZ and Unicode ite
     ['switch (x) { case 1: const [a,b=a]=[7]; default: return b; }', 2],
     ['const [a] = a; return a;'],
     ['const {length: a} = a; return a;'],
+  ]);
+});
+
+test('URI operations preserve reserved escapes, multibyte characters and URIError', async t => {
+  await checkBodies(t, [
+    ['return encodeURI(x);', 'https://a/b:c?x=🦊&y=# a%'],
+    ['return encodeURIComponent(x);', '☃/+?:#'],
+    ['return decodeURI(x);', '%2f%3f%23%2B%3A%41'],
+    ['return decodeURIComponent(x);', '%2f%3f%23%2B%3A%41'],
+    ['return decodeURI(x);', '%F0%9F%9A%80'],
+    ['return decodeURIComponent(x);', '\ud800%00'],
+    ['return decodeURIComponent(x);', '%C0%80'],
+    ['return decodeURI(x);', '%ED%A0%80'],
+    ['return decodeURI(x);', '%F4%90%80%80'],
+    ['return decodeURI(x);', 'broken%9'],
+    ['return encodeURIComponent(x);', '\ud800'],
+    ['return encodeURI(x);', '\udc00'],
+    ['return encodeURI(x, 1n / 0n);', '\ud800'],
+    ['return encodeURI();'],
+    ['return decodeURIComponent(x);', 123n],
+    ['return decodeURI(encodeURI(x));', '🚀;/# \u0000'],
+    ['return decodeURIComponent(encodeURIComponent(x));', '🚀;/# \u0000'],
+    ['try {return decodeURIComponent(x);} catch {return null;}', '%E0%80'],
   ]);
 });
