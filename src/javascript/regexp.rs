@@ -5,18 +5,95 @@
 //! Bound parsing depth, the emitted program and expansion work separately.
 //! Even nested counted repetitions of empty groups must terminate promptly.
 
+mod case;
+
 const MAX_UNITS: usize = 4096;
 const MAX_DEPTH: usize = 64;
 const MAX_CODE: usize = 512;
 const MAX_WORK: usize = 2048;
 
 enum Item {
-    Unit(u16),
-    Range(u16, u16),
+    Unit(u32),
+    Range(u32, u32),
     Set(&'static str, bool),
 }
 
+type Interval = (u32, u32);
+
+fn merge(ranges: &mut Vec<Interval>) {
+    ranges.sort_unstable();
+    ranges.dedup_by(|(lo, hi), (_, prev)| {
+        if *lo <= *prev + 1 {
+            *prev = (*prev).max(*hi);
+            true
+        } else {
+            false
+        }
+    });
+}
+
+// Close a set under *equality* of canonicalizations, so e.g. the range
+// [A-z] still includes punctuation. Folding just the endpoints is unsound.
+fn close_case(ranges: &mut Vec<Interval>, unicode: bool) {
+    if ranges.is_empty() {
+        return;
+    }
+    merge(ranges);
+    let contains = |c| {
+        let i = ranges.partition_point(|&(_, hi)| hi < c);
+        ranges.get(i).is_some_and(|&(lo, _)| lo <= c)
+    };
+    let mut extra = Vec::new();
+    let groups = if unicode { case::UNICODE } else { case::LEGACY };
+    for &(end, stride, group) in groups {
+        if group[0] > ranges.last().unwrap().1 {
+            break;
+        }
+        if group[group.len() - 1] + end < ranges[0].0 {
+            continue;
+        }
+        for n in (0..=end).step_by(stride) {
+            if group.iter().any(|&c| contains(c + n)) {
+                for &c in group {
+                    if !contains(c + n) {
+                        extra.push((c + n, c + n));
+                    }
+                }
+            }
+        }
+    }
+    ranges.extend(extra);
+    merge(ranges);
+}
+
+// In v mode, sets consist of all code points with a given canonical
+// representative. The inverse image of a union, complement or intersection
+// is the corresponding operation on these closed sets. Operations therefore
+// need only sorted, disjoint intervals, even with /iv.
+fn complement(ranges: Vec<Interval>) -> Vec<Interval> {
+    let mut out = Vec::new();
+    let mut next = 0;
+    for (lo, hi) in ranges {
+        if next < lo {
+            out.push((next, lo - 1));
+        }
+        next = hi + 1;
+    }
+    if next <= 0x10ffff {
+        out.push((next, 0x10ffff));
+    }
+    out
+}
+
 impl Item {
+    fn interval((lo, hi): Interval) -> Self {
+        if lo == hi {
+            Self::Unit(lo)
+        } else {
+            Self::Range(lo, hi)
+        }
+    }
+
     fn render(&self) -> String {
         match self {
             Self::Unit(c) => format!("(.unit {c})"),
@@ -34,10 +111,22 @@ enum Expr {
     Repeat(Box<Self>, usize, Option<usize>),
 }
 
-struct Parser<'a> {
-    input: &'a [u16],
+#[derive(Clone, Copy)]
+struct Modifiers {
+    ignore_case: bool,
     multiline: bool,
     dot_all: bool,
+}
+
+struct Parser<'a> {
+    input: &'a [u16],
+    unicode: bool,
+    sets: bool,
+    flags: Modifiers,
+}
+
+fn pair(lead: u16, trail: u16) -> u32 {
+    0x10000 + u32::from(lead - 0xd800) * 1024 + u32::from(trail - 0xdc00)
 }
 
 impl Parser<'_> {
@@ -62,6 +151,18 @@ impl Parser<'_> {
         Some(c)
     }
 
+    fn point(&mut self) -> Option<u32> {
+        let lead = self.unit()?;
+        if self.unicode
+            && (0xd800..0xdc00).contains(&lead)
+            && let Some(&trail @ 0xdc00..=0xdfff) = self.input.first()
+        {
+            self.unit()?;
+            return Some(pair(lead, trail));
+        }
+        Some(u32::from(lead))
+    }
+
     fn hex(&mut self, digits: usize) -> Option<u16> {
         let mut n = 0;
         for _ in 0..digits {
@@ -71,12 +172,79 @@ impl Parser<'_> {
         Some(n)
     }
 
-    fn escape(&mut self) -> Option<Item> {
+    fn unicode_escape(&mut self) -> Option<u32> {
+        if self.unicode && self.eat(b'{') {
+            let mut n = 0;
+            loop {
+                let d = char::from(u8::try_from(self.unit()?).ok()?).to_digit(16)?;
+                n = n * 16 + d;
+                if n > 0x10ffff {
+                    return None;
+                }
+                if self.eat(b'}') {
+                    return Some(n);
+                }
+            }
+        }
+        let lead = self.hex(4)?;
+        // Only consecutive fixed-width escapes form a pair. A braced
+        // surrogate or a raw unit next to an escape remains a separate atom.
+        if self.unicode && (0xd800..0xdc00).contains(&lead) {
+            let rest = self.input;
+            if self.eat(b'\\')
+                && self.eat(b'u')
+                && let Some(trail @ 0xdc00..=0xdfff) = self.hex(4)
+            {
+                return Some(pair(lead, trail));
+            }
+            self.input = rest;
+        }
+        Some(u32::from(lead))
+    }
+
+    fn identity_escape(&self, c: u8, class: bool) -> bool {
+        if !self.unicode {
+            return c.is_ascii_punctuation() || c == b' ';
+        }
+        br"^$\.*+?()[]{}|/".contains(&c)
+            || (class && (c == b'-' || (self.sets && b"&!#%,:;<=>@~`".contains(&c))))
+    }
+
+    fn folded_words(&self) -> bool {
+        self.unicode && self.flags.ignore_case
+    }
+
+    fn consume(&self, neg: bool, mut items: Vec<Item>) -> Expr {
+        if self.flags.ignore_case {
+            let mut ranges = Vec::new();
+            // All nonliteral escapes are already closed in their own mode.
+            items.retain(|item| {
+                ranges.push(match *item {
+                    Item::Unit(c) => (c, c),
+                    Item::Range(lo, hi) => (lo, hi),
+                    Item::Set(..) => return true,
+                });
+                false
+            });
+            close_case(&mut ranges, self.unicode);
+            items.extend(ranges.into_iter().map(Item::interval));
+        }
+        Expr::Consume(neg, items)
+    }
+
+    fn escape(&mut self, class: bool) -> Option<Item> {
         let c = u8::try_from(self.unit()?).ok()?;
         Some(match c {
             b'd' | b'D' => Item::Set("digits", c == b'D'),
             b's' | b'S' => Item::Set("spaces", c == b'S'),
-            b'w' | b'W' => Item::Set("words", c == b'W'),
+            b'w' | b'W' => Item::Set(
+                if self.folded_words() {
+                    "foldedWords"
+                } else {
+                    "words"
+                },
+                c == b'W',
+            ),
             // Outside a class, term() has already consumed word boundaries.
             b'b' => Item::Unit(8),
             b't' => Item::Unit(9),
@@ -85,16 +253,16 @@ impl Parser<'_> {
             b'f' => Item::Unit(12),
             b'r' => Item::Unit(13),
             b'0' if !self.peek().is_some_and(|d| d.is_ascii_digit()) => Item::Unit(0),
-            b'x' => Item::Unit(self.hex(2)?),
-            b'u' => Item::Unit(self.hex(4)?),
+            b'x' => Item::Unit(u32::from(self.hex(2)?)),
+            b'u' => Item::Unit(self.unicode_escape()?),
             b'c' => {
                 let control = u8::try_from(self.unit()?).ok()?;
                 if !control.is_ascii_alphabetic() {
                     return None;
                 }
-                Item::Unit(u16::from(control % 32))
+                Item::Unit(u32::from(control % 32))
             }
-            _ if c.is_ascii_punctuation() || c == b' ' => Item::Unit(u16::from(c)),
+            _ if self.identity_escape(c, class) => Item::Unit(u32::from(c)),
             // No decimal backreferences, legacy octal, named references,
             // property escapes, or ambiguous legacy identity escapes.
             _ => return None,
@@ -103,9 +271,18 @@ impl Parser<'_> {
 
     fn class_item(&mut self) -> Option<Item> {
         if self.eat(b'\\') {
-            self.escape()
+            self.escape(true)
         } else {
-            Some(Item::Unit(self.unit()?))
+            if self.sets
+                && let Some(c) = self.peek()
+                && (b"()[]{}/-|".contains(&c)
+                    || (b"&!#$%*+,.:;<=>?@^`~".contains(&c)
+                        && self.input.get(1) == Some(&u16::from(c))))
+            {
+                // Never read set syntax as an unescaped character.
+                return None;
+            }
+            Some(Item::Unit(self.point()?))
         }
     }
 
@@ -128,7 +305,110 @@ impl Parser<'_> {
                 items.push(left);
             }
         }
-        Some(Expr::Consume(neg, items))
+        Some(self.consume(neg, items))
+    }
+
+    fn set_operator(&self) -> Option<u8> {
+        let c @ (b'&' | b'-') = self.peek()? else {
+            return None;
+        };
+        (self.input.get(1) == Some(&u16::from(c))).then_some(c)
+    }
+
+    // The Boolean result distinguishes bare ranges, permitted in unions
+    // but not as direct operands of intersection or subtraction.
+    fn set_operand(&mut self, depth: usize) -> Option<(Vec<Interval>, bool)> {
+        if self.eat(b'[') {
+            return Some((self.set_class(depth + 1)?, false));
+        }
+        match self.class_item()? {
+            Item::Unit(lo) => {
+                let range = self.set_operator().is_none() && self.eat(b'-');
+                let hi = if range {
+                    let Item::Unit(hi) = self.class_item()? else {
+                        return None;
+                    };
+                    if hi < lo {
+                        return None;
+                    }
+                    hi
+                } else {
+                    lo
+                };
+                let mut values = vec![(lo, hi)];
+                if self.flags.ignore_case {
+                    close_case(&mut values, true);
+                }
+                Some((values, range))
+            }
+            Item::Set(name, neg) => {
+                let mut values = match name {
+                    "digits" => vec![(48, 57)],
+                    "words" | "foldedWords" => vec![(48, 57), (65, 90), (95, 95), (97, 122)],
+                    // WhiteSpace and LineTerminator, as in StringNumeric.isSpace.
+                    "spaces" => vec![
+                        (9, 13),
+                        (0x20, 0x20),
+                        (0xa0, 0xa0),
+                        (0x1680, 0x1680),
+                        (0x2000, 0x200a),
+                        (0x2028, 0x2029),
+                        (0x202f, 0x202f),
+                        (0x205f, 0x205f),
+                        (0x3000, 0x3000),
+                        (0xfeff, 0xfeff),
+                    ],
+                    _ => return None,
+                };
+                if name == "foldedWords" {
+                    close_case(&mut values, true);
+                }
+                Some((if neg { complement(values) } else { values }, false))
+            }
+            Item::Range(..) => None,
+        }
+    }
+
+    fn set_class(&mut self, depth: usize) -> Option<Vec<Interval>> {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
+        let neg = self.eat(b'^');
+        let mut items = Vec::new();
+        if !self.eat(b']') {
+            let (first, range) = self.set_operand(depth)?;
+            if let Some(op) = self.set_operator() {
+                if range {
+                    return None;
+                }
+                // A ∩ B ∩ ... = ¬(¬A ∪ ¬B ∪ ...).
+                // A − B − ... = ¬(¬A ∪ B ∪ ...).
+                items = complement(first);
+                while self.set_operator() == Some(op) {
+                    self.input = &self.input[2..];
+                    if op == b'&' && self.peek() == Some(b'&') {
+                        return None;
+                    }
+                    let (right, range) = self.set_operand(depth)?;
+                    if range {
+                        return None;
+                    }
+                    items.extend(if op == b'&' { complement(right) } else { right });
+                }
+                if !self.eat(b']') {
+                    return None;
+                }
+                merge(&mut items);
+                items = complement(items);
+            } else {
+                items = first;
+                while !self.eat(b']') {
+                    items.extend(self.set_operand(depth)?.0);
+                }
+                merge(&mut items);
+            }
+        }
+        Some(if neg { complement(items) } else { items })
     }
 
     fn count(&mut self) -> Option<usize> {
@@ -173,34 +453,79 @@ impl Parser<'_> {
         Some(Expr::Repeat(Box::new(atom), lo, hi))
     }
 
-    fn term(&mut self, depth: usize) -> Option<Expr> {
-        if self.eat(b'^') {
-            return Some(Expr::Check("start", self.multiline));
-        }
-        if self.eat(b'$') {
-            return Some(Expr::Check("finish", self.multiline));
-        }
-        let atom = if self.eat(b'(') {
-            if depth >= MAX_DEPTH || (self.eat(b'?') && !self.eat(b':')) {
+    // ECMAScript 2025 groups can enable or disable i, m, s locally. The
+    // compiler resolves these modes at each assertion or consuming atom.
+    fn modifiers(&mut self) -> Option<()> {
+        let mut seen = Vec::new();
+        let mut enabled = true;
+        loop {
+            let c = u8::try_from(self.unit()?).ok()?;
+            if c == b':' && (enabled || !seen.is_empty()) {
+                return Some(());
+            }
+            if c == b'-' && enabled {
+                enabled = false;
+                continue;
+            }
+            if seen.contains(&c) {
                 return None;
             }
+            seen.push(c);
+            match c {
+                b'i' => self.flags.ignore_case = enabled,
+                b'm' => self.flags.multiline = enabled,
+                b's' => self.flags.dot_all = enabled,
+                _ => return None,
+            }
+        }
+    }
+
+    fn term(&mut self, depth: usize) -> Option<Expr> {
+        if self.eat(b'^') {
+            return Some(Expr::Check("start", self.flags.multiline));
+        }
+        if self.eat(b'$') {
+            return Some(Expr::Check("finish", self.flags.multiline));
+        }
+        let atom = if self.eat(b'(') {
+            if depth >= MAX_DEPTH {
+                return None;
+            }
+            let outer = self.flags;
+            if self.eat(b'?') {
+                self.modifiers()?;
+            }
             let inner = self.disjunction(depth + 1)?;
+            self.flags = outer;
             if !self.eat(b')') {
                 return None;
             }
             inner
         } else if self.eat(b'[') {
-            self.class()?
+            if self.sets {
+                let items = self
+                    .set_class(depth)?
+                    .into_iter()
+                    .map(Item::interval)
+                    .collect();
+                Expr::Consume(false, items)
+            } else {
+                self.class()?
+            }
         } else if self.eat(b'.') {
-            Expr::Consume(false, vec![Item::Set("dot", self.dot_all)])
+            Expr::Consume(false, vec![Item::Set("dot", self.flags.dot_all)])
         } else if self.eat(b'\\') {
-            if self.eat(b'b') {
-                return Some(Expr::Check("boundary", false));
+            if let Some(c @ (b'b' | b'B')) = self.peek() {
+                self.unit()?;
+                let kind = if self.folded_words() {
+                    "foldedBoundary"
+                } else {
+                    "boundary"
+                };
+                return Some(Expr::Check(kind, c == b'B'));
             }
-            if self.eat(b'B') {
-                return Some(Expr::Check("boundary", true));
-            }
-            Expr::Consume(false, vec![self.escape()?])
+            let item = self.escape(false)?;
+            self.consume(false, vec![item])
         } else {
             if matches!(
                 self.peek(),
@@ -208,7 +533,8 @@ impl Parser<'_> {
             ) {
                 return None;
             }
-            Expr::Consume(false, vec![Item::Unit(self.unit()?)])
+            let c = self.point()?;
+            self.consume(false, vec![Item::Unit(c)])
         };
         self.quantified(atom)
     }
@@ -300,22 +626,32 @@ impl Program {
 }
 
 /// Fresh literals start at index zero. Neither global search nor capture
-/// indices affect this single test. Reject all other unmodeled flags.
+/// indices affect this single test. Sticky mode requires an absolute
+/// start assertion even when multiline anchors are enabled.
 pub(super) fn compile(pattern: &[u16], flags: &str) -> Option<String> {
-    if pattern.len() > MAX_UNITS
+    let sets = flags.contains('v');
+    let unicode = flags.contains('u') || sets;
+    if (sets && flags.contains('u'))
+        || pattern.len() > MAX_UNITS
         || pattern
             .iter()
             .any(|c| matches!(*c, 10 | 13 | 0x2028 | 0x2029))
-        || flags.bytes().enumerate().any(|(i, c)| {
-            !matches!(c, b'd' | b'g' | b'm' | b's') || flags.as_bytes()[..i].contains(&c)
-        })
+        || flags
+            .bytes()
+            .enumerate()
+            .any(|(i, c)| !b"dgimsuvy".contains(&c) || flags.as_bytes()[..i].contains(&c))
     {
         return None;
     }
     let mut parser = Parser {
         input: pattern,
-        multiline: flags.contains('m'),
-        dot_all: flags.contains('s'),
+        unicode,
+        sets,
+        flags: Modifiers {
+            ignore_case: flags.contains('i'),
+            multiline: flags.contains('m'),
+            dot_all: flags.contains('s'),
+        },
     };
     let expr = parser.disjunction(0)?;
     if !parser.input.is_empty() {
@@ -325,10 +661,14 @@ pub(super) fn compile(pattern: &[u16], flags: &str) -> Option<String> {
         code: vec![".accept".to_owned()],
         remaining: MAX_WORK,
     };
-    let start = program.emit(&expr, 0)?;
+    let mut start = program.emit(&expr, 0)?;
+    if flags.contains('y') {
+        start = program.push(format!("(.check (.start false) {start})"))?;
+    }
     let code = program.code.join(", ");
+    let mode = if unicode { "codePoints" } else { "mk" };
     Some(format!(
-        "(_root_.Leaner.Source.Regexp.Pattern.mk {start} #[{code}])"
+        "(_root_.Leaner.Source.Regexp.Pattern.{mode} {start} #[{code}])"
     ))
 }
 
@@ -374,8 +714,126 @@ mod tests {
     }
 
     #[test]
+    fn unicode_points_and_sticky_start() {
+        for flags in ["u", "v", "dgimsuy", "dgimsvy"] {
+            let rocket = lower("🚀+", flags).unwrap();
+            assert!(rocket.contains("(.literal 128640 "));
+            assert_eq!(lower(r"\uD83D\uDE80+", flags), Some(rocket.clone()));
+            assert_eq!(lower(r"\u{0001f680}+", flags), Some(rocket.clone()));
+            assert_ne!(lower(r"\u{d83d}\u{de80}+", flags), Some(rocket));
+            assert_eq!(compile(&[0xd800], flags), lower(r"\ud800", flags));
+            assert_eq!(
+                lower("[😀-🚀]", flags),
+                lower(r"[\u{1f600}-\ud83d\ude80]", flags)
+            );
+        }
+        // Sticky mode cannot restart after a line terminator.
+        assert_eq!(lower("x", "myg"), lower("^x", ""));
+        assert_ne!(lower("x", "myg"), lower("^x", "m"));
+        assert_ne!(lower("x|y", "y"), lower("^x|y", ""));
+    }
+
+    #[test]
+    fn simple_and_legacy_case_equivalence() {
+        assert_eq!(lower("[a-z]", "i"), lower("[A-Za-z]", ""));
+        assert_eq!(lower("[a-z]", "iu"), lower("[A-Za-zſK]", "u"));
+        assert_eq!(lower("[A-z]", "i"), lower("[A-z]", ""));
+        assert_eq!(lower("ß", "i"), lower("ß", ""));
+        assert_eq!(lower("ß", "iu"), lower("[ßẞ]", "u"));
+        assert_eq!(lower("ς", "i"), lower("Σ", "i"));
+        assert_eq!(lower("𐐀", "iu"), lower("𐐨", "iu"));
+        assert_ne!(lower("𐐀", "i"), lower("𐐨", "i"));
+        assert_eq!(lower("(?i:ab)z", ""), lower("[Aa][Bb]z", ""));
+        assert_eq!(lower("(?i:(?-i:ab)z)", ""), lower("ab[Zz]", ""));
+        assert_eq!(lower("(?s-m:^.$)", "m"), lower("^.$", "s"));
+        let word = lower(r"\b\W(?-i:\B\w)", "iu").unwrap();
+        for item in [
+            "foldedBoundary false",
+            "foldedWords true",
+            "boundary true",
+            "words false",
+        ] {
+            assert!(word.contains(item), "{item}");
+        }
+    }
+
+    #[test]
+    fn every_mapped_literal_expands_to_its_entire_group() {
+        for (unicode, spans) in [(false, case::LEGACY), (true, case::UNICODE)] {
+            for &(end, stride, group) in spans {
+                for n in (0..=end).step_by(stride) {
+                    let expected = group.iter().map(|&c| c + n).collect::<Vec<_>>();
+                    for &c in &expected {
+                        let mut ranges = vec![(c, c)];
+                        close_case(&mut ranges, unicode);
+                        let expanded = ranges.into_iter().flat_map(|(a, b)| a..=b);
+                        assert_eq!(expanded.collect::<Vec<_>>(), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unicode_set_algebra_folds_before_negating() {
+        // ECMA-262 §22.2.2.9 folds each ClassSetOperand, including a
+        // bare character to the left of the operator. See regexp.mjs
+        // for a difference with Node 22.16.0 on these two spellings.
+        assert_eq!(lower("[a--x]", "iv"), lower("[[a]--x]", "iv"));
+        assert_eq!(lower("[a&&A]", "iv"), lower("[[a]&&A]", "iv"));
+        assert_eq!(lower("[[a-z]&&[k]]", "iv"), lower("[KkK]", "v"));
+        assert_eq!(lower("[[a-z]--[A-Z]]", "iv"), lower("[]", "v"));
+        assert_eq!(lower("[[a-z]--[k]]", "iv"), lower("[[a-z]&&[^k]]", "iv"));
+        assert_eq!(lower(r"[\w&&\W]", "iv"), lower("[]", "v"));
+        assert_eq!(lower(r"[\w--[A-Z]--\d]", "iv"), lower("_", "v"));
+        assert_eq!(lower(r"[\s\D\d]", "v"), lower("[^]", "v"));
+        assert_eq!(lower(r"[[\D]&&[^\S]]", "v"), lower(r"[\s]", "v"));
+        assert_eq!(lower(r"[\-\&]", "v"), lower(r"[&\-]", "v"));
+        assert_eq!(lower("[[a-c]d[eg]]", "v"), lower("[a-eg]", "v"));
+    }
+
+    #[test]
+    fn malformed_unicode_and_unsupported_properties() {
+        for flags in ["u", "v"] {
+            for pat in [
+                r"\u{}",
+                r"\u{110000}",
+                r"\u{000fffffff}",
+                r"\u{1z}",
+                r"\u{12",
+                r"\p{Letter}",
+                r"\P{Script=Greek}",
+                r"\-",
+                r"\!",
+                r"\ ",
+            ] {
+                assert_eq!(lower(pat, flags), None, "{pat}/{flags}");
+            }
+        }
+        for pat in [
+            r"[\q{ab|c}]",
+            "[a--b&&c]",
+            "[a&&&b]",
+            "[a-z&&b]",
+            "[a--b-z]",
+            "[ab&&b]",
+            "[ab--a]",
+            "[a--bc]",
+            "[a--]",
+            "[a-]",
+            "[()]",
+            "[!!]",
+            "[[]",
+        ] {
+            assert_eq!(lower(pat, "v"), None, "{pat}/v");
+        }
+        assert!(lower("[a&&b]", "u").is_some());
+        assert!(lower(r"[\-]", "u").is_some());
+    }
+
+    #[test]
     fn reject_unsupported_and_malformed_patterns() {
-        for flags in ["i", "u", "v", "y", "dd", "sgmgs", "g!", "σ"] {
+        for flags in ["uv", "vu", "ii", "yy", "dd", "sgmgs", "g!", "σ"] {
             assert_eq!(lower("x", flags), None, "{flags}");
         }
         for pat in [
@@ -386,7 +844,10 @@ mod tests {
             "(?!a)",
             "(?<=a)",
             "(?<!a)",
-            "(?i:a)",
+            "(?i-i:a)",
+            "(?mm:a)",
+            "(?-:a)",
+            "(?u:a)",
             r"\p{L}",
             r"\007",
             r"\8",
@@ -428,5 +889,12 @@ mod tests {
         assert_eq!(lower("a{999999999999999999999999}", ""), None);
         assert_eq!(lower("((a{0}){500}){500}", ""), None);
         assert_eq!(lower("([a-z]{100}){100}", ""), None);
+        let deep = format!(
+            "{}a{}",
+            "[".repeat(MAX_DEPTH + 1),
+            "]".repeat(MAX_DEPTH + 1)
+        );
+        assert_eq!(lower(&deep, "v"), None);
+        assert_eq!(lower(r"[\s\w]{400}", "iv"), None);
     }
 }
