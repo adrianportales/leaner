@@ -383,13 +383,8 @@ theorem map_get_after_set {c : Context} {id : Nat} {t : Table}
       run "Map.prototype.get" r [query] none) c =
       .ok (if query.sameValueZero k then v else t.get query)
         { c with world := c.world.update id (.collection "Map" (t.set k v)) } := by
-  have bound : id < c.world.slots.size := by
-    by_cases hlt : id < c.world.slots.size
-    · exact hlt
-    · simp [World.slot, Array.getElem?_eq_none (Nat.le_of_not_lt hlt)] at h
   let next := Slot.collection "Map" (t.set k v)
-  have updated : (c.world.update id next).slot id = some next := by
-    simp [World.slot, World.update, Array.setIfInBounds, bound]
+  have updated := World.update_here h next
   rw [bind_ok (map_set h k v)]
   rw [map_get (c := { c with world := c.world.update id next }) updated]
   rw [Table.get_set]
@@ -422,9 +417,9 @@ private inductive Replies : Progress Val → List (Request × Reply × Context) 
 private def sample (t : Table) : Context := {
   program := { code := #[], exports := [] }
   world := {
-    slots := #[some (.collection "Set" t), none, some (.function (.native "has")),
+    slots := HeapArray.ofArray #[some (.collection "Set" t), none, some (.function (.native "has")),
       some (.function (.native "keys")), none, some (.function (.native "next")), none, none, none]
-    store.objects := #[{}, {}, {}, {}, {}, {}, {}, {}, {}] } }
+    store.objects := HeapArray.ofArray #[{}, {}, {}, {}, {}, {}, {}, {}, {}] } }
 
 private def expected (t : Table) (ctx : Context) : Progress Val :=
   let (w, id) := ctx.world.alloc {} (some (.collection "Set" t))

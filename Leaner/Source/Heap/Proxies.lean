@@ -271,9 +271,7 @@ theorem revoke_once {id proxy : Nat} {refs : Option (Nat × Nat)} {a b : Bool} {
     rintro rfl
     simp [h] at p
   have preserved : (c.world.update id (.revoker none)).slot proxy = some (.proxy refs a b) := by
-    rw [← p]
-    simp only [World.slot, World.update, Array.setIfInBounds]
-    split <;> simp [diff, Ne.symm diff]
+    rw [World.update_other c.world diff, p]
   unfold invoke
   simp only [requireObject, getSlot, world, Bind.bind, Pure.pure, instMonadEval, Progress.bind, h]
   change revoke id (some proxy) c = _
@@ -381,8 +379,9 @@ even under a bound constructor. An explicit object skips the fallback. -/
 private def revokedBound : Context := {
   program := { code := #[], exports := [] }
   world := {
-    slots := #[some (.proxy none true true), some (.function (.bound (.obj 0) .undefined [] true))]
-    store.objects := #[{}, {}] } }
+    slots := HeapArray.ofArray #[some (.proxy none true true),
+      some (.function (.bound (.obj 0) .undefined [] true))]
+    store.objects := HeapArray.ofArray #[{}, {}] } }
 
 example (c : Context) (fallback : String) :
     ∃ k, constructorProto (.obj 1) fallback c =

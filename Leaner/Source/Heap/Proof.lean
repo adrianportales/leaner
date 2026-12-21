@@ -1,4 +1,8 @@
-import Lean.Elab.Tactic
+import Lean.Elab.Tactic.Basic
+import Lean.Meta.Tactic.AuxLemma
+import Lean.Meta.Tactic.Cleanup
+import Lean.Meta.Tactic.Revert
+import Lean.Util.CollectLevelParams
 import Leaner.Source.Heap
 
 /-!

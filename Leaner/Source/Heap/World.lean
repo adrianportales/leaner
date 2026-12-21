@@ -157,7 +157,7 @@ structure World where
   host : Host := {}
   store : Store := {}
   cells : Cells := {}
-  slots : Array (Option Slot) := #[]
+  slots : HeapArray (Option Slot) := HeapArray.ofArray #[]
   symbols : Array SymbolInfo := #[]
   wellKnown : List (String × Nat) := []
   intrinsics : List (String × Nat) := []
@@ -213,12 +213,23 @@ def typeName (w : World) : Val → String
 theorem alloc_slot (w : World) (o : Object) (s : Option Slot)
     (h : w.store.objects.size = w.slots.size) :
     (w.alloc o s).1.slot (w.alloc o s).2 = s := by
-  simp [alloc, Store.alloc, slot, h]
+  simp only [alloc, Store.alloc, slot, h, HeapArray.getElem?_push_size]
+  rfl
 
 theorem alloc_preserves (w : World) (o : Object) (s : Option Slot)
     (h : w.store.objects.size = w.slots.size) :
     (w.alloc o s).1.store.objects.size = (w.alloc o s).1.slots.size := by
   simp [alloc, Store.alloc, h]
+
+theorem update_here {w : World} {id : Nat} {old : Slot}
+    (present : w.slot id = some old) (s : Slot) : (w.update id s).slot id = some s := by
+  have bound : id < w.slots.size :=
+    HeapArray.lt_of_present (Option.join_eq_some.mp present)
+  simp [slot, update, Array.getElem?_setIfInBounds, bound]
+
+theorem update_other (w : World) {id other : Nat} (different : id ≠ other) (s : Slot) :
+    (w.update id s).slot other = w.slot other := by
+  simp [slot, update, Array.getElem?_setIfInBounds, different]
 
 end World
 
