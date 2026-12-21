@@ -3,8 +3,8 @@
 use super::{OutputKind, ProjectBuild, ProjectSnapshot};
 use crate::evidence::codec::hash;
 use crate::{
-    CompileOptions, Diagnostic, JavaScriptBundle, Rejection, compile_javascript_modules,
-    diagnostics,
+    CompileOptions, Diagnostic, JavaScriptBundle, Rejection, compile_javascript_heap_modules,
+    compile_javascript_modules, diagnostics,
 };
 use serde::Serialize;
 
@@ -31,6 +31,29 @@ impl ProjectBuild {
         snapshot: &ProjectSnapshot,
         options: &CompileOptions,
     ) -> Result<LinkedProject, Vec<Diagnostic>> {
+        self.translate_with(snapshot, options, compile_javascript_modules)
+    }
+
+    /// Translate checked JavaScript writes into the reference-aware Lean
+    /// machine with live imports, module namespaces and mutable objects.
+    pub fn translate_javascript_heap(
+        &self,
+        snapshot: &ProjectSnapshot,
+        options: &CompileOptions,
+    ) -> Result<LinkedProject, Vec<Diagnostic>> {
+        self.translate_with(snapshot, options, compile_javascript_heap_modules)
+    }
+
+    fn translate_with(
+        &self,
+        snapshot: &ProjectSnapshot,
+        options: &CompileOptions,
+        compile: impl FnOnce(
+            &str,
+            &[(&str, &str)],
+            &CompileOptions,
+        ) -> Result<JavaScriptBundle, Vec<Diagnostic>>,
+    ) -> Result<LinkedProject, Vec<Diagnostic>> {
         let entry = &snapshot.payload().entry;
         let problem =
             |message| diagnostics(entry, "", vec![Rejection::at_start("JS_PROJECT", message)]);
@@ -56,7 +79,7 @@ impl ProjectBuild {
             files.push((write.path.as_str(), source));
         }
         let start = start.ok_or_else(|| problem("Entry has no JavaScript write.".into()))?;
-        let executable = compile_javascript_modules(start, &files, options)?;
+        let executable = compile(start, &files, options)?;
         Ok(LinkedProject {
             snapshot: snapshot.request_digest().into(),
             request: self.request.clone(),

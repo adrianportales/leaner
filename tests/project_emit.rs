@@ -74,6 +74,14 @@ fn project_driver_matches_frozen_writes_after_the_checkout_disappears() {
             assert_eq!(actual.digest, expected["sha256"]);
             assert_eq!(actual.bytes, expected["text"].as_str().unwrap().as_bytes());
         }
+        // Even preserved const enums here are inlined at the use site.
+        // The extra dependency write is outside the runtime closure.
+        let heap = build
+            .translate_javascript_heap(&snapshot, &Default::default())
+            .unwrap();
+        assert_eq!(heap.executable.modules.len(), 1);
+        assert!(heap.executable.requests.is_empty());
+        assert!(!heap.executable.code.contains("export var Flag"));
         requests.push(build.request);
     }
     assert_ne!(requests[0], requests[1]);
@@ -117,6 +125,15 @@ fn linked_project_uses_real_javascript_requests_and_binds_all_evidence() {
     let linked = build.translate_javascript(&first, &options).unwrap();
     let edited = second.translate_javascript(&changed, &options).unwrap();
     let executable = &linked.executable;
+    let heap = build.translate_javascript_heap(&first, &options).unwrap();
+    assert_eq!(heap.snapshot, linked.snapshot);
+    assert_eq!(heap.request, linked.request);
+    assert_eq!(heap.facts_digest, linked.facts_digest);
+    assert_eq!(heap.bundle_digest, linked.bundle_digest);
+    assert_ne!(heap.lean_digest, linked.lean_digest);
+    assert_eq!(heap.executable.modules, executable.modules);
+    assert_eq!(heap.executable.requests, executable.requests);
+    assert!(heap.executable.code.contains("Leaner.Source.Heap"));
     assert_eq!(executable.modules.len(), 2);
     assert_eq!(executable.modules[0].path, "dist/main.js");
     assert_eq!(executable.requests[0].resolved, "dist/dep.js");
@@ -151,6 +168,13 @@ fn linked_project_uses_real_javascript_requests_and_binds_all_evidence() {
         .bytes
         .push(b' ');
     assert_eq!(
+        build
+            .translate_javascript_heap(&first, &options)
+            .unwrap_err()[0]
+            .code,
+        "JS_PROJECT"
+    );
+    assert_eq!(
         build.translate_javascript(&first, &options).unwrap_err()[0].code,
         "JS_PROJECT"
     );
@@ -172,6 +196,11 @@ fn project_type_only_edges_do_not_become_runtime_imports() {
     assert!(linked.executable.requests.is_empty());
     assert_eq!(linked.executable.modules.len(), 1);
     assert!(!linked.executable.code.contains("unused"));
+    let heap = build
+        .translate_javascript_heap(&snapshot, &Default::default())
+        .unwrap();
+    assert!(heap.executable.requests.is_empty());
+    assert!(!heap.executable.code.contains("unused"));
     let unchecked = compiler.check(&snapshot, EmitMode::Unchecked).unwrap();
     let error = unchecked
         .translate_javascript(&snapshot, &Default::default())
