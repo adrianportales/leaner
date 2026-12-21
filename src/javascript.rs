@@ -165,6 +165,15 @@ impl<'a> Scope<'a> {
                     self.hoist(child, bindings)?;
                 }
             }
+            "TryStatement" => {
+                self.hoist(s.get("block"), bindings)?;
+                if let Some(catch) = s.child("handler") {
+                    self.hoist(catch.get("body"), bindings)?;
+                }
+                if let Some(cleanup) = s.child("finalizer") {
+                    self.hoist(cleanup, bindings)?;
+                }
+            }
             "IfStatement" => {
                 self.hoist(s.get("consequent"), bindings)?;
                 if let Some(other) = s.child("alternate") {
@@ -264,6 +273,23 @@ impl<'a> Scope<'a> {
                 self.branch(s.get("body"))?,
                 self.expr(s.get("test"))?
             ),
+            "ThrowStatement" => format!("(.throwValue {})", self.expr(s.get("argument"))?),
+            "TryStatement" => {
+                let mut body = self.block(s.get("block"))?;
+                if let Some(catch) = s.child("handler") {
+                    if catch.has("param") {
+                        return Err(catch.reject(
+                            "JS_UNSUPPORTED",
+                            "Use a catch clause without a binding. Error objects are not modeled.",
+                        ));
+                    }
+                    body = format!("(.tryCatch {body} {})", self.block(catch.get("body"))?);
+                }
+                if let Some(cleanup) = s.child("finalizer") {
+                    body = format!("(.tryFinally {body} {})", self.block(cleanup)?);
+                }
+                body
+            }
             "ForStatement" => self.for_loop(s)?,
             "ContinueStatement" if !s.has("label") => ".continueLoop".into(),
             "BreakStatement" if !s.has("label") => ".breakLoop".into(),
@@ -272,50 +298,31 @@ impl<'a> Scope<'a> {
     }
 
     fn for_loop(&mut self, s: Node<'a>) -> Result<String> {
-        let init = s.child("init");
-        if !s.has("update") {
-            // Without closures no binding identity escapes to a later iteration.
-            let base = self.locals.len();
-            let prefix = match init {
-                None => ".skip".into(),
-                Some(d) if d.kind() == "VariableDeclaration" => {
+        // The update has a distinct continuation: continue must reach it, while
+        // a break or return bypasses it. No cell identity escapes this fragment.
+        let base = self.locals.len();
+        let init = match s.child("init") {
+            None => ".skip".into(),
+            Some(d) if d.kind() == "VariableDeclaration" => {
+                if d.declaration_kind() != "var" {
                     for v in d.list("declarations") {
                         self.locals.push(v.get("id").identifier()?);
                     }
-                    self.stmt(d)?
                 }
-                Some(e) => self.effect(e)?,
-            };
-            let guard = self.guard(s)?;
-            let body = self.branch(s.get("body"))?;
-            self.locals.truncate(base);
-            return Ok(format!(
-                "(.block (.seq {prefix} (.whileDo {guard} {body})))"
-            ));
-        }
-        let Some(d) =
-            init.filter(|n| n.kind() == "VariableDeclaration" && n.declaration_kind() == "let")
-        else {
-            return Err(unsupported(s));
+                self.stmt(d)?
+            }
+            Some(e) => self.effect(e)?,
         };
-        let decls = d.list("declarations");
-        let [v] = decls.as_slice() else {
-            return Err(unsupported(d));
-        };
-        let name = v.get("id").identifier()?;
-        self.locals.push(name);
-        let initial = v.child("init").map(|e| self.expr(e)).transpose()?;
         let guard = self.guard(s)?;
-        let update = s.get("update");
-        let (target, value) = self.assignment(update)?;
-        if target != name {
-            return Err(unsupported(update));
-        }
         let body = self.branch(s.get("body"))?;
-        self.locals.pop();
+        let update = s
+            .child("update")
+            .map(|e| self.effect(e))
+            .transpose()?
+            .unwrap_or_else(|| ".skip".into());
+        self.locals.truncate(base);
         Ok(format!(
-            "(.forLet \"{name}\" {} {guard} {value} {body})",
-            initial.as_deref().unwrap_or(UNDEFINED)
+            "(.block (.seq {init} (.forLoop {guard} {body} {update})))"
         ))
     }
 
@@ -328,6 +335,20 @@ impl<'a> Scope<'a> {
 
     fn effect(&self, e: Node<'a>) -> Result<String> {
         match e.kind() {
+            "AssignmentExpression" if matches!(e.operator(), "&&=" | "||=" | "??=") => {
+                let target = e.get("left");
+                let name = target.identifier()?;
+                if !self.locals.contains(&name) {
+                    return Err(unsupported(target));
+                }
+                let guard = format!("(.read \"{name}\")");
+                let assign = format!("(.assign \"{name}\" {})", self.expr(e.get("right"))?);
+                Ok(match e.operator() {
+                    "&&=" => format!("(.branch {guard} {assign} .skip)"),
+                    "||=" => format!("(.branch {guard} .skip {assign})"),
+                    _ => format!("(.branch (.bin .eq {guard} (.lit .null)) {assign} .skip)"),
+                })
+            }
             "AssignmentExpression" | "UpdateExpression" => {
                 let (name, value) = self.assignment(e)?;
                 Ok(format!("(.assign \"{name}\" {value})"))
@@ -338,8 +359,7 @@ impl<'a> Scope<'a> {
                     .map(|x| self.effect(x))
                     .collect::<Result<Vec<_>>>()?,
             )),
-            // A discarded expression can still throw. Use a fresh, inaccessible binding.
-            _ => Ok(format!("(.block (.declare \"\" false {}))", self.expr(e)?)),
+            _ => Ok(format!("(.evaluate {})", self.expr(e)?)),
         }
     }
 

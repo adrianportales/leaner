@@ -92,6 +92,18 @@ test('generated strict functions match Node returns, faults and binding rules', 
     ['return "value:" + x;', -0],
     ['return `item=${x} (${typeof x})`;', -10000000000000000001n],
     ['let undefined = x; return undefined;', 123n],
+    ['const a = true; a ||= 1n / 0n; return a;'],
+    ['let a = null; a ??= 3; a &&= x; return a;', false],
+    ['try { return x / 0n; } catch { return 17n; }', 4n],
+    ['try { throw x; } finally { return 1; }', 'lost'],
+    ['try { return 0n; } finally { throw x; }', 'fail'],
+    ['try { throw 0; } catch { var y = 1n; } finally { y += 2n; } return y;'],
+    ['try { return 1; } finally { x++; }', 0],
+    ['let seen = 0; for (var i = 0; i < 4; i++) { try { continue; } finally { ++seen; } } return seen;'],
+    ['let i, n = 0; for (i = 0; i < 5; ++i, n += i) { if (i === 2) break; } return n;'],
+    ['let n = 0; for (let i = 0, j = 3; i < j; ++i, --j) n += j; return n;'],
+    ['for (;;) { try { return 42; } finally { break; } } return -1;'],
+    ['try { 1n / 0n; } catch { throw null; }'],
   ];
   const source = fixtures.map(([body], i) => 'export function f' + i + '(x) {' + body + '}').join('\n');
   const module = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
@@ -101,8 +113,11 @@ test('generated strict functions match Node returns, faults and binding rules', 
     let expected;
     try { expected = returned(module[f](...args)); }
     catch (e) {
-      assert.ok([RangeError, ReferenceError, TypeError, SyntaxError].includes(e.constructor), e);
-      expected = '(.threw .' + e.name[0].toLowerCase() + e.name.slice(1) + ')';
+      if (!(e instanceof Error)) expected = '(.threwValue ' + value(e) + ')';
+      else {
+        assert.ok([RangeError, ReferenceError, TypeError, SyntaxError].includes(e.constructor), e);
+        expected = '(.threw .' + e.name[0].toLowerCase() + e.name.slice(1) + ')';
+      }
     }
     code += 'example : result (Generated.' + f + ' [' + args.map(value) +
       ']) 200 = some ' + expected + ' := by decide +kernel\n';
