@@ -373,3 +373,20 @@ test('UTF-16 methods, code point iteration and argument order match Node', async
     ['for (const x of x) { return x; }', 'abc'],
   ]);
 });
+
+test('labels direct loop updates and survive switch, catch and finally', async t => {
+  await checkBodies(t, [
+    ['outer: { x++; break outer; x++; } return x;', 1],
+    ['outer: { try { return 1; } finally { break outer; } } return x;', 3],
+    ['outer: if (x) { inner: { break outer; } return 4; } return 5;', true],
+    ['outer: while (x) { for (;;) { x--; continue outer; } } return x;', 3],
+    ['a: b: for (let i = 0; i < 3; ++i) { x++; if (i) continue a; continue b; } return x;', 1],
+    ['a: for (let i = 0; i < 3; i++) { try { break a; } finally { ++x; continue a; } } return x;', 1],
+    ['a: for (let i = 0; i < 3; ++i) { for (;;) { switch (i) { case 1: break a; default: x++; continue a; } } } return x;', 2],
+    ['a: do { if (x < 0) break a; continue a; } while (x--); return x;', 3],
+    ['a: for (const n of [1,2,3]) { if (n === 2) continue a; x += n; } return x;', 4],
+    ['a: for (const n of "xyz") { if (n === "y") break a; x += n; } return x;', ''],
+    ['a: for (;;) { try { throw 1; } catch { break a; } finally { x++; } } return x;', 7],
+    ['a: { break a; var z = 1; } return z;'],
+  ]);
+});

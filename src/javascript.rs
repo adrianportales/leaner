@@ -38,6 +38,15 @@ fn sequence(parts: &[String]) -> String {
     }
 }
 
+// A labelled continue targets the actual loop, inside synthetic scopes for
+// initialization or effectful guards. Keep chained aliases adjacent.
+fn labelled(labels: &[&str], mut body: String) -> String {
+    for name in labels.iter().rev() {
+        body = format!("(.label \"{name}\" {body})");
+    }
+    body
+}
+
 struct Function<'a> {
     binding: Option<&'a str>,
     node: Node<'a>,
@@ -277,6 +286,7 @@ impl<'a> Scope<'a> {
                     self.hoist(other, bindings)?;
                 }
             }
+            "LabeledStatement" => self.hoist(s.get("body"), bindings)?,
             "ForOfStatement" => {
                 self.hoist(s.get("left"), bindings)?;
                 self.hoist(s.get("body"), bindings)?;
@@ -320,7 +330,20 @@ impl<'a> Scope<'a> {
         }
     }
 
-    fn stmt(&mut self, s: Node<'a>) -> Result<String> {
+    fn stmt(&mut self, mut s: Node<'a>) -> Result<String> {
+        let mut labels = Vec::new();
+        while s.kind() == "LabeledStatement" {
+            labels.push(s.get("label").identifier()?);
+            s = s.get("body");
+        }
+        match s.kind() {
+            "WhileStatement" | "DoWhileStatement" => {
+                return self.loop_body(s, ".skip".into(), &labels);
+            }
+            "ForStatement" => return self.for_loop(s, &labels),
+            "ForOfStatement" => return self.for_of(s, &labels),
+            _ => {}
+        }
         let mut steps = Vec::new();
         let stmt = match s.kind() {
             "EmptyStatement" | "Directive" => ".skip".into(),
@@ -367,7 +390,6 @@ impl<'a> Scope<'a> {
                     .as_deref()
                     .unwrap_or(".skip")
             ),
-            "WhileStatement" | "DoWhileStatement" => self.loop_body(s, ".skip".into())?,
             "ThrowStatement" => format!(
                 "(.throwValue {})",
                 self.expr(s.get("argument"), &mut steps)?
@@ -389,17 +411,25 @@ impl<'a> Scope<'a> {
                 body
             }
             "SwitchStatement" => self.switch(s)?,
-            "ForStatement" => self.for_loop(s)?,
-            "ForOfStatement" => self.for_of(s)?,
-            "ContinueStatement" if !s.has("label") => ".continueLoop".into(),
-            "BreakStatement" if !s.has("label") => ".breakLoop".into(),
+            "ContinueStatement" | "BreakStatement" => {
+                let op = if s.kind() == "ContinueStatement" {
+                    "continue"
+                } else {
+                    "break"
+                };
+                if let Some(label) = s.child("label") {
+                    format!("(.{op}To \"{}\")", label.identifier()?)
+                } else {
+                    format!(".{op}Loop")
+                }
+            }
             _ => return Err(unsupported(s)),
         };
         steps.push(stmt);
-        Ok(sequence(&steps))
+        Ok(labelled(&labels, sequence(&steps)))
     }
 
-    fn for_loop(&mut self, s: Node<'a>) -> Result<String> {
+    fn for_loop(&mut self, s: Node<'a>, labels: &[&str]) -> Result<String> {
         // The update has a distinct continuation: continue must reach it, while
         // a break or return bypasses it. No cell identity escapes this fragment.
         let base = self.locals.len();
@@ -420,12 +450,12 @@ impl<'a> Scope<'a> {
             .map(|e| self.effect(e))
             .transpose()?
             .unwrap_or_else(|| ".skip".into());
-        let body = self.loop_body(s, update)?;
+        let body = self.loop_body(s, update, labels)?;
         self.truncate(base);
         Ok(format!("(.block (.seq {init} {body}))"))
     }
 
-    fn loop_body(&mut self, s: Node<'a>, update: String) -> Result<String> {
+    fn loop_body(&mut self, s: Node<'a>, update: String, labels: &[&str]) -> Result<String> {
         let body = self.branch(s.get("body"))?;
         let mut steps = Vec::new();
         let guard = s
@@ -434,23 +464,32 @@ impl<'a> Scope<'a> {
             .transpose()?
             .unwrap_or_else(|| TRUE.into());
         if steps.is_empty() {
-            return Ok(match s.kind() {
-                "WhileStatement" => format!("(.whileDo {guard} {body})"),
-                "DoWhileStatement" => format!("(.doWhile {body} {guard})"),
-                _ => format!("(.forLoop {guard} {body} {update})"),
-            });
+            return Ok(labelled(
+                labels,
+                match s.kind() {
+                    "WhileStatement" => format!("(.whileDo {guard} {body})"),
+                    "DoWhileStatement" => format!("(.doWhile {body} {guard})"),
+                    _ => format!("(.forLoop {guard} {body} {update})"),
+                },
+            ));
         }
         // Effectful guards must run on every test, including after continue.
         if s.kind() == "DoWhileStatement" {
             let flag = self.temp();
             steps.push(format!("(.assign \"{flag}\" {guard})"));
+            let inner = labelled(
+                labels,
+                format!("(.forLoop (.read \"{flag}\") {body} {})", sequence(&steps)),
+            );
             Ok(format!(
-                "(.block (.seq (.declare \"{flag}\" true {TRUE}) (.forLoop (.read \"{flag}\") {body} {})))",
-                sequence(&steps)
+                "(.block (.seq (.declare \"{flag}\" true {TRUE}) {inner}))"
             ))
         } else {
             steps.push(format!("(.branch {guard} {body} .breakLoop)"));
-            Ok(format!("(.forLoop {TRUE} {} {update})", sequence(&steps)))
+            Ok(labelled(
+                labels,
+                format!("(.forLoop {TRUE} {} {update})", sequence(&steps)),
+            ))
         }
     }
 

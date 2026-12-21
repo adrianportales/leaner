@@ -326,7 +326,7 @@ impl<'a> Scope<'a> {
 
     // The built-in array iterator reads each slot when advancing, so a
     // mutation of an upcoming element is visible on the next iteration.
-    pub(super) fn for_of(&mut self, s: Node<'a>) -> Result<String> {
+    pub(super) fn for_of(&mut self, s: Node<'a>, labels: &[&str]) -> Result<String> {
         let base = self.locals.len();
         let lhs = s.get("left");
         let rhs = s.get("right");
@@ -391,8 +391,9 @@ impl<'a> Scope<'a> {
         parts.push(format!(
             "(.declare \"{counter}\" true (.lit (.number .zero)))"
         ));
-        parts.push(format!(
-            "(.forLoop {guard} (.seq {binding} {body}) {update})"
+        parts.push(super::labelled(
+            labels,
+            format!("(.forLoop {guard} (.seq {binding} {body}) {update})"),
         ));
         self.truncate(base);
         Ok(format!("(.block {})", sequence(&parts)))
