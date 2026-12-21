@@ -44,6 +44,28 @@ structure ClassData where
   statics : Elements := {}
   deriving Repr
 
+structure Iterator where
+  id : Nat
+  next : Val
+  deriving Repr, DecidableEq
+
+/-- A suspended synchronous helper needs exactly the state of its next
+iteration. A missing limit means +∞. FlatMap may be partway through a
+second iterator whose next method has also been captured. -/
+inductive IteratorMode where
+  | map (mapper : Val) (index : Nat)
+  | filter (predicate : Val) (index : Nat)
+  | flatMap (mapper : Val) (index : Nat) (inner : Option Iterator)
+  | take (remaining : Option Nat)
+  | drop (remaining : Option Nat)
+  deriving Repr, DecidableEq
+
+inductive IteratorState where
+  | suspended (source : Iterator) (mode : IteratorMode) (started : Bool)
+  | executing
+  | completed
+  deriving Repr, DecidableEq
+
 inductive Slot where
   | function (fn : Callable)
   | box (primitive : Val)
@@ -54,6 +76,8 @@ inductive Slot where
   | view (buffer : Nat) (view : Bytes.DataView)
   | arrayIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   | stringIterator (rest : Units)
+  | wrappedIterator (source : Iterator)
+  | iteratorHelper (state : IteratorState)
   | regexp (pattern : Regex.Pattern)
   | regexpIterator (matcher : Val) (text : Units) (global unicode done running : Bool)
   | collection (brand : String) (table : Table)
@@ -140,11 +164,6 @@ inductive Abrupt where
   | returned (v : Val)
   | thrown (v : Val)
   | jump (target handlers : Nat)
-  deriving Repr, DecidableEq
-
-structure Iterator where
-  id : Nat
-  next : Val
   deriving Repr, DecidableEq
 
 structure Enumeration where
