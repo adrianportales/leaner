@@ -79,10 +79,13 @@ example : (Expr.comma (.lit .null) (.lit (.bigint 3))).eval .empty = .ok (.bigin
 example : (Expr.bin .gt (.read "absent") (.unary .plus (.lit (.bigint 1)))).eval .empty =
     .error .referenceError := rfl
 
-/-- Each branch and loop body denotes a braced statement list.
-For `forLet`, the update is an assignment to the header binding. -/
+/-- Branches, loop bodies and exception clauses denote braced statement
+lists. For `forLet`, the update assigns the header binding. For `forLoop`,
+the enclosing scope supplies all bindings and the update is a lowered
+statement. Combine catch and finally by wrapping tryCatch in tryFinally. -/
 inductive Stmt where
   | skip
+  | evaluate (e : Expr)
   | declare (name : String) (writable : Bool) (init : Expr)
   | assign (name : String) (value : Expr)
   | seq (first rest : Stmt)
@@ -91,9 +94,13 @@ inductive Stmt where
   | whileDo (guard : Expr) (body : Stmt)
   | doWhile (body : Stmt) (guard : Expr)
   | forLet (name : String) (init guard update : Expr) (body : Stmt)
+  | forLoop (guard : Expr) (body update : Stmt)
   | breakLoop
   | continueLoop
   | ret (value : Expr)
+  | throwValue (value : Expr)
+  | tryCatch (body handler : Stmt)
+  | tryFinally (body cleanup : Stmt)
   deriving Repr, DecidableEq
 
 /-- Instantiate the whole lexical scope before its first statement.
@@ -110,8 +117,9 @@ def Stmt.valid (inLoop : Bool) : Stmt → Bool
     decide (((l.bindings ++ r.bindings).map Prod.fst).Nodup) &&
       l.valid inLoop && r.valid inLoop
   | .block b => b.valid inLoop
-  | .branch _ y n => y.valid inLoop && n.valid inLoop
+  | .branch _ y n | .tryCatch y n | .tryFinally y n => y.valid inLoop && n.valid inLoop
   | .whileDo _ b | .doWhile b _ | .forLet _ _ _ _ b => b.valid true
+  | .forLoop _ b u => b.valid true && u.valid false
   | .breakLoop | .continueLoop => inLoop
   | _ => true
 
@@ -119,6 +127,7 @@ inductive Completion where
   | normal
   | returned (v : Value)
   | thrown (fault : Fault)
+  | thrownValue (v : Value)
   | breaking
   | continuing
   deriving Repr, DecidableEq
@@ -126,6 +135,7 @@ inductive Completion where
 inductive Event where
   | returned (v : Value)
   | threw (fault : Fault)
+  | threwValue (v : Value)
   deriving Repr, DecidableEq
 
 abbrev Update := Option (String × Expr)
@@ -135,6 +145,10 @@ inductive Kont where
   | next (rest : Stmt) (k : Kont)
   | scope (k : Kont)
   | iteration (guard : Expr) (body : Stmt) (update : Update) (k : Kont)
+  | forIteration (guard : Expr) (body update : Stmt) (k : Kont)
+  | handle (handler : Stmt) (k : Kont)
+  | cleanup (body : Stmt) (k : Kont)
+  | resume (pending : Completion) (k : Kont)
   deriving Repr, DecidableEq
 
 inductive State where
@@ -157,6 +171,10 @@ private def change (env : Env) (k : Kont) (action : Except Fault Env) : State :=
 
 private def execute (env : Env) (k : Kont) : Stmt → State
   | .skip => .unwind env .normal k
+  | .evaluate e =>
+    match e.eval env with
+    | .ok _ => .unwind env .normal k
+    | .error f => .unwind env (.thrown f) k
   | .declare name _ e => change env k (do env.init name (← e.eval env))
   | .assign name e => change env k (do env.write name (← e.eval env))
   | .seq s rest => .exec env s (.next rest k)
@@ -172,12 +190,24 @@ private def execute (env : Env) (k : Kont) : Stmt → State
     match (do localEnv.init name (← init.eval localEnv)) with
     | .ok frame => .guard frame g body (some (name, update)) (.scope k)
     | .error f => .unwind env (.thrown f) k
+  | .forLoop g body update =>
+    match g.eval env with
+    | .error f => .unwind env (.thrown f) k
+    | .ok v =>
+      if v.truthy then enter env body (.forIteration g body update k)
+      else .unwind env .normal k
   | .breakLoop => .unwind env .breaking k
   | .continueLoop => .unwind env .continuing k
   | .ret e =>
     match e.eval env with
     | .ok v => .unwind env (.returned v) k
     | .error f => .unwind env (.thrown f) k
+  | .throwValue e =>
+    match e.eval env with
+    | .ok v => .unwind env (.thrownValue v) k
+    | .error f => .unwind env (.thrown f) k
+  | .tryCatch body handler => enter env body (.handle handler k)
+  | .tryFinally body cleanup => enter env body (.cleanup cleanup k)
 
 /-- Refresh the loop cell before the update. The body frame has already
 been removed, so updates see the header variable and surviving outer writes. -/
@@ -208,10 +238,26 @@ def step : State → Option (List Event × State)
       | .ok frame => silent (.guard frame g body update k)
       | .error f => silent (.unwind env (.thrown f) k)
     | .breaking => silent (.unwind env .normal k)
-    | .returned _ | .thrown _ => silent (.unwind env c k)
+    | .returned _ | .thrown _ | .thrownValue _ => silent (.unwind env c k)
+  | .unwind env c (.forIteration g body update k) =>
+    -- §14.7.4.3. Only normal completion and continue reach the update.
+    -- A throwing update bypasses the next guard through the .next rule.
+    match c with
+    | .normal | .continuing => silent (enter env update (.next (.forLoop g body update) k))
+    | .breaking => silent (.unwind env .normal k)
+    | .returned _ | .thrown _ | .thrownValue _ => silent (.unwind env c k)
+  | .unwind env c (.handle handler k) =>
+    -- §14.15.3. A binding-free catch handles both kinds of throw.
+    match c with
+    | .thrown _ | .thrownValue _ => silent (enter env handler k)
+    | _ => silent (.unwind env c k)
+  | .unwind env c (.cleanup body k) => silent (enter env body (.resume c k))
+  | .unwind env .normal (.resume pending k) => silent (.unwind env pending k)
+  | .unwind env c (.resume _ k) => silent (.unwind env c k)
   | .unwind _ .normal .halt => some ([.returned .undefined], .done)
   | .unwind _ (.returned v) .halt => some ([.returned v], .done)
   | .unwind _ (.thrown f) .halt => some ([.threw f], .done)
+  | .unwind _ (.thrownValue v) .halt => some ([.threwValue v], .done)
   | .unwind _ .breaking .halt | .unwind _ .continuing .halt | .done => none
 
 def machine : Machine State Event := ⟨step, .done, rfl⟩
