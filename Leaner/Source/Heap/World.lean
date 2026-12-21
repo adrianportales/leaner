@@ -50,6 +50,36 @@ inductive Abrupt where
   | jump (target handlers : Nat)
   deriving Repr, DecidableEq
 
+namespace Disposal
+
+/-- The captured disposer is fixed at registration. An async fallback
+adapts a synchronous method, and a nullish async binding still requests
+an await. The arguments encode the private closure used by adopt. -/
+inductive Resource where
+  | call (isAsync : Bool) (method : Nat) (receiver : Val) (args : List Val)
+  | fromSync (method : Nat) (receiver : Val)
+  | empty
+  deriving Repr, DecidableEq
+
+/-- Resources are newest first. A normal completion needs no payload
+here. The enclosing block retains its own normal value across disposal. -/
+structure State where
+  remaining : List Resource := []
+  pending : Option Abrupt := none
+  needsAwait : Bool := false
+  hasAwaited : Bool := false
+  deriving Repr, DecidableEq
+
+/-- A move transfers the list itself. Retain a forwarding address for
+registrations whose method getter reentered the stack and moved it. -/
+inductive Stack where
+  | pending (resources : List Resource)
+  | moved (destination : Nat)
+  | disposed
+  deriving Repr, DecidableEq
+
+end Disposal
+
 structure Iterator where
   id : Nat
   next : Val
@@ -162,6 +192,7 @@ inductive Reaction where
   | fromSync (capability : Capability) (done : Bool) (closeOnReject : Option Iterator)
   | moduleBody (index : Nat)
   | fromArray (continuation : ArrayAwait)
+  | disposeJob (capability : Capability) (state : Disposal.State)
   deriving Repr
 
 /-- Pending reactions are kept in reverse registration order. An empty
@@ -286,6 +317,7 @@ inductive Slot where
   | collectionIterator (target : Nat) (kind : IterKind) (cursor : Option Nat)
   | weakRef (target : Val)
   | finalizationRegistry (callback : Nat) (cells : List WeakRefs.Registration)
+  | disposable (isAsync : Bool) (state : Disposal.Stack)
   /-- A transient Reference Record held only by instructions. -/
   | superRef (parent receiver : Val)
   | arguments

@@ -60,6 +60,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Heap/Collection",
     "Source/Heap/Convert",
     "Source/Heap/Dates",
+    "Source/Heap/Disposal",
     "Source/Heap/Elements",
     "Source/Heap/Environments",
     "Source/Heap/Functions",

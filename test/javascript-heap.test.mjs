@@ -1550,3 +1550,40 @@ checkHeap('heap ES2026 Iterator.concat captures methods and closes only an open 
   ["const i=Iterator.concat({[Symbol.iterator](){return 1}});return i.next()", {"throws":"TypeError"}],
   ["const i=Iterator.concat({[Symbol.iterator](){return this},next(){return {value:1}},return(){return 1}});i.next();return i.return()", {"throws":"TypeError"}],
 ]);
+
+checkHeap('heap Error.isError and synchronous disposal track brands, suppression and ownership', [
+  ["const e=new Error();const p=Proxy.revocable(e,{});p.revoke();return Error.isError(e)&&!Error.isError(p.proxy)&&!Error.isError(Error.prototype)", true],
+  ["class E extends RangeError{}; const e=new E();Object.setPrototypeOf(e,null);return Error.isError(e)&&!Error.isError({[Symbol.toStringTag]:'Error'})", true],
+  ["const e=SuppressedError(1,2,3);return e.error===1&&e.suppressed===2&&e.message==='3'&&e instanceof Error&&Error.isError(e)&&Object.keys(e).length===0", true],
+  ["class E extends SuppressedError{};const e=new E(1,2);return e instanceof E&&e instanceof SuppressedError&&e.name==='SuppressedError'&&Error.isError(e)", true],
+  ["const x=new DisposableStack(),s=[]; x.defer(()=>s.push(1)); x.adopt(2,n=>s.push(n)); const y=x.move(); y[Symbol.dispose](); return x.disposed&&y.disposed&&s.join()==='2,1'", true],
+  ["const x=new DisposableStack();let s='';const o={get [Symbol.dispose](){s+='g';return function(){s+=this===o&&x.disposed?'d':'?'}}};if(x.use(o)!==o)return false;x.dispose();x.dispose();return s", "gd"],
+  ["const x=new DisposableStack();x.defer(()=>{throw 1});x.defer(()=>{throw 2});x.defer(()=>{throw 3});try{x.dispose()}catch(e){return Error.isError(e)&&e instanceof SuppressedError&&e.error===1&&e.suppressed.error===2&&e.suppressed.suppressed===3}", true],
+  ["const x=new DisposableStack();x.dispose();x.use(null)", {"throws":"ReferenceError"}],
+  ["const x=new DisposableStack();return x.use(null)===null&&x.use()===undefined&&x[Symbol.dispose]===x.dispose&&x.dispose()===undefined", true],
+  ["new DisposableStack().use(1)", {"throws":"TypeError"}],
+  ["DisposableStack.prototype.move.call(Object.create(DisposableStack.prototype))", {"throws":"TypeError"}],
+  ["DisposableStack()", {"throws":"TypeError"}],
+  ["const x=new DisposableStack();let a=0;function* f(){try{yield 1}finally{a++}}const g=x.use(f());g.next();x.dispose();return a", 1],
+  ["let n;Iterator.prototype[Symbol.dispose].call({return(){n=arguments.length;return 1}});return n", 0],
+  ["const x=new DisposableStack();let s='';x.defer(()=>s+='a');x.defer(()=>{s+='b';x.dispose()});x.defer(()=>s+='c');x.dispose();return s", "cba"],
+  ["const x=new DisposableStack();const a={get [Symbol.dispose](){throw 0}};x.dispose();x.use(a)", {"throws":"ReferenceError"}],
+]);
+
+checkHeap('heap asynchronous disposal awaits each resource and records competing errors', [
+  ["const x=new AsyncDisposableStack();x.defer(()=>{throw 1});x.defer(()=>Promise.reject(2));try{await x.disposeAsync()}catch(e){return Error.isError(e)&&e instanceof SuppressedError&&e.error===1&&e.suppressed===2}", true],
+  ["const x=new AsyncDisposableStack(),s=[];x.defer(async()=>{s.push(1);await 3;s.push(2)});x.adopt(3,async n=>s.push(n));const y=x.move();await y[Symbol.asyncDispose]();return x.disposed&&y.disposed&&s.join()==='3,1,2'", true],
+  ["const x=new AsyncDisposableStack();let s='';x.use({[Symbol.dispose](){s+='d'},async [Symbol.asyncDispose](){s+='a';await 0;s+='b'}});const p=x.disposeAsync();s+='m';await p;return s", "amb"],
+  ["const x=new AsyncDisposableStack();let s='';x.use({[Symbol.dispose](){s+='d';return {get then(){s+='t'}}}});await x.disposeAsync();return s", "d"],
+  ["const x=new AsyncDisposableStack();let s='';x.defer(()=>s+='1');x.use(null);const p=x.disposeAsync();s+='2';await p;return s", "12"],
+  ["const x=new AsyncDisposableStack();let s='';x.defer(()=>{s+='1';throw 9});x.defer(async()=>{s+='2';await 3;s+='3'});const p=x.disposeAsync();s+='4';try{await p}catch(e){s+=e}return s", "24319"],
+  ["const x=new AsyncDisposableStack();let n=0;x.defer(async()=>n++);const p=x.disposeAsync();await x.disposeAsync();await p;return n", 1],
+  ["const x=new AsyncDisposableStack();let n=0;x.use({[Symbol.dispose](){throw 8}});try{await x.disposeAsync()}catch(e){n+=e}return n", 8],
+  ["const x=new AsyncDisposableStack();await x.disposeAsync();x.defer(()=>0)", {"throws":"ReferenceError"}],
+  ["const x=new AsyncDisposableStack();return x[Symbol.asyncDispose]===x.disposeAsync&&Object.prototype.toString.call(x)==='[object AsyncDisposableStack]'", true],
+  ["const x=new AsyncDisposableStack();let a=0;async function* f(){try{yield 1}finally{a++}}const g=x.use(f());await g.next();await x.disposeAsync();return a", 1],
+  ["const m=Object.getPrototypeOf(Object.getPrototypeOf(async function*(){}.prototype))[Symbol.asyncDispose];let n;await m.call({return(){n=arguments.length;return Promise.resolve(5)}});return n", 0],
+  ["const p=AsyncDisposableStack.prototype.disposeAsync.call({});return p instanceof Promise&&await p.catch(e=>e instanceof TypeError)", true],
+  ["const x=new AsyncDisposableStack();x.use({[Symbol.asyncDispose]:1,[Symbol.dispose](){}})", {"throws":"TypeError"}],
+  ["const x=new AsyncDisposableStack();x.adopt('a',n=>({then(resolve,reject){reject(n)}}));return await x.disposeAsync().catch(e=>e)", "a"],
+], true);

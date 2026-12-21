@@ -115,18 +115,19 @@ def iteratorPrototype (name : String) : Setup Unit := do
 
 def knownSymbols : List String :=
   ["asyncIterator", "hasInstance", "isConcatSpreadable", "iterator", "match", "matchAll",
-   "replace", "search", "species", "split", "toPrimitive", "toStringTag", "unscopables"]
+   "replace", "search", "species", "split", "toPrimitive", "toStringTag", "unscopables",
+   "dispose", "asyncDispose"]
 
 private def knownSymbolInfo (name : String) : SymbolInfo :=
   { description := some (utf16 ("Symbol." ++ name)) }
 
 private def symbols : Setup Unit := do
   let ctor ← constructor "Symbol" 0 false
+  methods "Symbol" [("for",1), ("keyFor",1)]
   for name in knownSymbols do
     let (w,id) := (← get).symbol (knownSymbolInfo name)
     set { w with wellKnown := (name,id) :: w.wellKnown }
     value ctor name (.sym id) false false
-  methods "Symbol" [("for",1), ("keyFor",1)]
   methods "Symbol.prototype" [("toString",0), ("valueOf",0)]
   getter "Symbol.prototype" "description"
   symbolMethod "Symbol.prototype" "toPrimitive" 1 false

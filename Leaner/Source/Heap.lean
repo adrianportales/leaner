@@ -52,6 +52,7 @@ private def setup : Realm.Setup Unit := do
   IteratorHelpers.setup
   Promises.setup
   AsyncIterators.setup
+  Disposal.setup
   AsyncGenerators.setup
   let ctor ← Realm.native "AsyncFunction" "AsyncFunction" 1 true "Function"
   let proto ← Realm.literal "AsyncFunction.prototype" "Function.prototype"
@@ -73,6 +74,7 @@ private def native : Native := fun name receiver args newTarget =>
   else if "Proxy".toList.isPrefixOf name.toList then Proxies.run name receiver args newTarget
   else if Strings.handles name then Strings.run name receiver args newTarget
   else if "Generator".toList.isPrefixOf name.toList then Generators.run name receiver args newTarget
+  else if Disposal.handles name then Disposal.run name receiver args newTarget
   else if IteratorHelpers.handles name then IteratorHelpers.run name receiver args newTarget
   else if Promises.handles name then Promises.run name receiver args newTarget
   else if name == "AsyncFunction" then block "dynamic async function compilation"
@@ -85,7 +87,7 @@ private def native : Native := fun name receiver args newTarget =>
   else coreNative name receiver args newTarget
 
 private def built : World := Realm.build setup
-private def librarySize := 578
+private def librarySize := 599
 #guard Realm.validLayout built librarySize
 
 def initialWorld : World := Realm.indexed built librarySize

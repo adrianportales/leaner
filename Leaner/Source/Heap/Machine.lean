@@ -2,6 +2,7 @@ import Leaner.Source.Machine
 import Leaner.Source.Heap.Instructions
 import Leaner.Source.Heap.Proxies
 import Leaner.Source.Heap.ArrayFromAsync
+import Leaner.Source.Heap.Disposal
 
 /-!
 A deterministic small-step machine. The machine carries pending actions
@@ -131,6 +132,9 @@ def Runtime.perform (rt : Runtime) (q : Request) : Eval Reply := do
     return .value .undefined
   | .fromArray k result =>
     ArrayFromAsync.resume k result
+    return .value .undefined
+  | .disposeJob cap state result =>
+    Disposal.resume cap state result
     return .value .undefined
   | .call fn receiver args newTarget => return .value (← Proxies.invoke rt.native fn receiver args newTarget)
   | .primitive v hint => return .value (← primitiveAction v hint)
