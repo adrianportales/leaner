@@ -32,6 +32,7 @@ inductive UnaryOp where
   | math (op : MathUnary)
   | numeric | plus | minus | bitNot | inc | dec | voidOp
   | length | index (i : Nat)
+  | requireBase | requireString | fromCharCode | fromCodePoint
   | typeOf | toString | number | bigint | boolean
   | isNaN | isFinite | isInteger | isSafeInteger
   deriving Repr, DecidableEq
@@ -116,6 +117,20 @@ def unary (op : UnaryOp) (x : Value) : Except Fault Value :=
   match op, toNumeric x with
   | .math fn, .number n => .ok (.number (fn.apply n))
   | .math _, .bigint _ => .error .typeError
+  | .requireBase, _ => if x.nullish then .error .typeError else .ok x
+  | .requireString, _ =>
+    match x with
+    | .string _ => .ok x
+    | _ => .error .typeError
+  | .fromCharCode, .number n => .ok (.string [n.toUint32.toUInt16])
+  | .fromCodePoint, .number n =>
+    let i := n.truncInt
+    if !n.isInteger || i < 0 || i > 0x10ffff then .error .rangeError
+    else if i < 0x10000 then .ok (.string [i.toNat.toUInt16])
+    else
+      let k := i.toNat - 0x10000
+      .ok (.string [(0xd800 + k / 1024).toUInt16, (0xdc00 + k % 1024).toUInt16])
+  | .fromCharCode, .bigint _ | .fromCodePoint, .bigint _ => .error .typeError
   | .length, _ =>
     match x with
     | .null | .undefined => .error .typeError

@@ -9,6 +9,7 @@ namespace Leaner.Source
 
 inductive StringOp where
   | charAt | charCodeAt | codePointAt | «at»
+  | iteratorElement
   | slice | substring
   | indexOf | lastIndexOf | includes | startsWith | endsWith
   | trim | trimStart | trimEnd | isWellFormed | toWellFormed
@@ -111,6 +112,15 @@ def apply (op : StringOp) (receiver first second : Value) : Except Fault Value :
   match op with
   | .charAt | .charCodeAt | .codePointAt | .at =>
     return character op s (← position first s.length)
+  | .iteratorElement =>
+    -- A string iterator advances over one code point or one unpaired unit.
+    let i := (← position first s.length).toNat
+    match s.drop i with
+    | [] => return .undefined
+    | a :: rest =>
+      if let b :: _ := rest then
+        if high a && low b then return .string [a, b]
+      return .string [a]
   | .slice | .substring => extract op s first second
   | .indexOf | .lastIndexOf | .includes | .startsWith | .endsWith =>
     search op s first second

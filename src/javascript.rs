@@ -4,6 +4,7 @@
 mod aggregate;
 mod certificate;
 mod expressions;
+mod strings;
 mod switch;
 
 use crate::ast::Node;

@@ -142,6 +142,9 @@ impl Scope<'_> {
         if let Some(value) = self.array_at(e, steps)? {
             return Ok(value);
         }
+        if let Some(value) = self.primitive_method(e, steps)? {
+            return Ok(value);
+        }
         self.intrinsic_call(e, steps)
     }
 
@@ -180,6 +183,14 @@ impl Scope<'_> {
             ("", "Number") => "number",
             ("", "BigInt") => "bigint",
             ("Number", "isFinite" | "isNaN" | "isInteger" | "isSafeInteger") => name,
+            ("String", "fromCharCode" | "fromCodePoint") => {
+                let mut current = "(.lit (.string []))".to_owned();
+                for v in values {
+                    current =
+                        self.save(steps, format!("(.bin .add {current} (.unary .{name} {v}))"));
+                }
+                return Ok(current);
+            }
             ("Object", "is") => return Ok(format!("(.sameValue {x} {y})")),
             ("Math", "abs" | "ceil" | "floor" | "trunc" | "sign" | "round" | "clz32") => {
                 return Ok(format!("(.unary (.math .{name}) {x})"));

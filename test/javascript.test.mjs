@@ -331,3 +331,45 @@ test('direct calls preserve recursion, argument order, caller scope and exceptio
   }
   verify(t, code);
 });
+
+test('UTF-16 methods, code point iteration and argument order match Node', async t => {
+  await checkBodies(t, [
+    ['return x.charAt(1);', 'a🚀z'],
+    ['return x.charCodeAt(2);', 'a🚀z'],
+    ['return x.codePointAt(1);', 'a🚀z'],
+    ['return x.codePointAt(3);', 'a🚀'],
+    ['return x.at(-1);', '🚀'],
+    ['return x.slice(-4, -2);', '12345'],
+    ['return x.substring(4, 1);', '12345'],
+    ['return x.substring(1n);', '12345'],
+    ['return x.indexOf("aa", 1);', 'aaaa'],
+    ['return x.lastIndexOf("aa", NaN);', 'aaaa'],
+    ['return x.includes("🚀", -1);', 'a🚀z'],
+    ['return x.startsWith(123n, 2);', 'ab123z'],
+    ['return x.endsWith("c", 3);', 'abcd'],
+    ['return x.trim();', '\ufeff\tHi\u00a0\u2029'],
+    ['return x.trimStart().trimEnd();', ' \t word\n '],
+    ['return x.isWellFormed();', '\ud801\udc00\ud800'],
+    ['return x.toWellFormed().isWellFormed();', '\ud801\udc00\ud800'],
+    ['return x.toWellFormed();', '\ud801\udc00\ud800'],
+    ['return x.concat("!", 1n, null);', 'a'],
+    ['return x.toString();', -0],
+    ['return x.valueOf();', 9n],
+    ['return x.trim(1n / 0n);', null],
+    ['return x.trim(1n / 0n);', 1],
+    ['return x.trim();', 1],
+    ['return x.charAt(1n, 1n / 0n);', 'abc'],
+    ['return x.charAt((x = "b", 0));', 'abc'],
+    ['return String.fromCodePoint(65, 0x1f680, 0xd800);'],
+    ['return String.fromCodePoint(0x110000);'],
+    ['return String.fromCodePoint(0x110000, 1n);'],
+    ['return String.fromCharCode(-1, 0x10002, 0xd83d, 0xde80, NaN);'],
+    ['return String.fromCharCode(1n, 1n / 0n);'],
+    ['let n = 0; for (const c of x) n++; return n;', '🚀a\ud800b'],
+    ['let n = ""; for (let c of x) { n += c + "!"; c = ""; } return n;', '🚀a\ud800b'],
+    ['let n = ""; for (const c of x) { if (c.length > 1) continue; n += c; } return n;', 'a🚀b'],
+    ['for (const c of x) { return c; }', undefined],
+    ['for (const c of x) { return c; }', 1n],
+    ['for (const x of x) { return x; }', 'abc'],
+  ]);
+});

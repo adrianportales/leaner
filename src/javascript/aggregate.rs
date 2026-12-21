@@ -352,27 +352,45 @@ impl<'a> Scope<'a> {
         let arr = if rhs.kind() == "ArrayExpression" {
             literal = self.layout(rhs)?;
             literal.initialize(self, &mut parts, false)?;
-            &literal
+            Some(&literal)
         } else if rhs.kind() == "Identifier"
             && let Some(arr) = self.aggregate(rhs.text()).filter(|a| a.array)
         {
             parts.push(format!("(.evaluate (.read \"{}\"))", rhs.text()));
-            arr
+            Some(arr)
         } else {
-            return Err(unsupported(rhs));
+            None
         };
         let counter = self.temp();
         let index = format!("(.read \"{counter}\")");
-        let guard = format!("(.bin .lt {index} (.lit (.bigint {})))", arr.fields.len());
-        let current = arr.select(&index);
+        let (guard, current, next) = if let Some(arr) = arr {
+            (
+                format!("(.bin .lt {index} (.lit (.bigint {})))", arr.fields.len()),
+                arr.select(&index),
+                format!("(.unary .inc {index})"),
+            )
+        } else {
+            let source = self.expr(rhs, &mut parts)?;
+            let string = self.save(&mut parts, format!("(.unary .requireString {source})"));
+            let item = format!("(.stringOp .iteratorElement {string} {index} {UNDEFINED})");
+            // Read the original string on the back edge. Reassigning the
+            // iteration binding cannot change the iterator's next index.
+            (
+                format!("(.bin .lt {index} (.unary .length {string}))"),
+                item.clone(),
+                format!("(.bin .add {index} (.unary .length {item}))"),
+            )
+        };
         let binding = if lexical {
             format!("(.declare \"{name}\" {mutable} {current})")
         } else {
             format!("(.assign \"{name}\" {current})")
         };
         let body = self.stmt(s.get("body"))?;
-        let update = format!("(.assign \"{counter}\" (.unary .inc {index}))");
-        parts.push(format!("(.declare \"{counter}\" true (.lit (.bigint 0)))"));
+        let update = format!("(.assign \"{counter}\" {next})");
+        parts.push(format!(
+            "(.declare \"{counter}\" true (.lit (.number .zero)))"
+        ));
         parts.push(format!(
             "(.forLoop {guard} (.seq {binding} {body}) {update})"
         ));
