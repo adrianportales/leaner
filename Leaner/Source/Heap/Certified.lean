@@ -1,6 +1,7 @@
 import Leaner.Source.BigInt.Check
 import Leaner.Source.Check
 import Leaner.Source.Eval
+import Leaner.Source.Heap.Certified.Arithmetic
 import Leaner.Source.Heap.Certified.Source
 import Leaner.Source.Heap.Proof
 
