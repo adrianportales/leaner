@@ -1,0 +1,262 @@
+import Leaner.Source.Heap.Functions
+
+/-!
+One source instruction starts an action. The frame's program counter
+already points at its successor. Operand order matters when a key, getter
+or conversion can run arbitrary code. Only synthetic temporaries and
+iteration records are kept outside the source lexical environment.
+-/
+namespace Leaner.Source.Heap
+
+abbrev CopyData := Nat → Val → List Key → Eval Unit
+
+namespace Instructions
+
+def push (v : Val) : Eval Unit := editFrame fun f => { f with stack := v :: f.stack }
+
+def pop : Eval Val := do
+  let v :: stack := (← frame).stack | block "operand stack underflow"
+  editFrame fun f => { f with stack }
+  return v
+
+private def peek (depth : Nat := 0) : Eval Val := do
+  let some v := (← frame).stack[depth]? | block "missing operand"
+  return v
+
+private def popArgs (n : Nat) : Eval (List Val) := do
+  let stack := (← frame).stack
+  let args := stack.take n
+  if args.length != n then block "missing arguments"
+  editFrame fun f => { f with stack := stack.drop n }
+  return args.reverse
+
+private def jump (pc : Nat) : Eval Unit := editFrame fun f => { f with pc }
+
+private def handler (h : Handler) : Eval Unit :=
+  editFrame fun f => { f with handlers := h :: f.handlers }
+
+private def unhandle : Eval Handler := do
+  let h :: handlers := (← frame).handlers | block "missing control frame"
+  editFrame fun f => { f with handlers }
+  return h
+
+private def leave : Eval Unit := do
+  match ← unhandle with
+  | .scope scope => editFrame fun f => { f with scope }
+  | .iterator (some it) => it.close
+  | .iterator none | .catchAt .. => pure ()
+  | _ => block "invalid control exit"
+
+private def enumerateNext (record : Enumeration) : Eval (Option (Val × Enumeration)) := do
+  let mut r := record
+  for _ in [0:9007199254740991] do
+    let some id := r.target | return none
+    match r.remaining with
+    | none => r := { r with remaining := some (← keys id) }
+    | some [] => r := { r with remaining := none, target := ← prototype id }
+    | some (k :: rest) =>
+      r := { r with remaining := some rest }
+      if let .str _ := k then
+        if !r.seen.contains k then
+          if let some p ← own id k then
+            r := { r with seen := k :: r.seen }
+            if p.enumerable then return some (k.value, r)
+  block "enumeration limit"
+
+/-- Remove the iterator during next. An exception there cannot close it.
+Destructuring retains an exhausted record to supply undefined to later slots. -/
+private def advance (done : Option Nat) : Eval Unit := do
+  match ← unhandle with
+  | .iterator record =>
+    if let some it := record then
+      if let some v ← it.step then
+        handler (.iterator record)
+        return ← push v
+    if let some pc := done then return ← jump pc
+    handler (.iterator none)
+    push .undefined
+  | .enumerate record =>
+    let some pc := done | block "enumeration in pattern"
+    let some (v, rest) ← enumerateNext record | return ← jump pc
+    handler (.enumerate rest)
+    push v
+  | _ => block "missing iterator"
+
+private def collect : Eval Unit := do
+  let .iterator record ← unhandle | block "missing iterator"
+  let xs ← match record with
+    | some it => it.toList
+    | none => pure []
+  handler (.iterator none)
+  push (.obj (← arrayOf xs))
+
+private def appendItem (v : Option Val) : Eval Unit := do
+  let id ← requireObject (← peek)
+  let n ← lengthOf id
+  if n ≥ 4294967295 then fault .rangeError
+  match v with
+  | some item => createData id (.index n) item
+  | none => ensure (← define id .length { value := some (.nat (n + 1)) })
+
+private def spread : Eval Unit := do
+  let it ← iterator (← pop)
+  it.fold () fun _ v _ => appendItem (some v)
+
+private def defineElement (mode : Define) (enumerable : Bool) : Eval Unit := do
+  let v ← pop
+  let k ← toKey (← pop)
+  let id ← requireObject (← peek)
+  match mode with
+  | .prototype =>
+    if v == .null || v.isObject then
+      ensure (← askBool (.setPrototype id (← requireProto v)))
+  | .data => ensure (← define id k { Descriptor.data v with enumerable := some enumerable })
+  | _ =>
+    let fn ← requireCallable v
+    setHome fn id k mode
+    let d : Descriptor := { enumerable := some enumerable, configurable := some true }
+    let desc := match mode with
+      | .getter => { d with getter := some (some fn) }
+      | .setter => { d with setter := some (some fn) }
+      | _ => { d with value := some v, writable := some true }
+    ensure (← define id k desc)
+
+private def readRef (base raw : Val) : Eval Val := do
+  if base.nullish then fault .typeError
+  readKey base (← toKey raw)
+
+private def writeRef (base raw v : Val) : Eval Unit := do
+  if base.nullish then fault .typeError
+  let k ← toKey raw
+  setKey (← toObject base) k v (some base)
+
+private def updateRef (increment prefixForm : Bool) : Eval Unit := do
+  let raw ← pop
+  let base ← pop
+  let old ← toNumeric (← readRef base raw)
+  let v := Val.prim (← checked (unary (if increment then .inc else .dec) old))
+  writeRef base raw v
+  push (if prefixForm then v else .prim old)
+
+private def callArgs (constructing : Bool) (count : Option Nat) : Eval Unit := do
+  let args ← match count with
+    | some n => popArgs n
+    | none => do listLike (← pop)
+  if constructing then push (← construct (← pop) args)
+  else
+    let receiver ← pop
+    push (← call (← pop) receiver args)
+
+private def copyScope (names : List String) : Eval Unit := do
+  let (cells, scope) ← checked ((← world).cells.copyMany (← frame).scope names)
+  modify fun c => { c with frame.scope := scope, world.cells := cells }
+
+private def objectRest (copyData : CopyData) (count : Nat) : Eval Unit := do
+  let except ← (← popArgs count).mapM toKey
+  let source ← pop
+  let target ← make
+  copyData target source except
+  push (.obj target)
+
+def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
+  match ins with
+  | .lit v => push (.prim v)
+  | .dup n => push (← peek n)
+  | .swap =>
+    let x ← pop
+    let y ← pop
+    push x
+    push y
+  | .pop => discard pop
+  | .read name => push (← readName name)
+  | .typeName name => push (← unaryValue .typeOf (← readName name true))
+  | .reserve name writable => reserve name writable
+  | .init name => writeName name (← pop) true
+  | .write name => writeName name (← pop)
+  | .param i => push (arg (← frame).args i)
+  | .rest i => push (.obj (← arrayOf ((← frame).args.drop i)))
+  | .actuals => push (← argumentsObject (← frame).args)
+  | .closure i => push (.obj (← closure i))
+  | .unary op => push (← unaryValue op (← pop))
+  | .binary op =>
+    let y ← pop
+    push (← binaryValue op (← pop) y)
+  | .logicalNot => push (.bool (!(← pop).truthy))
+  | .typeOf => push (← unaryValue .typeOf (← pop))
+  | .inOp =>
+    let id ← requireObject (← pop)
+    push (.bool (← hasKey id (← toKey (← pop))))
+  | .instanceOf =>
+    let ctor ← pop
+    push (.bool (← instanceOf (← pop) ctor))
+  | .text => push (.string (← toUnits (← pop)))
+  | .key => push (← toKey (← pop)).value
+  | .object => push (.obj (← make))
+  | .array => push (.obj (← newArray))
+  | .append => appendItem (some (← pop))
+  | .hole => appendItem none
+  | .spread => spread
+  | .copyData =>
+    let source ← pop
+    copyData (← requireObject (← peek)) source []
+  | .requireBase => if (← peek).nullish then fault .typeError
+  | .objectRest n => objectRest copyData n
+  | .iterate => handler (.iterator (some (← iterator (← pop))))
+  | .enumerate =>
+    let source ← pop
+    let target ← if source.nullish then pure none else some <$> toObject source
+    handler (.enumerate { target })
+  | .next done => advance (some done)
+  | .take => advance none
+  | .collect => collect
+  | .define mode enumerable => defineElement mode enumerable
+  | .get =>
+    let k ← pop
+    push (← readRef (← pop) k)
+  | .put =>
+    let v ← pop
+    let k ← pop
+    writeRef (← pop) k v
+    push v
+  | .erase =>
+    let raw ← pop
+    let base ← toObject (← pop)
+    deleteKey base (← toKey raw)
+    push (.bool true)
+  | .update inc pre => updateRef inc pre
+  | .call n => callArgs false (some n)
+  | .apply => callArgs false none
+  | .construct n => callArgs true (some n)
+  | .constructArray => callArgs true none
+  | .jump pc => jump pc
+  | .branch cond pc => if cond.check (← pop) then jump pc
+  | .keep n =>
+    let v ← pop
+    discard (popArgs n)
+    push v
+  | .enter => handler (.scope (← frame).scope)
+  | .copy names => copyScope names
+  | .leave => leave
+  | .catchAt pc => handler (.catchAt pc (← frame).scope (← frame).stack)
+  | .finallyAt pc => handler (.finallyAt pc (← frame).scope (← frame).stack)
+  | .escape pc count => abrupt (.jump pc count)
+  | .resume =>
+    let .restore reason ← unhandle | block "no pending completion"
+    abrupt reason
+  | .ret => abrupt (.returned (← pop))
+  | .raise => abrupt (.thrown (← pop))
+  | .moduleEnd =>
+    let scope := (← frame).scope
+    editWorld fun w => { w with moduleScope := scope }
+    abrupt (.returned .undefined)
+
+def fetch (copyData : CopyData) : Eval Reply := do
+  let f ← frame
+  let fn ← functionAt f.index
+  let some ins := fn.body[f.pc]? | block "instruction index out of range"
+  jump (f.pc + 1)
+  execute copyData ins
+  return .value .undefined
+
+end Instructions
+end Leaner.Source.Heap

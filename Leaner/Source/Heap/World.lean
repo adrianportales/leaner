@@ -97,8 +97,21 @@ inductive Abrupt where
   | jump (target handlers : Nat)
   deriving Repr, DecidableEq
 
+structure Iterator where
+  id : Nat
+  next : Val
+  deriving Repr, DecidableEq
+
+structure Enumeration where
+  target : Option Nat
+  remaining : Option (List Key) := none
+  seen : List Key := []
+  deriving Repr
+
 inductive Handler where
   | scope (outer : Lexical)
+  | iterator (record : Option Iterator)
+  | enumerate (record : Enumeration)
   | catchAt (pc : Nat) (outer : Lexical) (stack : List Val)
   | finallyAt (pc : Nat) (outer : Lexical) (stack : List Val)
   | restore (pending : Abrupt)

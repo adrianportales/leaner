@@ -63,6 +63,13 @@ inductive Instr where
   | hole
   | spread
   | copyData
+  | requireBase
+  | objectRest (count : Nat)
+  | iterate
+  | enumerate
+  | next (done : Nat)
+  | take
+  | collect
   /-- Object, key, value to object. Used by literal properties and class elements. -/
   | define (mode : Define) (enumerable : Bool)
   /-- Receiver, referenced name to value. The conversion of a computed

@@ -17,11 +17,6 @@ def isArray (v : Val) : Eval Bool := do
   let .obj id := v | return false
   return (← world).store.isArray id
 
-structure Iterator where
-  id : Nat
-  next : Val
-  deriving Repr, DecidableEq
-
 def iteratorFrom (v method : Val) : Eval Iterator := do
   let id ← requireObject (← call method v)
   return ⟨id, ← getName id "next"⟩
