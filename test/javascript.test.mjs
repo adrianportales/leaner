@@ -605,3 +605,36 @@ test('replacement substitutions, padding and repetition use UTF-16 units', async
     ['return x.repeat(0, 1n / 0n);', true],
   ]);
 });
+
+test('optional chains stop at the chain boundary and skip effects on absent values', async t => {
+  await checkBodies(t, [
+    ['return x?.length ?? 42;', null],
+    ['return x?.length;', '🚀'],
+    ['return x?.trim().length;', undefined],
+    ['return x?.trim().length;', '  Hello  '],
+    ['return (x?.trim()).length;', null],
+    ['return x?.[0]?.length;', ''],
+    ['return x?.[0].length;', ''],
+    ['let n = 0; x?.[n++]; return n;', null],
+    ['let n = 0; x?.[n++]; return n;', 'yes'],
+    ['let n = 1; x?.slice(++n); return n;', null],
+    ['let n = 1; x?.slice(++n); return n;', 'abc'],
+    ['return x?.at(0)?.trim().length;', ' a'],
+    ['return x.trim?.(1n / 0n);', 2],
+    ['return x.trim?.(1n / 0n);', null],
+    ['return x?.trim?.(1n / 0n).length;', null],
+    ['return x?.trim?.(1n / 0n).length;', false],
+    ['return x?.trim?.(1n / 0n).length;', 'a'],
+    ['return x?.toFixed?.(1);', 4],
+    ['return x?.toFixed?.(1);', '4'],
+    ['return x?.valueOf?.();', 0],
+    ['return x?.toString().trim();', -0],
+    ['return Math?.abs?.(x);', -4],
+    ['const a = [x]; return a?.at(0)?.trim();', ' yay'],
+    ['return a?.length; const a = [];'],
+    ['const a = {x}; return a?.x?.length;', 'xy'],
+    ['let n = 0; (n++, x)?.[n++]; return n;', null],
+  ]);
+  await checkFunctions(t, 'function get(x){return x;} export const f = x => get?.(x)?.length;',
+    [['f', [null]], ['f', ['a']]]);
+});

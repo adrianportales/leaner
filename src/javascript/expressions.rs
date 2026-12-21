@@ -131,7 +131,7 @@ impl Scope<'_> {
         Ok(result)
     }
 
-    fn intrinsic(&self, name: &str) -> bool {
+    pub(super) fn intrinsic(&self, name: &str) -> bool {
         !self.locals.contains(&name)
             && !self.globals.contains_key(name)
             && !self.constants.contains_key(name)
@@ -161,7 +161,7 @@ impl Scope<'_> {
         if let Some(value) = self.array_at(e, steps)? {
             return Ok(value);
         }
-        if let Some(value) = self.primitive_method(e, steps)? {
+        if let Some(value) = self.primitive_method(e, None, steps)? {
             return Ok(value);
         }
         self.intrinsic_call(e, steps)
@@ -295,6 +295,7 @@ impl Scope<'_> {
                 }
             }
             "CallExpression" => self.call(e, steps)?,
+            "ChainExpression" => self.chain(e.get("expression"), steps)?,
             "TemplateLiteral" => self.template(e, steps)?,
             "string" => format!("(.lit (.string {:?}))", e.units()),
             "ComputedMember"

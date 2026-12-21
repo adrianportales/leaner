@@ -21,6 +21,7 @@ pub(crate) struct Syntax {
     text: String,
     units: Vec<u16>,
     prefix: bool,
+    optional: bool,
     invalid_unicode: bool,
     non_decimal: bool,
     declaration: String,
@@ -95,6 +96,10 @@ impl<'a> Node<'a> {
 
     pub fn prefix(self) -> bool {
         self.data.prefix
+    }
+
+    pub fn optional(self) -> bool {
+        self.data.optional
     }
 
     pub fn units(self) -> &'a [u16] {

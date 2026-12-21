@@ -18,6 +18,7 @@ impl Scope<'_> {
     pub(super) fn primitive_method(
         &self,
         e: Node,
+        saved: Option<&str>,
         steps: &mut Vec<String>,
     ) -> Result<Option<String>> {
         let callee = e.get("callee");
@@ -67,7 +68,11 @@ impl Scope<'_> {
         if property == "toString" && !args.is_empty() {
             return Ok(None); // Number and BigInt can take a radix.
         }
-        let base = self.expr(callee.get("object"), steps)?;
+        let base = if let Some(saved) = saved {
+            saved.to_owned()
+        } else {
+            self.expr(callee.get("object"), steps)?
+        };
         let receiver = self.save(steps, format!("(.unary .requireBase {base})"));
         let mut values = Vec::new();
         for arg in args {

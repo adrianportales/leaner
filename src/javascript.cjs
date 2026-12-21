@@ -35,6 +35,7 @@ function flatten(root) {
     // scalar layout supports dense arrays only.
     if (node.type === 'ArrayExpression' && node.elements.includes(null)) out.kind = 'SparseArray';
     if (node.prefix) out.prefix = true;
+    if (node.optional) out.optional = true;
     if (node.computed) out.kind = 'ComputedMember';
     if (node.async || node.generator) out.kind = 'AsyncOrGenerator';
     if (node.directive !== undefined) out.kind = 'Directive';

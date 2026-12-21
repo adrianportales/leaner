@@ -7,6 +7,7 @@ mod expressions;
 mod functions;
 mod link;
 mod modules;
+mod optional;
 mod program;
 mod strings;
 mod switch;
