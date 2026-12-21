@@ -6,74 +6,103 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-// Dependency order matters. Each verifier process gets a private module root.
+// Each verifier process gets a private module root.
 macro_rules! modules {
     ($($name:literal),* $(,)?) => {
         &[$(($name, include_str!(concat!("../Leaner/", $name, ".lean")))),*]
     };
 }
 
-const RUNTIME: &[(&str, &str)] = modules![
-    "Runtime/Binary64",
+type Module = (&'static str, &'static str);
+
+const BUNDLED: &[Module] = modules![
     "Runtime/Arithmetic",
+    "Runtime/Binary64",
     "Runtime/Bitwise",
     "Runtime/Number",
-];
-const LOCAL: &[(&str, &str)] = modules![
-    "Source/Machine",
-    "Source/Value",
-    "Source/Env",
-    "Source/Math",
-    "Source/Precision",
-    "Source/Power",
-    "Source/Elementary",
-    "Source/Trig",
-    "Source/NumberText",
-    "Source/StringNumeric",
-    "Source/Operators",
-    "Source/Decimal",
-    "Source/Radix",
-    "Source/Uri",
-    "Source/ArrayOps",
-    "Source/Dense",
-    "Source/Vector",
-    "Source/Json",
-    "Source/Regexp",
-    "Source/TypedArray",
-    "Source/Casing",
-    "Source/Normalize",
-    "Source/StringOps",
-    "Source/ParsePrefix",
-    "Source/Local",
-];
-
-const CERTIFIED: &[(&str, &str)] = modules![
-    "Source/Syntax",
-    "Source/Check",
-    "Source/Eval",
-    "Source/BigInt",
-    "Source/BigInt/Proofs",
-    "Source/BigInt/Check",
-    "Source/Local/Proofs",
-    "Source/Local/Compatibility",
     "Source",
-];
-const EXACT: &[(&str, &str)] = modules!["Source/Local/Certified"];
-const BOOLEAN: &[(&str, &str)] = modules!["Source/Local/BooleanExpr"];
-const BINDING: &[(&str, &str)] = modules!["Source/Local/Binding"];
-const EQUALITY: &[(&str, &str)] = modules!["Source/Local/Equality"];
-const UNARY: &[(&str, &str)] = modules!["Source/Local/Unary"];
-const BRANCH: &[(&str, &str)] = modules!["Source/Local/Branch"];
-const COMPOSE: &[(&str, &str)] = modules!["Source/Local/Compose"];
-const ARITHMETIC: &[(&str, &str)] = modules!["Theorems/Number", "Source/Local/Arithmetic"];
-const WHILE: &[(&str, &str)] = modules!["Source/Local/Calls", "Source/Local/While"];
-// Each checker in this list uses the ones above it.
-const FORMULAS: &[(&str, &str)] = modules![
+    "Source/ArrayOps",
+    "Source/BigInt",
+    "Source/BigInt/Check",
+    "Source/BigInt/Proofs",
+    "Source/Casing",
+    "Source/Check",
+    "Source/Decimal",
+    "Source/Dense",
+    "Source/Elementary",
+    "Source/Env",
+    "Source/Eval",
+    "Source/Json",
+    "Source/Local",
+    "Source/Local/Arithmetic",
+    "Source/Local/Binding",
+    "Source/Local/BooleanExpr",
+    "Source/Local/Branch",
+    "Source/Local/Calls",
+    "Source/Local/Certified",
+    "Source/Local/Compatibility",
+    "Source/Local/Compose",
+    "Source/Local/Conditional",
+    "Source/Local/Equality",
     "Source/Local/Formula",
     "Source/Local/Infix",
-    "Source/Local/Predicate",
     "Source/Local/Named",
+    "Source/Local/Predicate",
+    "Source/Local/Proofs",
+    "Source/Local/Unary",
+    "Source/Local/While",
+    "Source/Machine",
+    "Source/Math",
+    "Source/Normalize",
+    "Source/NumberText",
+    "Source/Operators",
+    "Source/ParsePrefix",
+    "Source/Power",
+    "Source/Precision",
+    "Source/Radix",
+    "Source/Regexp",
+    "Source/StringNumeric",
+    "Source/StringOps",
+    "Source/Syntax",
+    "Source/Trig",
+    "Source/TypedArray",
+    "Source/Uri",
+    "Source/Value",
+    "Source/Vector",
+    "Theorems/Number",
 ];
+
+// The generator and bundled sources use one import per line. Follow those
+// imports directly so a second certificate cannot lose a dependency. Only
+// catalog entries supply paths or text to the filesystem.
+fn dependencies(code: &str) -> io::Result<Vec<Module>> {
+    fn visit(code: &str, out: &mut Vec<Module>, stack: &mut Vec<&str>) -> io::Result<()> {
+        for name in code.lines().map_while(|s| s.strip_prefix("import ")) {
+            let Some(module) = name.strip_prefix("Leaner.") else {
+                continue;
+            };
+            let path = module.replace('.', "/");
+            let &(id, text) = BUNDLED
+                .iter()
+                .find(|(id, _)| *id == path)
+                .ok_or_else(|| io::Error::other(format!("Missing bundled module {name}.")))?;
+            if out.iter().any(|(built, _)| *built == id) {
+                continue;
+            }
+            if stack.contains(&id) {
+                return Err(io::Error::other(format!("Cyclic bundled import {name}.")));
+            }
+            stack.push(id);
+            visit(text, out, stack)?;
+            stack.pop();
+            out.push((id, text));
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    visit(code, &mut out, &mut Vec::new())?;
+    Ok(out)
+}
 
 pub enum Error {
     Environment(io::Error),
@@ -108,37 +137,7 @@ pub fn check(code: &str) -> Result<(), Error> {
     if local || code.starts_with("import Leaner.Runtime.Number\n") {
         // Give every invocation a private search path, independent of previously built oleans.
         let target = dir.path().join("Leaner");
-        let extra = if local { LOCAL } else { &[] };
-        let proofs = if certified { CERTIFIED } else { &[] };
-        let empty = &FORMULAS[..0];
-        let arithmetic = if code.lines().nth(1) == Some("import Leaner.Source.Local.Arithmetic") {
-            ARITHMETIC
-        } else {
-            empty
-        };
-        let (checker, extension) = match code.lines().next() {
-            Some("import Leaner.Source.Local.Certified") => (EXACT, empty),
-            Some("import Leaner.Source.Local.Formula") => (&FORMULAS[..1], empty),
-            Some("import Leaner.Source.Local.Infix") => (&FORMULAS[..2], arithmetic),
-            Some("import Leaner.Source.Local.Arithmetic") => (&FORMULAS[..2], ARITHMETIC),
-            Some("import Leaner.Source.Local.While") => (&FORMULAS[..2], WHILE),
-            Some("import Leaner.Source.Local.BooleanExpr") => (&FORMULAS[..2], BOOLEAN),
-            Some("import Leaner.Source.Local.Binding") => (&FORMULAS[..2], BINDING),
-            Some("import Leaner.Source.Local.Equality") => (&FORMULAS[..2], EQUALITY),
-            Some("import Leaner.Source.Local.Unary") => (&FORMULAS[..2], UNARY),
-            Some("import Leaner.Source.Local.Branch") => (FORMULAS, BRANCH),
-            Some("import Leaner.Source.Local.Compose") => (FORMULAS, COMPOSE),
-            Some("import Leaner.Source.Local.Predicate") => (&FORMULAS[..3], empty),
-            Some("import Leaner.Source.Local.Named") => (FORMULAS, arithmetic),
-            _ => (empty, empty),
-        };
-        for (module, text) in RUNTIME
-            .iter()
-            .chain(extra)
-            .chain(proofs)
-            .chain(checker)
-            .chain(extension)
-        {
+        for (module, text) in dependencies(code)? {
             let source = target.join(format!("{module}.lean"));
             fs::create_dir_all(source.parent().unwrap())?;
             fs::write(&source, text)?;
@@ -225,4 +224,41 @@ fn invoke(mut command: Command, deadline: Instant, timeout: Duration) -> Result<
         details.push(format!("Lean exited with status {status}."));
     }
     Err(Error::Rejected(details.join("\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_module_graph_covers_every_import_once_before_use() {
+        let mut names = std::collections::BTreeSet::new();
+        for (id, text) in BUNDLED {
+            assert!(names.insert(id));
+            let imports = dependencies(text).unwrap();
+            for import in text
+                .lines()
+                .filter_map(|s| s.strip_prefix("import Leaner."))
+            {
+                let path = import.replace('.', "/");
+                assert!(
+                    imports.iter().any(|(dep, _)| *dep == path),
+                    "{id} -> {import}"
+                );
+            }
+        }
+        let order = dependencies(
+            "import Leaner.Source.Local.Named\nimport Leaner.Source.Local.Conditional\n",
+        )
+        .unwrap();
+        let index = |name| order.iter().position(|(id, _)| *id == name).unwrap();
+        assert!(index("Source/Local/Infix") < index("Source/Local/Named"));
+        assert!(index("Source/Local/Equality") < index("Source/Local/Conditional"));
+        assert_eq!(
+            order.iter().filter(|(id, _)| *id == "Source/Local").count(),
+            1
+        );
+        assert!(!order.iter().any(|(id, _)| *id == "Source/Local/While"));
+        assert!(dependencies("import Leaner.OutOfTree").is_err());
+    }
 }

@@ -52,7 +52,14 @@ fn comparison(test: Node, a: &str, b: &str) -> Option<String> {
     if test.kind() != "BinaryExpression" {
         return None;
     }
-    let op = match test.operator() {
+    let op = comparison_operator(test.operator())?;
+    let (_, x) = formula(test.get("left"), a, b)?;
+    let (_, y) = formula(test.get("right"), a, b)?;
+    Some(format!(".{op} {x} {y}"))
+}
+
+fn comparison_operator(token: &str) -> Option<&'static str> {
+    Some(match token {
         "<" => "lt",
         "<=" => "le",
         ">" => "gt",
@@ -62,10 +69,7 @@ fn comparison(test: Node, a: &str, b: &str) -> Option<String> {
         "==" => "eq",
         "!=" => "ne",
         _ => return None,
-    };
-    let (_, x) = formula(test.get("left"), a, b)?;
-    let (_, y) = formula(test.get("right"), a, b)?;
-    Some(format!(".{op} {x} {y}"))
+    })
 }
 
 fn predicate(e: Node, a: &str, b: &str) -> Option<String> {
@@ -304,6 +308,48 @@ fn primitive_arithmetic(e: Node, x: &str, y: Option<&str>) -> Option<String> {
     }
 }
 
+// Use binding identity first. A parameter named Infinity, NaN or undefined
+// hides the global value even when its argument was omitted.
+fn conditional(e: Node, x: &str, y: Option<&str>) -> Option<String> {
+    let child = |key| conditional(e.get(key), x, y);
+    match e.kind() {
+        "Identifier" if e.text() == x => Some(".first".into()),
+        "Identifier" if Some(e.text()) == y => Some(".second".into()),
+        "Identifier" => match e.text() {
+            "undefined" => Some(".undefined".into()),
+            "NaN" => Some(".nan".into()),
+            "Infinity" => Some(".infinity".into()),
+            _ => None,
+        },
+        "null" => Some(".null".into()),
+        "boolean" => Some(format!("(.bool {})", e.text())),
+        "number" | "bigint" => primitive_arithmetic(e, x, y),
+        "UnaryExpression" if e.operator() == "!" => {
+            Some(format!("(.negated {})", child("argument")?))
+        }
+        "BinaryExpression" | "LogicalExpression" => {
+            let op = match e.operator() {
+                "&&" => "andThen",
+                "||" => "orElse",
+                "??" => "coalesce",
+                t => comparison_operator(t).or_else(|| operator(t))?,
+            };
+            Some(format!(
+                "(.binary .{op} {} {})",
+                child("left")?,
+                child("right")?
+            ))
+        }
+        "ConditionalExpression" => Some(format!(
+            "(.choose {} {} {})",
+            child("test")?,
+            child("consequent")?,
+            child("alternate")?
+        )),
+        _ => None,
+    }
+}
+
 fn compound<'a>(expr: Node<'a>, name: &str) -> Option<(&'a str, Node<'a>)> {
     if expr.kind() != "AssignmentExpression" || expr.get("left").identifier().ok()? != name {
         return None;
@@ -517,22 +563,42 @@ fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
         }
         return Some(arithmetic);
     }
-    if bigint.is_some() {
-        return bigint;
-    }
-    let parameters = match b {
-        Some(b) => format!("(.two \"{a}\" \"{b}\")"),
-        None => format!("(.one \"{a}\")"),
-    };
-    let term = boolean(expression, a, b)?;
-    Some(witness(
-        "BooleanExpr",
+    let specialized = bigint.or_else(|| {
+        let parameters = match b {
+            Some(b) => format!("(.two \"{a}\" \"{b}\")"),
+            None => format!("(.one \"{a}\")"),
+        };
+        let term = boolean(expression, a, b)?;
+        Some(witness(
+            "BooleanExpr",
+            source,
+            name,
+            "BooleanExpr.Correct",
+            &format!(" {parameters} {term}"),
+            "BooleanExpr.certify (by decide) rfl",
+        ))
+    });
+    let term = conditional(expression, a, b)?;
+    let y = b.map_or_else(|| "none".to_owned(), |s| format!("(some \"{s}\")"));
+    let mut general = named_witness(
+        "Conditional",
         source,
         name,
-        "BooleanExpr.Correct",
-        &format!(" {parameters} {term}"),
-        "BooleanExpr.certify (by decide) rfl",
-    ))
+        "Conditional.Correct",
+        &format!(" \"{a}\" {y} {term}"),
+        "Conditional.certify (by decide +kernel) rfl",
+        if specialized.is_some() {
+            "conditional_correct"
+        } else {
+            "correct"
+        },
+    );
+    if let Some(mut primary) = specialized {
+        primary.modules.append(&mut general.modules);
+        primary.theorem.push_str(&general.theorem);
+        return Some(primary);
+    }
+    Some(general)
 }
 
 fn infix(source: &str, name: &str, expression: Node, a: &str, b: &str) -> Option<Witness> {

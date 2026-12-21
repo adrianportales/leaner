@@ -568,13 +568,26 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
   const difference = readFileSync(new URL('../examples/javascript/Difference.lean', import.meta.url), 'utf8');
   const iterative = readFileSync(new URL('../examples/javascript/Iterative.lean', import.meta.url), 'utf8');
   const triangle = readFileSync(new URL('../examples/javascript/Triangle.lean', import.meta.url), 'utf8');
+  const coalesce = readFileSync(new URL('../examples/javascript/Coalesce.lean', import.meta.url), 'utf8');
+  const guarded = readFileSync(new URL('../examples/javascript/Guarded.lean', import.meta.url), 'utf8');
+  const loose = readFileSync(new URL('../examples/javascript/DefaultIfNull.lean', import.meta.url), 'utf8');
   for (const original of [
-    add, difference, iterative, triangle,
+    add, difference, iterative, triangle, coalesce, guarded, loose,
     formula, grant, negate, price, safe, budget, access, revenue, same, strict, integer, early, product, invoice,
   ]) {
     if (verify(t, original) === null) return;
   }
-  for (const [original, from, to] of [
+  const mutations = [
+    [coalesce, '63, 63', '124, 124'],
+    [coalesce, '.coalesce (.read', '.orElse (.read'],
+    [coalesce, '.binary .coalesce', '.binary .orElse'],
+    [loose, '.binary .eq', '.binary .strictEq'],
+    [loose, '.read "fallback") (.read "value"', '.read "value") (.read "fallback"'],
+    [guarded, '.andThen (.read', '.orElse (.read'],
+    [guarded, '.binary .div', '.binary .rem'],
+    [guarded, '"divisor" (some "amount")', '"amount" (some "divisor")'],
+    [access, '.binary .andThen', '.binary .orElse'],
+    [budget, '.binary .ge', '.binary .gt'],
     [formula, '[101, 120', '[100, 120'],
     [formula, '.bin .mul', '.bin .sub'],
     [formula, '.binary .add', '.binary .sub'],
@@ -624,18 +637,47 @@ test('exact-byte proofs reject changed source, instructions, parameter binding a
     [triangle, '"total" 0 .add', '"total" 1 .add'],
     [revenue, '.bin .mul', '.bin .add'],
     [revenue, '"count" "total"', '"total" "count"'],
-  ]) {
-    const changed = original.replace(from, to);
-    assert.notEqual(changed, original);
-    const run = spawnSync(process.env.LEAN || 'lean', ['--stdin'], {
-      env: { ...process.env, LEAN_PATH: resolve('.lake/build/lib/lean') },
-      encoding: 'utf8', timeout: 60_000, input: changed,
-    });
-    assert.ifError(run.error);
-    assert.equal(run.status, 1, from);
-    assert.match(run.stdout + run.stderr, /error:.*(?:type mismatch|decide|failed)/i);
+  ];
+  // Each original above must elaborate by itself. For the negative tests,
+  // share import work, isolate declarations and require a proof failure
+  // inside every individual changed certificate.
+  for (let i = 0; i < mutations.length; i += 6) {
+    checkMutations(mutations.slice(i, i + 6));
   }
 });
+
+function checkMutations(mutations) {
+  const imports = new Set();
+  const cases = [];
+  for (const [original, from, to] of mutations) {
+    const changed = original.replace(from, to);
+    assert.notEqual(changed, original);
+    const lines = changed.split('\n');
+    while (lines[0].startsWith('import ')) imports.add(lines.shift());
+    cases.push({ lines, from });
+  }
+  const input = [...imports];
+  const ranges = cases.map(({ lines, from }, index) => {
+    input.push('namespace Mutation' + index);
+    const first = input.length + 1;
+    input.push(...lines);
+    const last = input.length;
+    input.push('end Mutation' + index);
+    return { first, last, from };
+  });
+  const run = spawnSync(process.env.LEAN || 'lean', ['--stdin'], {
+    env: { ...process.env, LEAN_PATH: resolve('.lake/build/lib/lean') },
+    encoding: 'utf8', timeout: 60_000, maxBuffer: 16 * 1024 * 1024, input: input.join('\n'),
+  });
+  assert.ifError(run.error);
+  const log = run.stdout + run.stderr;
+  assert.equal(run.status, 1, log);
+  const errors = [...log.matchAll(/^<stdin>:(\d+):\d+: error:.*(?:type mismatch|decide|failed)/gmi)];
+  for (const { first, last, from } of ranges) {
+    assert.ok(errors.some(([, n]) => first <= Number(n) && Number(n) <= last),
+      'Missing rejection for ' + from + '\n' + log);
+  }
+}
 
 test('direct calls preserve recursion, argument order, caller scope and exceptions', async t => {
   const source = `

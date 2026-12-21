@@ -1,5 +1,16 @@
 {
   "roots": [
+    "Access.allowed_conditional_correct",
+    "Budget.affordable_conditional_correct",
+    "Safe.quotient_conditional_correct",
+    "Coalesce.coalesce_correct",
+    "DefaultIfNull.defaultIfNull_correct",
+    "Guarded.guarded_correct",
+    "JavaScriptProofs.null_default",
+    "JavaScriptProofs.coalesce_source",
+    "JavaScriptProofs.guarded_division",
+    "JavaScriptProofs.guarded_quotient",
+    "JavaScriptProofs.invalid_cost",
     "Iterative.factorial_correct",
     "Triangle.triangle_correct",
     "JavaScriptProofs.factorial_source",

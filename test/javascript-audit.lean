@@ -11,6 +11,17 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Access.allowed_conditional_correct, `Access.allowed),
+    (`Budget.affordable_conditional_correct, `Budget.affordable),
+    (`Safe.quotient_conditional_correct, `Safe.quotient),
+    (`Coalesce.coalesce_correct, `Coalesce.coalesce),
+    (`DefaultIfNull.defaultIfNull_correct, `DefaultIfNull.defaultIfNull),
+    (`Guarded.guarded_correct, `Guarded.guarded),
+    (`JavaScriptProofs.null_default, `Coalesce.coalesce),
+    (`JavaScriptProofs.coalesce_source, `Leaner.Source.Local.Conditional.ByteTrace),
+    (`JavaScriptProofs.guarded_division, `Guarded.guarded),
+    (`JavaScriptProofs.guarded_quotient, `Guarded.guarded),
+    (`JavaScriptProofs.invalid_cost, `Budget.affordable),
     (`Iterative.factorial_correct, `Iterative.factorial),
     (`Triangle.triangle_correct, `Triangle.triangle),
     (`JavaScriptProofs.factorial_source, `Leaner.Source.Local.While.ByteTrace),
@@ -77,6 +88,21 @@ run_cmd do
 generated witnesses. A weaker statement that mentions the right constants
 can pass the dependency check above but cannot inhabit these types. -/
 open Leaner.Source
+
+example (balance : Value) (cost : JS.Number) (ys : List Local.Event) :
+    Local.Observes (Budget.affordable [balance, .number cost]) ys ↔
+      ys = [.threw .typeError] :=
+  JavaScriptProofs.invalid_cost _ (by simp) ys
+
+example (v fallback : Value) (ys : List Local.Event) :
+    Local.Observes (Coalesce.coalesce [v, fallback]) ys ↔
+      Local.Observes (DefaultIfNull.defaultIfNull [v, fallback]) ys :=
+  JavaScriptProofs.null_default v fallback ys
+
+example (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Guarded.guarded [.bigint b, .bigint a]) ys ↔
+      ys = [.returned (.bigint (if b = 0 then 0 else a.tdiv b))] :=
+  (JavaScriptProofs.guarded_quotient a b ys).trans (JavaScriptProofs.quotient a b ys)
 
 set_option maxRecDepth 4096 in
 example (n : Nat) :

@@ -20,12 +20,38 @@ import Difference
 import NumberProofs
 import Iterative
 import Triangle
+import Coalesce
+import DefaultIfNull
+import Guarded
 
 /-! Properties of the actual compiled functions. The certificates in the
 imports also classify source traces for the exact-byte examples. -/
 open Leaner.Source
 
 namespace JavaScriptProofs
+
+/-- Both return zero, false and the empty string unchanged. -/
+theorem null_default (value fallback : Value) (ys : List Local.Event) :
+    Local.Observes (Coalesce.coalesce [value, fallback]) ys ↔
+      Local.Observes (DefaultIfNull.defaultIfNull [value, fallback]) ys :=
+  (Coalesce.coalesce_correct.coalesce value fallback ys).trans
+    (DefaultIfNull.defaultIfNull_correct.null_default value fallback ys).symm
+
+set_option maxRecDepth 4096 in
+theorem coalesce_source (value fallback : Value) :
+    Local.Conditional.ByteTrace
+      "export function coalesce(value, fallback) {\n    return value ?? fallback;\n}\n".toUTF8.data.toList
+      "coalesce" [value, fallback]
+      [.initialized, .resolved "coalesce",
+        Local.Conditional.outcome (.ok (if value.nullish then fallback else value))] :=
+  (Coalesce.coalesce_correct.call _ _).mpr
+    ((Coalesce.coalesce_correct.coalesce value fallback _).mpr rfl)
+
+theorem guarded_division (divisor amount : Value) (ys : List Local.Event) :
+    Local.Observes (Guarded.guarded [divisor, amount]) ys ↔
+      ys = [Local.Conditional.event
+        (if divisor.truthy then Local.Arithmetic.applyOp .div amount divisor else .ok divisor)] :=
+  Guarded.guarded_correct.guarded_div divisor amount ys
 
 set_option maxRecDepth 4096 in
 theorem factorial_source (n : Nat) :
@@ -169,6 +195,21 @@ theorem affordable (balance cost : Int) (ys : List Local.Event) :
       ys = [.returned (.bool (decide (cost * 2 ≤ balance)))] :=
   (Budget.affordable_correct.2 ⟨balance, cost⟩).2 ys
 
+/-- A missing cost also triggers this fault. The value of balance
+does not affect the evaluation of the right operand. -/
+theorem invalid_cost (args : List Value) (h : ∀ n, args[1]? ≠ some (.bigint n))
+    (ys : List Local.Event) :
+    Local.Observes (Budget.affordable args) ys ↔ ys = [.threw .typeError] := by
+  rw [(Budget.affordable_conditional_correct.2 args).2]
+  simp only [Local.Conditional.Tree.eval, Local.Conditional.Op.keep,
+    bind, Except.bind, pure, Except.pure, Bool.false_eq_true, if_false]
+  cases hx : args[1]? with
+  | none => rfl
+  | some v =>
+    cases v with
+    | bigint n => exact False.elim (h n hx)
+    | _ => rfl
+
 /-- The zero guard protects the division even when both arguments are zero. -/
 theorem quotient (a b : Int) (ys : List Local.Event) :
     Local.Observes (Safe.quotient [.bigint a, .bigint b]) ys ↔
@@ -181,6 +222,11 @@ theorem quotient (a b : Int) (ys : List Local.Event) :
       Local.Predicate.fromInt, BigInt.Term.eval, BigInt.applyOp, Bind.bind, Except.bind,
       Pure.pure, Except.pure, h]
     <;> rfl
+
+theorem guarded_quotient (a b : Int) (ys : List Local.Event) :
+    Local.Observes (Guarded.guarded [.bigint b, .bigint a]) ys ↔
+      Local.Observes (Safe.quotient [.bigint a, .bigint b]) ys :=
+  (Guarded.guarded_correct.guarded_bigints b a ys).trans (quotient a b ys).symm
 
 /-- Rewriting the conditional expression as an early return preserves
 the complete observation, including faults, for all BigInt inputs. -/

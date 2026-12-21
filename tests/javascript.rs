@@ -105,6 +105,9 @@ fn module_mode_rejects_without_executing_or_overwriting_previous_output() {
 fn certificates_require_exact_bytes_and_reproduce_worked_proofs() {
     use leaner::javascript_certificate;
     for (stem, name) in [
+        ("coalesce", "Coalesce"),
+        ("defaultIfNull", "DefaultIfNull"),
+        ("guarded", "Guarded"),
         ("access", "Access"),
         ("revenue", "Revenue"),
         ("same", "Same"),
@@ -292,6 +295,20 @@ fn predicate_certificates_classify_comparisons_and_lazy_alternatives() {
         "a && 1n",
         "a ? 1n : b",
         "a < b ? true : false",
+        "a ?? (b || NaN)",
+        "a ?? b ?? undefined",
+        "a != null ? a : Infinity",
+        "a && b ? a === b : b > 0",
+    ] {
+        let source = format!("export function f(a,b) {{ return {expr}; }}");
+        let proof = leaner::javascript_certificate(&source, &options).unwrap();
+        assert!(proof.contains("Conditional.Correct"), "{expr}");
+    }
+    for expr in [
+        "a == b == -1n",
+        "a && ++b",
+        "a ? b() : 0",
+        "a < b ? true : \"no\"",
     ] {
         let source = format!("export function f(a,b) {{ return {expr}; }}");
         let diagnostics = leaner::javascript_certificate(&source, &options).unwrap_err();
@@ -445,7 +462,22 @@ fn boolean_certificates_preserve_arity_short_circuiting_and_precedence() {
         assert!(code.contains("BooleanExpr.Correct"));
         assert!(code.contains(term));
     }
-    for body in ["x & y", "x ?? y", "x && -y", "x || 0", "x || unknown"] {
+    for (body, op) in [
+        ("x ?? y", "coalesce"),
+        ("x || 0", "orElse"),
+        ("x && y", "andThen"),
+    ] {
+        let src = format!("export function f(x,y){{return {body};}}");
+        let code = leaner::javascript_certificate(&src, &options).unwrap();
+        assert!(code.contains(&format!("(.binary .{op} .first")));
+    }
+    let proof = leaner::javascript_certificate(
+        "export function f(undefined,NaN){return undefined ?? NaN;}",
+        &options,
+    )
+    .unwrap();
+    assert!(proof.contains("(.binary .coalesce .first .second)"));
+    for body in ["x & y", "x ?? y++", "x && -y", "x || 0x3", "x || unknown"] {
         let src = format!("export function enabled(x,y) {{ return {body}; }}");
         let err = leaner::javascript_certificate(&src, &options).unwrap_err();
         assert_eq!(err[0].code, "JS_CERTIFICATE");
