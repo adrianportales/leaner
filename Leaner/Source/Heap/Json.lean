@@ -249,31 +249,38 @@ private def member (space : Units) (p : Units × Printed) : Printed := do
   return some (fun tail => key ++ write tail)
 
 mutual
-  private def printTree (space indent : Units) : Tree → Printed
+  private def printTree (preserve : Bool) (space indent : Units) : Tree → Printed
     | .prim v => primitive v
     | .array items => do
-      let tokens ← (printItems space (indent ++ space) items).mapM arrayItem
+      let tokens ← (printItems preserve space (indent ++ space) items).mapM arrayItem
       return some (container 91 93 space indent tokens)
     | .object fields => do
-      let entries := visibleFields (printFields space (indent ++ space) fields)
-      let ordered := entries.foldr (fun p acc => insertField (rank p.1) p acc) []
+      let entries := printFields preserve space (indent ++ space) fields
+      let ordered := if preserve then entries else
+        (visibleFields entries).foldr (fun p acc => insertField (rank p.1) p acc) []
       let tokens ← ordered.mapM (member space)
       return some (container 123 125 space indent (tokens.filterMap id))
 
-  private def printItems (space indent : Units) : List Tree → List Printed
+  private def printItems (preserve : Bool) (space indent : Units) : List Tree → List Printed
     | [] => []
-    | t :: ts => printTree space indent t :: printItems space indent ts
+    | t :: ts => printTree preserve space indent t :: printItems preserve space indent ts
 
-  private def printFields (space indent : Units) : List (Units × Tree) → List (Units × Printed)
+  private def printFields (preserve : Bool) (space indent : Units) : List (Units × Tree) → List (Units × Printed)
     | [] => []
-    | (k, t) :: ts => (k, printTree space indent t) :: printFields space indent ts
+    | (k, t) :: ts => (k, printTree preserve space indent t) :: printFields preserve space indent ts
 end
 
 /-- Serialize a finite data tree. Undefined at the root stays undefined,
 in arrays it becomes null, and object properties containing it are omitted.
 Live BigInts throw, even inside a nested container. -/
 def render (tree : Tree) (space : Value := .undefined) : Except Fault Value := do
-  let some write ← printTree (gap space) [] tree | return .undefined
+  let some write ← printTree false (gap space) [] tree | return .undefined
+  return .string (write [])
+
+/-- Serialize fields already visited in their observable order, including
+the custom order of a property list or an ownKeys trap. -/
+def renderOrdered (tree : Tree) (space : Value) : Except Fault Value := do
+  let some write ← printTree true (gap space) [] tree | return .undefined
   return .string (write [])
 
 private theorem lookup_put {α} (fields : List (Units × α)) (k key : Units) (v : α) :

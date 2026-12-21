@@ -179,7 +179,7 @@ private def groups (items callback : Val) : Eval (List (Key × List Val)) := do
   discard <| requireCallable callback
   let it ← iterator items
   let mut acc := []
-  for i in [0:9007199254740991] do
+  for i in steps 9007199254740991 do
     let some v ← it.step | return acc
     try
       let key ← toKey (← call callback .undefined [v, .nat i])
@@ -251,7 +251,7 @@ Exceeding the model's traversal guard blocks the execution. -/
 private def walkPrototypes (start : Nat) (check : Nat → Eval (Option Val))
     (absent : Val) : Eval Val := do
   let mut current := start
-  for _ in [0:9007199254740991] do
+  for _ in steps 9007199254740991 do
     if let some v ← check current then return v
     let some next ← prototype current | return absent
     current := next
@@ -294,6 +294,7 @@ private def builtinTag (id : Nat) : Eval String := do
   | some (.box (.prim (.number _))) => return "Number"
   | some (.box (.prim (.string _))) => return "String"
   | some (.date _) => return "Date"
+  | some (.regexp _) => return "RegExp"
   | _ => return "Object"
 
 private def objectToString (receiver : Val) : Eval Val := do

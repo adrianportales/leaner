@@ -195,7 +195,44 @@ def core : Setup Unit := do
 
 def build (setup : Setup Unit) : World :=
   match setup.run {} with
-  | .ok (_,w) => w
+  | .ok (_,w) => { w with intrinsics := w.intrinsics.reverse }
   | .error message => { setupError := some message }
+
+private def layout : List (String × Nat) :=
+  [("Object.prototype",0), ("globalThis",1), ("Function.prototype",2)]
+
+/-- Separate the shape of the initial arrays from their contents. A
+kernel reduction of a closed function can allocate and read a fresh
+object without unfolding the installation of every standard method. -/
+private def indexArray {α : Type} (a : Array α) (size : Nat) (fallback : α) : Array α :=
+  ((List.range size).map fun i => a[i]?.getD fallback).toArray
+
+private theorem indexArray_eq {α : Type} (a : Array α) (fallback : α) :
+    indexArray a a.size fallback = a := by
+  apply Array.ext
+  · simp [indexArray]
+  · intro i _ hi
+    simp [indexArray, Array.getElem?_eq_getElem hi, hi]
+
+def validLayout (w : World) (size : Nat) : Bool :=
+  w.setupError.isNone && w.global == 1 && w.intrinsics.take 3 == layout &&
+  w.store.objects.size == size && w.slots.size == size && w.cells == ({} : Cells)
+
+def indexed (w : World) (size : Nat) : World :=
+  { w with
+    global := 1, setupError := none, cells := {}
+    intrinsics := layout ++ w.intrinsics.drop 3
+    store.objects := indexArray w.store.objects size {}
+    slots := indexArray w.slots size none }
+
+theorem indexed_eq (w : World) (size : Nat) (h : validLayout w size) : indexed w size = w := by
+  simp only [validLayout, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨⟨⟨⟨err, globalId⟩, first⟩, objects⟩, slots⟩, cells⟩ := h
+  have os := indexArray_eq w.store.objects {}
+  have ss := indexArray_eq w.slots none
+  rw [objects] at os
+  rw [slots] at ss
+  unfold indexed
+  rw [os, ss, ← first, List.take_append_drop, ← globalId, ← err, ← cells]
 
 end Leaner.Source.Heap.Realm
