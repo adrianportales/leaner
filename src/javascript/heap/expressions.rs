@@ -372,6 +372,15 @@ impl<'a> Builder<'a, '_> {
             "MetaProperty" if n.get("meta").text() == "import" => {
                 self.emit(format!(".importMeta {}", self.file))
             }
+            "ImportExpression" => {
+                self.expression(n.get("source"))?;
+                if let Some(options) = n.child("options") {
+                    self.expression(options)?;
+                } else {
+                    self.emit(UNDEFINED);
+                }
+                self.emit(format!(".dynamicImport {}", self.file));
+            }
             "ArrowFunctionExpression" | "FunctionExpression" | "ClassExpression" => {
                 self.named(n, "")?
             }

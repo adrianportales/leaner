@@ -1,4 +1,5 @@
 import Leaner.Source.Heap.Functions
+import Leaner.Source.Heap.JsonObjects
 
 /-!
 A linked bundle starts with one instruction stream per source module.
@@ -23,11 +24,23 @@ private def state (i : Nat) : Eval ModuleState := do
 private def save (i : Nat) (s : ModuleState) : Eval Unit :=
   editWorld fun w => { w with moduleStates := w.moduleStates.setIfInBounds i s }
 
+private def queue (job : Promises.Job) : Eval Unit :=
+  editWorld fun w => { w with promiseJobs := w.promiseJobs.enqueue job }
+
+private def resolveImport (index : Nat) (cap : Promises.Capability) (result : Except Val Val) :
+    Eval Unit := do
+  let value ← match result with
+    | .error reason => pure (Except.error reason)
+    | .ok _ => do pure (.ok (Val.obj (← atIndex (← world).namespaces index)))
+  queue (.resolveImport cap value)
+
 private def finish (i : Nat) (result : Except Val Val) : Eval Unit := do
   let status := match result with
     | .ok _ => ModuleStatus.done
     | .error e => .failed e
-  save i { (← state i) with status, pending := [] }
+  let s ← state i
+  save i { s with status, pending := [], imports := [] }
+  for (member, cap) in s.imports.reverse do resolveImport member cap result
 
 /-- Start a ready module. Only a body containing top-level await adds
 a completion job. Synchronous ancestors run directly in dependency order. -/
@@ -96,12 +109,32 @@ private def exit (i : Nat) (active : List Nat) : Eval (List Nat) := do
     if i == j then return rest
   block "invalid module component"
 
+/-- Load the complete requested graph before evaluating any of its bodies.
+Malformed JSON and deferred parse/link failures are catchable on import.
+Each edge can contribute one additional work item, including cycles. -/
+private def validate (p : Program) (entry bound : Nat) : Eval Unit := do
+  let mut todo := [entry]
+  let mut seen := Array.replicate p.modules.size false
+  for _ in steps bound do
+    let i :: rest := todo | return
+    todo := rest
+    if ← atIndex seen i then continue
+    seen := seen.setIfInBounds i true
+    let m ← atIndex p.modules i
+    if let some e := m.loadError then fault e
+    if m.path.endsWith ".json" then discard <| checked (Json.parse (utf16 (← atIndex p.sources i)))
+    todo := m.requests ++ todo
+  block "module loading limit"
+
 /-- Explicit depth-first evaluation permits independent sibling modules
 to start while earlier siblings await. Each file is entered at most
 once. Each dependency contributes two additional work items. -/
 private def evaluate (entry : Nat) : Eval Unit := do
   let p ← program
   let bound := p.modules.foldl (fun n m => n + 1 + 2 * m.requests.length) 2
+  if let .error e ← Promises.capture (validate p entry bound) then
+    finish entry (.error e)
+    return
   let mut todo := [Visit.enter entry]
   let mut active := []
   let mut index := 0
@@ -130,6 +163,81 @@ private def evaluate (entry : Nat) : Eval Unit := do
           save i { (← state i) with status := .failed e, root := some i, pending := [] }
         return
   block "module traversal limit"
+
+/-- A queued import consults the current cycle root. Every waiter gets a
+distinct Promise while sharing the module's namespace and completion. -/
+def load (i : Nat) (cap : Promises.Capability) : Eval Unit := do
+  if (← state i).status == .linked then evaluate i
+  let root := (← state i).root.getD i
+  let s ← state root
+  match s.status with
+  | .done => resolveImport i cap (.ok .undefined)
+  | .failed e => resolveImport i cap (.error e)
+  | .running | .waiting => save root { s with imports := (i, cap) :: s.imports }
+  | _ => block "incomplete module traversal"
+
+private def portable (s : String) : Bool :=
+  let base := ((s.splitOn ".").headD "").toUpper
+  !s.isEmpty && !s.endsWith "." &&
+    s.toList.all (fun c => c.isAlphanum || ['.', '_', '-'].contains c) &&
+    !["CON", "PRN", "AUX", "NUL"].contains base &&
+    !(base.length == 4 && ["COM", "LPT"].contains (base.take 3) &&
+      "123456789".toList.contains (base.toList.getLast?.getD '0'))
+
+/-- The host knows only portable IDs in the supplied inventory. It never
+consults a directory, URL loader, package map or network. -/
+def resolve (importer : String) (text : Units) : Option String := do
+  guard (text.all (· < 128))
+  let name := String.mk (text.map (fun c => Char.ofNat c.toNat))
+  guard (name.startsWith "./" || name.startsWith "../")
+  guard (name.endsWith ".js" || name.endsWith ".mjs" || name.endsWith ".json")
+  let mut parts := (importer.splitOn "/").reverse.drop 1
+  for segment in name.splitOn "/" do
+    if segment == "." then continue
+    if segment == ".." then
+      let _ :: rest := parts | none
+      parts := rest
+    else
+      guard (portable segment)
+      parts := segment :: parts
+  return String.intercalate "/" parts.reverse
+
+private def wantsJSON (opts : Val) : Eval Bool := do
+  if opts == .undefined then return false
+  let attrs ← getName (← requireObject opts) "with"
+  if attrs == .undefined then return false
+  let id ← requireObject attrs
+  -- Collect all own enumerable entries before checking any values.
+  let mut entries := []
+  for key in ← keys id do
+    if let .str name := key then
+      if let some p ← own id key then
+        if p.enumerable then entries := (name, ← getKey id key) :: entries
+  if entries.isEmpty then return false
+  let [(key, value)] := entries | fault .typeError
+  ensure (key == utf16 "type" && value == .str "json")
+  return true
+
+private def requested (file : Nat) (spec opts : Val) : Eval Nat := do
+  let text ← toUnits spec
+  let json ← wantsJSON opts
+  let modules := (← program).modules
+  let some path := resolve (← atIndex modules file).path text | fault .typeError
+  ensure (path.endsWith ".json" == json)
+  for (m, i) in modules.toList.zipIdx do
+    if m.path == path then return i
+  fault .typeError
+
+def dynamicImport (file : Nat) (spec opts : Val) : Eval Val := do
+  let cap ← Promises.newCapability
+  match ← Promises.capture (requested file spec opts) with
+  | .error e => discard <| Promises.deliver cap (.error e)
+  | .ok index => queue (.loadModule index cap)
+  return cap.promise
+
+def jsonValue (file : Nat) : Eval Val := do
+  let text ← atIndex (← program).sources file
+  Json.run "JSON.parse" .undefined [.str text] none
 
 private def awaitEvaluation (index : Nat) : Eval Val := do
   match (← state index).status with

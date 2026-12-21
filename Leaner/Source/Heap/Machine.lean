@@ -121,6 +121,9 @@ def Runtime.perform (rt : Runtime) (q : Request) : Eval Reply := do
   | .moduleComplete index result =>
     Modules.complete index result
     return .value .undefined
+  | .loadModule index cap =>
+    Modules.load index cap
+    return .value .undefined
   | .call fn receiver args newTarget => return .value (← Proxies.invoke rt.native fn receiver args newTarget)
   | .primitive v hint => return .value (← primitiveAction v hint)
   | .enterUser _ => block "call frame entered out of sequence"

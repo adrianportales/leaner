@@ -149,6 +149,8 @@ inductive Status where
 inductive Job where
   | thenable (promise : Nat) (receiver method : Val)
   | reaction (target : Reaction) (result : Except Val Val)
+  | loadModule (index : Nat) (cap : Capability)
+  | resolveImport (cap : Capability) (result : Except Val Val)
   deriving Repr
 
 structure Jobs where
@@ -197,6 +199,8 @@ structure ModuleState where
   low : Nat := 0
   root : Option Nat := none
   pending : List Nat := []
+  /-- Each import request wants its own member of a completed component. -/
+  imports : List (Nat × Promises.Capability) := []
   deriving Repr
 
 inductive AsyncTarget where

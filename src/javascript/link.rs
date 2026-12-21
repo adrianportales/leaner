@@ -6,12 +6,12 @@ use super::{Digest, HashMap, HashSet, Node, Program, Sha256, unsupported};
 use crate::ast::Syntax;
 use crate::{CompileOptions, Diagnostic, Mode, Rejection, check, compiler_stack, diagnostics};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 type Checked<T> = std::result::Result<T, Vec<Diagnostic>>;
 
-/// A reachable input, in discovery order. The entry is first.
+/// A potentially reachable input, in discovery order. The entry is first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct JavaScriptModule {
     pub path: String,
@@ -26,7 +26,7 @@ pub struct ModuleRequest {
     pub resolved: String,
 }
 
-/// One Lean module with the exact reachable input identities and request graph.
+/// One Lean module with the input identities and static request graph.
 /// Linked programs use trusted lowering. They do not carry a byte certificate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct JavaScriptBundle {
@@ -35,15 +35,18 @@ pub struct JavaScriptBundle {
     pub requests: Vec<ModuleRequest>,
 }
 
-fn valid(path: &str) -> bool {
-    crate::project::valid_path(path) && (path.ends_with(".js") || path.ends_with(".mjs"))
+fn valid(path: &str, json: bool) -> bool {
+    crate::project::valid_path(path)
+        && (path.ends_with(".js") || path.ends_with(".mjs") || (json && path.ends_with(".json")))
 }
 
 // Permit dot segments only inside the declared logical root. Never guess a
 // file extension, follow URL escapes or consult the current working directory.
 fn resolve(importer: &str, specifier: &str) -> Option<String> {
     if !(specifier.starts_with("./") || specifier.starts_with("../"))
-        || !(specifier.ends_with(".js") || specifier.ends_with(".mjs"))
+        || ![".js", ".mjs", ".json"]
+            .iter()
+            .any(|ext| specifier.ends_with(ext))
     {
         return None;
     }
@@ -61,7 +64,7 @@ fn resolve(importer: &str, specifier: &str) -> Option<String> {
         }
     }
     let path = parts.join("/");
-    valid(&path).then_some(path)
+    valid(&path, true).then_some(path)
 }
 
 fn at(path: &str, message: impl Into<String>) -> Vec<Diagnostic> {
@@ -74,6 +77,8 @@ struct Unit<'a> {
     tree: Vec<Syntax>,
     edges: HashMap<Vec<u16>, usize>,
     chain: String,
+    eager: bool,
+    load_error: Option<&'static str>,
 }
 
 impl Unit<'_> {
@@ -104,7 +109,7 @@ pub fn compile_javascript_modules(
     options: &CompileOptions,
 ) -> Checked<JavaScriptBundle> {
     crate::validate_options(Mode::JavaScript, options).map_err(|e| diagnostics(entry, "", e))?;
-    let (units, requests) = discover(entry, files)?;
+    let (units, requests) = discover(entry, files, false)?;
     compiler_stack(|| link(&units, requests, &options.namespace))
         .map_err(|err| diagnostics(entry, "", vec![err]))?
 }
@@ -112,27 +117,88 @@ pub fn compile_javascript_modules(
 /// Resolve an explicit closed set of strict ECMAScript modules and lower
 /// their initialization, live imports and namespace objects to the Lean heap.
 /// The linker reads only the supplied sources, in discovery order.
+/// JSON requests require an explicit type attribute. A computed dynamic
+/// import conservatively includes the supplied inventory, while literal
+/// imports include their target when present. Only static requests appear
+/// in the request list. Runtime imports evaluate modules on demand.
 pub fn compile_javascript_heap_modules(
     entry: &str,
     files: &[(&str, &str)],
     options: &CompileOptions,
 ) -> Checked<JavaScriptBundle> {
     crate::validate_options(Mode::Heap, options).map_err(|e| diagnostics(entry, "", e))?;
-    let (units, requests) = discover(entry, files)?;
+    let (units, requests) = discover(entry, files, true)?;
     compiler_stack(|| live::link(&units, requests, &options.namespace))
         .map_err(|err| diagnostics(entry, "", vec![err]))?
+}
+
+fn static_request<'a>(
+    importer: &str,
+    item: Node,
+    literal: Node,
+    sources: &HashMap<&'a str, &'a str>,
+    heap: bool,
+) -> crate::Result<(String, &'a str)> {
+    let attrs = item.list("attributes");
+    if !heap && !attrs.is_empty() {
+        return Err(unsupported(item));
+    }
+    let spec = String::from_utf16(literal.units())
+        .map_err(|_| literal.reject("JS_LINK", "A module path has an unpaired surrogate."))?;
+    if heap {
+        let json = match attrs.as_slice() {
+            [] => false,
+            [a] if super::heap::export_name(a.get("key")).is_ok_and(|k| k == "type")
+                && a.get("value")
+                    .units()
+                    .iter()
+                    .copied()
+                    .eq("json".encode_utf16()) =>
+            {
+                true
+            }
+            _ => return Err(item.reject("JS_LINK", "Unsupported import attributes.")),
+        };
+        if json != spec.ends_with(".json") {
+            return Err(literal.reject(
+                "JS_LINK",
+                "Only JSON modules require the type 'json' attribute.",
+            ));
+        }
+    }
+    let Some((&target, _)) =
+        resolve(importer, &spec).and_then(|p| sources.get_key_value(p.as_str()))
+    else {
+        let extensions = if heap {
+            ".js, .mjs or .json"
+        } else {
+            ".js or .mjs"
+        };
+        return Err(literal.reject(
+            "JS_LINK",
+            format!(
+                "Unresolved request {spec:?}. Supply an explicit relative {extensions} module."
+            ),
+        ));
+    };
+    Ok((spec, target))
 }
 
 fn discover<'a>(
     entry: &str,
     files: &[(&'a str, &'a str)],
+    heap: bool,
 ) -> Checked<(Vec<Unit<'a>>, Vec<ModuleRequest>)> {
     let mut sources = HashMap::new();
     for &(path, source) in files {
-        if !valid(path) || sources.insert(path, source).is_some() {
+        if !valid(path, heap && path != entry) || sources.insert(path, source).is_some() {
             return Err(at(
                 path,
-                "Expected a unique portable .js or .mjs module ID.",
+                if heap && path != entry {
+                    "Expected a unique portable .js, .mjs or .json module ID."
+                } else {
+                    "Expected a unique portable .js or .mjs module ID."
+                },
             ));
         }
     }
@@ -143,38 +209,65 @@ fn discover<'a>(
     let mut ids = HashMap::from([(entry, 0)]);
     let mut units = Vec::new();
     let mut requests = Vec::new();
-    // Discover each file once. Retain repeated requests in statement order.
-    while units.len() < pending.len() {
+    // Finish the static closure first. Errors in modules reachable only
+    // through import() reject its Promise at load time. Tool failures and
+    // unsupported lowering still stop compilation.
+    let mut deferred = BTreeMap::new();
+    let mut eager = true;
+    loop {
+        if units.len() == pending.len() {
+            let Some((target, chain)) = deferred.pop_first() else {
+                break;
+            };
+            if ids.contains_key(target) {
+                continue;
+            }
+            eager = false;
+            ids.insert(target, pending.len());
+            pending.push((target, chain));
+        }
         let (path, chain) = pending[units.len()].clone();
         let source = sources[path];
-        let tree = check::javascript(source).map_err(|mut errors| {
-            for error in &mut errors {
-                write!(error.message, " Import chain: {chain}.").unwrap();
+        let mut load_error = None;
+        let tree = if path.ends_with(".json") {
+            // No source text from JSON enters the JavaScript parser. The
+            // Lean JSON grammar constructs the default export from its bytes.
+            vec![Syntax::default()]
+        } else {
+            match check::javascript(source) {
+                Ok(tree) => tree,
+                Err(errors) if !eager && errors.iter().all(|e| e.code == "JS_SYNTAX") => {
+                    load_error = Some("syntaxError");
+                    vec![Syntax::default()]
+                }
+                Err(mut errors) => {
+                    for error in &mut errors {
+                        write!(error.message, " Import chain: {chain}.").unwrap();
+                    }
+                    return Err(diagnostics(path, source, errors));
+                }
             }
-            diagnostics(path, source, errors)
-        })?;
+        };
         let mut unit = Unit {
             path,
             source,
             tree,
             edges: HashMap::new(),
             chain,
+            eager,
+            load_error,
         };
         for item in Node::root(&unit.tree).list("body") {
             let Some(literal) = item.child("source") else {
                 continue;
             };
-            if !item.list("attributes").is_empty() {
-                return Err(unit.error(unsupported(item)));
-            }
-            let spec = String::from_utf16(literal.units()).map_err(|_| {
-                unit.error(literal.reject("JS_LINK", "A module path has an unpaired surrogate."))
-            })?;
-            let Some((&target, _)) =
-                resolve(path, &spec).and_then(|p| sources.get_key_value(p.as_str()))
-            else {
-                return Err(unit.error(literal.reject("JS_LINK",
-                    format!("Unresolved request {spec:?}. Supply an explicit relative .js or .mjs module."))));
+            let (spec, target) = match static_request(path, item, literal, &sources, heap) {
+                Ok(edge) => edge,
+                Err(error) if eager => return Err(unit.error(error)),
+                Err(_) => {
+                    unit.load_error = Some("typeError");
+                    break;
+                }
             };
             let id = *ids.entry(target).or_insert_with(|| {
                 pending.push((target, format!("{} -> {target}", unit.chain)));
@@ -186,6 +279,34 @@ fn discover<'a>(
                 specifier: spec,
                 resolved: target.into(),
             });
+        }
+        if unit.load_error.is_some() {
+            unit.tree = vec![Syntax::default()];
+        } else if heap {
+            let mut dynamic = BTreeSet::new();
+            for expr in Node::root(&unit.tree)
+                .all()
+                .filter(|n| n.js_kind() == "ImportExpression")
+            {
+                let spec = expr.get("source");
+                if spec.kind() != "string" {
+                    dynamic.extend(sources.keys().copied());
+                    break;
+                }
+                if let Ok(name) = String::from_utf16(spec.units())
+                    && let Some(id) = resolve(path, &name)
+                    && let Some((&target, _)) = sources.get_key_value(id.as_str())
+                {
+                    dynamic.insert(target);
+                }
+            }
+            for target in dynamic {
+                if !ids.contains_key(target) {
+                    deferred
+                        .entry(target)
+                        .or_insert_with(|| format!("{} -> {target}", unit.chain));
+                }
+            }
         }
         units.push(unit);
     }

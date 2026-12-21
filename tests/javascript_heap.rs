@@ -275,3 +275,72 @@ fn live_graph_checks_unused_requests_and_protects_module_boundaries() {
         "JS_NUMBERS"
     );
 }
+
+#[test]
+fn dynamic_imports_are_closed_and_separate_from_static_requests() {
+    use leaner::compile_javascript_heap_modules as link;
+    let opts = CompileOptions::default();
+    let mut files = [
+        ("main.js", "export function f(){return import('./a.js')}"),
+        ("a.js", "import './sub/b.mjs'; export const n=1;"),
+        ("sub/b.mjs", ""),
+        ("never.js", "not valid!"),
+    ];
+    let bundle = link("main.js", &files, &opts).unwrap();
+    assert_eq!(bundle.modules.len(), 3);
+    assert_eq!(bundle.requests.len(), 1);
+    assert_eq!(bundle.requests[0].importer, "a.js");
+    assert_eq!(bundle.requests[0].resolved, "sub/b.mjs");
+    assert!(bundle.code.contains("order := [0]"));
+    assert!(bundle.code.contains(".dynamicImport 0"));
+    assert!(!bundle.code.contains("never.js"));
+    files[0].1 = "export function f(path){return import(path)}";
+    let all = link("main.js", &files, &opts).unwrap();
+    assert_eq!(all.modules.len(), 4);
+    assert!(all.code.contains("loadError := some .syntaxError"));
+    let mut reversed = files;
+    reversed.reverse();
+    assert_eq!(link("main.js", &reversed, &opts).unwrap(), all);
+    files[0].1 = "import './never.js'; export function f(path){return import(path)}";
+    assert_eq!(
+        link("main.js", &files, &opts).unwrap_err()[0].code,
+        "JS_SYNTAX"
+    );
+    files[0].1 = "export function f(){return import('./missing.js')}";
+    assert_eq!(link("main.js", &files, &opts).unwrap().modules.len(), 1);
+    assert!(heap("export function f(){return import('./main.js')}").contains(".dynamicImport 0"));
+}
+
+#[test]
+fn only_the_heap_linker_accepts_explicit_json_dependencies() {
+    use leaner::{compile_javascript_heap_modules as link, compile_javascript_modules as local};
+    let opts = CompileOptions::default();
+    let mut files = [
+        ("main.js", "import v from './d.json' with {type:'json'};"),
+        ("d.json", "{\"x\":1}"),
+    ];
+    let json = link("main.js", &files, &opts).unwrap();
+    assert!(json.code.contains(".jsonModule 1"));
+    assert_eq!(json.requests[0].resolved, "d.json");
+    assert_eq!(
+        local("main.js", &files, &opts).unwrap_err()[0].code,
+        "JS_LINK"
+    );
+    assert_eq!(
+        link("d.json", &files, &opts).unwrap_err()[0].code,
+        "JS_LINK"
+    );
+    for text in [
+        "import v from './d.json'",
+        "import {x} from './d.json' with {type:'json'}",
+        "import v from './d.json' with {type:'bogus'}",
+        "export * from './d.json' with {type:'json',foo:'bar'}",
+        "import './main.js' with {type:'json'}",
+    ] {
+        files[0].1 = text;
+        assert_eq!(
+            link("main.js", &files, &opts).unwrap_err()[0].code,
+            "JS_LINK"
+        );
+    }
+}

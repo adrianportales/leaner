@@ -1078,3 +1078,184 @@ open Leaner.Source.Heap
 #guard observe 5000 (Generated.descriptor []) == .returned (.bool true)
 `);
 });
+
+compareModules('heap dynamic imports resolve lazily, share namespaces and await dependencies', [
+  {
+    "main.mjs": "export async function read(){return (await import('./a.mjs')).x}",
+    "a.mjs": "export const x=8;",
+  },
+  {
+    "main.mjs": "export async function read(){ const a=import('./a.mjs'),b=import('./a.mjs'); const [m,n]=await Promise.all([a,b]);return a!==b&&m===n&&m===await import('./a.mjs')&&m.s===n.s; }",
+    "a.mjs": "export const s=await Symbol();",
+  },
+  {
+    "main.mjs": "export async function read(){ const n=await import('./a.mjs');return n.add()+n.x; }",
+    "a.mjs": "export let x=1n;export function add(){return ++x}",
+  },
+  {
+    "main.mjs": "import * as ns from './a.mjs';export async function read(){ const n=await import('./a.mjs');return n===ns&&ns.default===n.default; }",
+    "a.mjs": "export default {y:7};",
+  },
+  {
+    "main.mjs": "export async function read(){const {go}=await import('./sub/a.mjs');return go('b.mjs')}",
+    "sub/a.mjs": "export async function go(name){return (await import('../'+name)).default}",
+    "b.mjs": "export {f as default} from './sub/c.mjs';",
+    "sub/c.mjs": "export const f=10n;",
+    "other.mjs": "throw new Error('should not be loaded')",
+  },
+  {
+    "main.mjs": "export async function read(){let e;try{await import('./bad.mjs')}catch(x){e=x}try{await import('./bad.mjs')}catch(x){return x===e&&e.value===3}}",
+    "bad.mjs": "await 0; throw {value:3}",
+  },
+  {
+    "main.mjs": "export async function read(){const l=await Promise.allSettled([import('./bad.mjs'),import('./bad.mjs')]);return l[0].reason===l[1].reason&&l[0].reason.value===2n}",
+    "bad.mjs": "import './bad2.mjs';",
+    "bad2.mjs": "throw {value:2n}",
+  },
+  {
+    "main.mjs": "export async function read(){return await import('./then.mjs')}",
+    "then.mjs": "export function then(resolve){resolve(3n)}",
+  },
+  {
+    "main.mjs": "export let n=0; export function bump(){return ++n} export async function read(){let x=n;const {a}=await import('./a.mjs');const b=await import('./a.mjs');return ''+x+a+b.a+n;}",
+    "a.mjs": "import {bump} from './main.mjs'; export const a=bump();",
+  },
+  {
+    "main.mjs": "const {default:n}=await import('./a.mjs');export function read(){return n}",
+    "a.mjs": "export default await 8;",
+  },
+  {
+    "main.mjs": "export async function read(){const {v}=await import('./a.mjs');return v}",
+    "a.mjs": "import {b} from './b.mjs';export const v=await b(); export function left(){return 4}",
+    "b.mjs": "import {left} from './a.mjs';export function b(){return left()+1}",
+  },
+  {
+    "main.mjs": "export async function read(){try{await import(Symbol())}catch(e){return e.name}}",
+    "other.mjs": "throw 5",
+  },
+  {
+    "main.mjs": "export async function read(){let log='';let v={toString(){log+='s';return './a.mjs'}};let p=import(v,(log+='o',{get with(){log+='w';return {}}}));log+='p';return log+(await p).x}",
+    "a.mjs": "export const x='a';",
+  },
+  {
+    "main.mjs": "export async function read(){let log='';let p;try{p=import({toString(){throw 4}});log+='p';await p}catch(e){return log+e}}",
+    "other.mjs": "",
+  },
+  {
+    "main.mjs": "export async function read(){let log='';try{let p=import('./a.mjs',(()=>{throw 8})());log+='p';await p}catch(e){return log+e}}",
+    "a.mjs": "",
+  },
+  {
+    "main.mjs": "export async function read(){let log='';try{let p=import('./a.mjs',{get with(){throw 9}});log+='p';await p}catch(e){return log+e}}",
+    "a.mjs": "",
+  },
+], true);
+
+compareModules('heap JSON modules preserve data and identity across static and dynamic imports', [
+  {
+    "main.mjs": "import data from './d.json' with {type:'json'}; export function read(){return data.x[1]}",
+    "d.json": "{\"x\":[1,42]}",
+  },
+  {
+    "main.mjs": "import * as ns from './d.json' with {'type':'json'}; export function read(){return Object.keys(ns).join()+'='+ns.default}",
+    "d.json": "\"abc\"",
+  },
+  {
+    "main.mjs": "import value from './d.json' with {type:'json'};export async function read(){value.p=8;let r=(await import('./d.json',{with:{type:'json'}}));return value===r.default&&r.default.p===8&&value.__proto__.p===2&&({}).p===undefined}",
+    "d.json": "{\"__proto__\":{\"p\":2},\"p\":3}",
+  },
+  {
+    "main.mjs": "import {data} from './other.mjs';export function read(){return data[1]===null&&Object.is(data[0],-0)}",
+    "other.mjs": "export {default as data} from './x.json' with {type:'json'};",
+    "x.json": "[-0,null]",
+  },
+  {
+    "main.mjs": "export async function read(){const d=await import('./x.json',{with:{type:'json'}});return d.default.a}",
+    "x.json": "{\"a\":12,\"a\":19}",
+  },
+  {
+    "main.mjs": "export async function read(){const fn=JSON.parse;JSON.parse=()=>7;try{return (await import('./x.json',{with:{type:'json'}})).default}finally{JSON.parse=fn}}",
+    "x.json": "5",
+  },
+  {
+    "main.mjs": "export async function read(){try{await import('./x.json')}catch(e){return e.name}}",
+    "x.json": "[true]",
+  },
+  {
+    "main.mjs": "export async function read(){try{await import('./x.mjs',{with:{type:'json'}})}catch(e){return e.name}}",
+    "x.mjs": "export default 8;",
+  },
+  {
+    "main.mjs": "export async function read(){try{await import('./x.json',{with:{type:'json'}})}catch(e){return e.name}}",
+    "x.json": "[1,]",
+  },
+  {
+    "main.mjs": "export async function read(){const path='./x.json';return (await import(path,{with:Object.defineProperty({type:'json'},'key',{value:1})})).default[0]}",
+    "x.json": "[\"\\ud800\",\"𠮷\"]",
+  },
+], true);
+
+compareModules('heap dynamic imports detect parse and binding errors before evaluating siblings', [
+  {
+    "main.mjs": "export async function read(){try{await import('./x.mjs')}catch(e){return e.name}}",
+    "x.mjs": "export const if = 1;",
+  },
+  {
+    "main.mjs": "export async function read(){try{await import('./x.mjs')}catch(e){return e.name}}",
+    "x.mjs": "import {y} from './y.mjs';",
+    "y.mjs": "export const z=2;",
+  },
+  {
+    "main.mjs": "export async function read(){try{await import('./x.mjs')}catch(e){return e.name}}",
+    "x.mjs": "export {y} from './y.mjs';",
+    "y.mjs": "export const z=2;",
+  },
+  {
+    "main.mjs": "export let n=0;export const mark=()=>n++;export async function read(){try{await import('./x.mjs')}catch(e){return e.name+n}}",
+    "x.mjs": "import './side.mjs'; import './y.json' with {type:'json'};",
+    "side.mjs": "import {mark} from './main.mjs';mark();",
+    "y.json": "[1,]",
+  },
+  {
+    "main.mjs": "export async function read(){const path='./ok.mjs';return (await import(path)).v}",
+    "ok.mjs": "export let v=15;",
+    "bad.mjs": "if",
+    "b.mjs": "import 'not-present'",
+  },
+  {
+    "main.mjs": "export async function read(){const path='./ok.mjs';return (await import(path)).v}",
+    "ok.mjs": "export let v=32;",
+    "a.mjs": "export * from './junk.mjs'",
+    "junk.mjs": "export {x} from './y.mjs';",
+    "y.mjs": "export const z=1;",
+  },
+  {
+    "main.mjs": "export async function read(){let log='';try{let p=import('./x.mjs',{with:{get a(){log+='a';return 0},get b(){log+='b';throw 9}}});log+='p';await p}catch(e){return log+e}}",
+    "x.mjs": "",
+  },
+], true);
+
+test('heap dynamic imports stay inside the supplied logical root', t => {
+  const source = `
+    export const val = 9n;
+    export async function self(){return (await import('././main.js')).val}
+    export async function denied(name){try{await import(name)}catch(e){return e instanceof TypeError}}
+    export async function attrs(){let log='';try{const p=import('./main.js',{with:{
+      get a(){log+='a';return 1},get b(){log+='b';throw 9}
+    }});log+='p';await p}catch(e){return log+e}}
+  `;
+  const names = ['../main.js','./x.mjs','./main.js?x','node:fs','/main.js',
+    './%6dain.js','././../main.js','./main.js#x','https://example.invalid'];
+  const checks = names.map((name, i) =>
+    '#eval checkCase ' + i + ' (awaitEntry Generated.ts_program "denied" [' + scalar(name) +
+    ']) (.ok (.bool true))\n').join('');
+  const log = verify(t, translate(source) + harness + checks + `
+#eval checkCase 10 (awaitEntry Generated.ts_program "self" []) (.ok (.bigint 9))
+#eval checkCase 11 (awaitEntry Generated.ts_program "attrs" []) (.ok ${scalar('abp9')})
+`);
+  if (log != null) assert.equal(log.trim(), '');
+  verify(t, translate("await import('./main.js');export const f=()=>5") + `
+open Leaner.Source.Heap
+#guard observe 12000 (Generated.f []) == .blocked "pending top-level await without scheduled jobs"
+`);
+});

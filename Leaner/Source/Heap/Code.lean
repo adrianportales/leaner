@@ -46,6 +46,8 @@ inductive Instr where
   | regexp (source flags : Units)
   | template (parts : List (Option Units × Units))
   | importMeta (file : Nat)
+  | dynamicImport (file : Nat)
+  | jsonModule (file : Nat)
   | dup (depth : Nat)
   | swap
   | pop
@@ -156,6 +158,8 @@ structure ModulePlan where
   evaluate : Nat
   requests : List Nat := []
   hasTLA : Bool := false
+  /-- A deferred parse or link error on a dynamic import path. -/
+  loadError : Option Fault := none
   spaces : List (String × Nat) := []
   imports : List (String × Nat × String) := []
   exports : List (String × Nat × String) := []

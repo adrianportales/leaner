@@ -307,6 +307,30 @@ pub(crate) fn emit(root: Node, source: &str, namespace: &str, certify: bool) -> 
     } else {
         None
     };
+    // A direct single-file invocation has a fixed logical ID. Import
+    // expressions can resolve its own namespace or reject unknown IDs.
+    if root.all().any(|n| n.js_kind() == "ImportExpression") {
+        let mut names = Vec::new();
+        if root
+            .list("body")
+            .iter()
+            .any(|s| s.js_kind().starts_with("Export"))
+        {
+            names.extend(exports.iter().map(|(e, b)| (e.clone(), 0, b.clone())));
+            names.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+        }
+        let input = ModuleInput {
+            root,
+            path: "main.js",
+            source,
+            load_error: None,
+            requests: vec![],
+            spaces: vec![],
+            imports: vec![],
+            exports: names,
+        };
+        return linked(&[input], &[0], &exports, namespace).map_err(|(_, e)| e);
+    }
     let mut jobs = vec![Job {
         node: root,
         source: None,
@@ -347,6 +371,7 @@ pub(super) struct ModuleInput<'a> {
     pub root: Node<'a>,
     pub path: &'a str,
     pub source: &'a str,
+    pub load_error: Option<&'static str>,
     pub requests: Vec<usize>,
     pub spaces: Vec<(String, usize)>,
     pub imports: Vec<Resolved>,
@@ -369,8 +394,11 @@ impl ModuleInput<'_> {
             .map(|(name, target)| format!("({}, {target})", quote(name)))
             .collect::<Vec<_>>()
             .join(", ");
+        let failure = self
+            .load_error
+            .map_or_else(String::new, |kind| format!("loadError := some .{kind}, "));
         format!(
-            "{{ path := {}, hoist := {hoist}, evaluate := {evaluate}, requests := {:?}, hasTLA := {has_tla}, spaces := [{spaces}], imports := [{}], exports := [{}] }}",
+            "{{ path := {}, hoist := {hoist}, evaluate := {evaluate}, requests := {:?}, hasTLA := {has_tla}, {failure}spaces := [{spaces}], imports := [{}], exports := [{}] }}",
             quote(self.path),
             self.requests,
             resolved_names(&self.imports),
@@ -406,7 +434,11 @@ pub(super) fn linked(
         let file = files[index];
         let mut builder = Builder::new(&mut jobs, file);
         if let Some(m) = inputs.get(index) {
-            let bounds = builder.linked_body(job.node).map_err(|e| (file, e))?;
+            let bounds = if m.path.ends_with(".json") {
+                builder.linked_json()
+            } else {
+                builder.linked_body(job.node).map_err(|e| (file, e))?
+            };
             records.push(m.record(bounds, builder.uses_await));
         } else {
             builder.body(&job).map_err(|e| (file, e))?;

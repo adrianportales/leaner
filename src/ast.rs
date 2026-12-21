@@ -58,6 +58,14 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Scan the flat syntax inventory without depending on hash map order.
+    pub fn all(self) -> impl Iterator<Item = Self> {
+        self.tree.iter().map(move |data| Self {
+            tree: self.tree,
+            data,
+        })
+    }
+
     fn at(self, index: usize) -> Self {
         Self {
             tree: self.tree,

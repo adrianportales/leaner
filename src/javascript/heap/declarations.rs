@@ -208,6 +208,19 @@ impl<'a> Builder<'a, '_> {
         Ok(())
     }
 
+    pub(super) fn linked_json(&mut self) -> (usize, usize) {
+        self.reserve("*default*", false);
+        self.emit(".moduleEnd");
+        let hoist = self.ops.len();
+        self.emit(".moduleEnd");
+        let evaluate = self.ops.len();
+        self.emit(format!(".jsonModule {}", self.file));
+        self.emit(".init \"*default*\"");
+        self.emit(UNDEFINED);
+        self.emit(".ret");
+        (hoist, evaluate)
+    }
+
     pub(super) fn linked_body(&mut self, root: Node<'a>) -> Result<(usize, usize)> {
         self.allow_await = true;
         let items = root.list("body");

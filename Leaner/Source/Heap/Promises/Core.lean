@@ -205,6 +205,8 @@ def runJob (resumeAsync : Nat → Bool → Val → Eval Unit) : Eval Bool := do
     if let .error reason := completion then
       discard <| call pair.reject .undefined [reason]
   | .reaction r result => runReaction resumeAsync r result
+  | .loadModule index cap => discard <| request (.loadModule index cap)
+  | .resolveImport cap result => discard <| deliver cap result
   return true
 
 /-! Promise.all, allSettled and any retain a shared list in iteration

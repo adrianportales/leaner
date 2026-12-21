@@ -185,6 +185,10 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .regexp source flags => push (← RegexObjects.literal source flags)
   | .template parts => push (← templateObject parts)
   | .importMeta file => push (← Modules.meta file)
+  | .dynamicImport file =>
+    let opts ← pop
+    push (← Modules.dynamicImport file (← pop) opts)
+  | .jsonModule file => push (← Modules.jsonValue file)
   | .dup n => push (← peek n)
   | .swap =>
     let x ← pop

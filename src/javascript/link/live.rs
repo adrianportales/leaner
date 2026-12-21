@@ -28,6 +28,11 @@ struct Record<'a> {
 
 fn record<'a>(id: usize, unit: &'a Unit) -> Result<Record<'a>> {
     let mut r = Record::default();
+    if unit.path.ends_with(".json") {
+        r.entries
+            .insert("default".into(), Target::Local((id, "*default*".into())));
+        return Ok(r);
+    }
     let items = Node::root(&unit.tree).list("body");
     let mut forwarded = HashMap::new();
     // A local export specifier can precede the corresponding import.
@@ -205,17 +210,27 @@ pub(super) fn link(
             })
         };
         let mut imports = vec![];
+        let mut load_error = unit.load_error;
         for (name, target, key, s) in &r.imports {
-            let (origin, local) = lookup(*target, key, *s)?;
-            imports.push((name.clone(), origin, local));
+            match lookup(*target, key, *s) {
+                Ok((origin, local)) => imports.push((name.clone(), origin, local)),
+                Err(e) if unit.eager => return Err(e),
+                Err(_) => load_error = Some("syntaxError"),
+            }
         }
         for (target, key, s) in &r.indirect {
-            lookup(*target, key, *s)?;
+            if let Err(e) = lookup(*target, key, *s) {
+                if unit.eager {
+                    return Err(e);
+                }
+                load_error = Some("syntaxError");
+            }
         }
         inputs.push(heap::ModuleInput {
             root: Node::root(&unit.tree),
             path: unit.path,
             source: unit.source,
+            load_error,
             requests: r.dependencies.clone(),
             spaces: r.spaces.clone(),
             imports,
