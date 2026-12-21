@@ -16,7 +16,8 @@ def isConstructor (v : Val) : Eval Bool := do
 
 def isArray (v : Val) : Eval Bool := do
   let .obj id := v | return false
-  return (← world).store.isArray id
+  let target ← resolveProxyChain id false
+  return (← world).store.isArray target
 
 def iteratorFrom (v method : Val) : Eval Iterator := do
   let id ← requireObject (← call method v)

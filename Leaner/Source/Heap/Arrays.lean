@@ -34,6 +34,7 @@ replaced. A null constructor throws, but a null @@species selects Array. -/
 def species (id len : Nat) : Eval Nat := do
   if !(← isArray (.obj id)) then return ← newArray len
   let ctor ← getName id "constructor"
+  if ← isConstructor ctor then checkFunctionRealm ctor
   let choice ← match ctor with
     | .obj c => do
       let v ← getKey c (← wellKnown "species")
