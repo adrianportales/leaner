@@ -65,9 +65,6 @@ impl Scope<'_> {
         {
             return Err(unsupported(*count));
         }
-        if property == "toString" && !args.is_empty() {
-            return Ok(None); // Number and BigInt can take a radix.
-        }
         let base = if let Some(saved) = saved {
             saved.to_owned()
         } else {
@@ -83,7 +80,8 @@ impl Scope<'_> {
         let second = values.get(1).map_or(UNDEFINED, String::as_str);
         Ok(Some(match property {
             "valueOf" => receiver,
-            "toString" => format!("(.unary .toString {receiver})"),
+            "toString" if values.is_empty() => format!("(.unary .toString {receiver})"),
+            "toString" => format!("(.toRadix {receiver} {first})"),
             "toFixed" | "toPrecision" | "toExponential" => {
                 format!("(.decimal .{property} {receiver} {first})")
             }

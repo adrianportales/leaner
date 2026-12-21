@@ -638,3 +638,28 @@ test('optional chains stop at the chain boundary and skip effects on absent valu
   await checkFunctions(t, 'function get(x){return x;} export const f = x => get?.(x)?.length;',
     [['f', [null]], ['f', ['a']]]);
 });
+
+test('primitive toString coerces radices after all arguments and uses shortest round-trip digits', async t => {
+  await checkBodies(t, [
+    ['return x.toString(2);', -13.75],
+    ['return x.toString(16);', 0.1],
+    ['return x.toString("16");', -0],
+    ['return x.toString(32.5);', 31.5],
+    ['return x.toString(16);', 0x123456789abcdef0123456789abcdefn],
+    ['return x.toString(36);', -1295n],
+    ['return x.toString(3);', 111111111111111111111111111111n],
+    ['return x.toString(1);', Infinity],
+    ['return x.toString(37);', 1n],
+    ['return x.toString(10n);', 2],
+    ['return x.toString(undefined);', 2],
+    ['return x.toString(2n);', 'ignored'],
+    ['return x.toString(0);', false],
+    ['return x.toString(0, 1n / 0n);', 1],
+    ['return x?.toString?.(16);', 15],
+  ]);
+  // Node 22.16 produces a different value here. Check the recommended
+  // ECMA-262 nearest spelling, including the last base-12 digit.
+  const code = translate('export const digits = () => (0.1).toString(12);') + observer;
+  verify(t, code + 'example : result (Generated.digits []) 20 = some ' +
+    returned('0.124972497249724b') + ' := by decide +kernel\n');
+});
