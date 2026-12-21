@@ -287,6 +287,7 @@ private def builtinTag (id : Nat) : Eval String := do
   if ← isArray (.obj id) then return "Array"
   let slot ← getSlot id
   if let some .arguments := slot then return "Arguments"
+  if let some (.mappedArguments _) := slot then return "Arguments"
   if ← callable (.obj id) then return "Function"
   match slot with
   | some (.error _) => return "Error"

@@ -231,6 +231,8 @@ inductive Slot where
   /-- A transient Reference Record held only by instructions. -/
   | superRef (parent receiver : Val)
   | arguments
+  /-- Live formal parameter cells for a non-strict simple parameter list. -/
+  | mappedArguments (entries : List (Key × Binding))
 
 structure SymbolInfo where
   description : Option Units
