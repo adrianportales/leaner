@@ -71,6 +71,9 @@ def evaluate (host : Host) (fuel : Nat) (p : Program) : Outcome :=
   | .threw fault => ⟨events, .threw fault⟩
   | _ => ⟨events, .exhausted⟩
 
+/-- Shared step limit for the file host and generated script proofs. -/
+def defaultFuel := 2 * maxBytes
+
 def run (bytes : List UInt8) (host : Host) (fuel : Nat) : Except Diagnostic Outcome := do
   let program ← parse bytes
   return evaluate host fuel program

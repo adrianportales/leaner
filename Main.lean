@@ -34,7 +34,7 @@ private def render : Event → Option String
 
 private def runFile (path : String) : IO UInt32 := do
   let bytes ← readSource path
-  match run bytes .console (2 * maxBytes) with
+  match run bytes .console defaultFuel with
   | .error e => diagnose path bytes e
   | .ok ⟨_, .threw fault⟩ =>
     IO.eprintln s!"{path}: uncaught {repr fault}"
