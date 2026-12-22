@@ -1,4 +1,4 @@
-import Leaner.Source.Heap.Scalar
+import Leaner.Source.Heap.Dates.Locale
 
 /-!
 Date internal slots in the UTC host profile. Conversion hooks run in
@@ -24,6 +24,9 @@ private def setters : List (String × Nat × Date.Set) :=
    ("Milliseconds", 1, .milliseconds)].flatMap fun (field, len, op) =>
      [("set" ++ field, len, op), ("setUTC" ++ field, len, op)]
 
+private def localeMethods : List (String × Locale.Required) :=
+  [("toLocaleString", .any), ("toLocaleDateString", .date), ("toLocaleTimeString", .time)]
+
 def setup : Realm.Setup Unit := do
   discard <| Realm.constructor "Date" 7
   Realm.methods "Date" (Primitive.date ++ [("now",0)])
@@ -31,6 +34,7 @@ def setup : Realm.Setup Unit := do
   Realm.methods "Date.prototype" (setters.map fun (name,len,_) => (name,len))
   Realm.methods "Date.prototype" [("toJSON",1), ("getYear",0), ("setYear",1)]
   Realm.alias "Date.prototype" "toGMTString" "Date.prototype.toUTCString"
+  Realm.methods "Date.prototype" (localeMethods.map fun (name,_) => (name,0))
   Realm.symbolMethod "Date.prototype" "toPrimitive" 1 false
 
 private def now : Eval JS.Number := do
@@ -71,6 +75,7 @@ private def method (name : String) (receiver : Val) (args : List Val) : Eval Val
     if hint == .str "string" || hint == .str "default" then return ← ordinaryPrimitive id true
     fault .typeError
   let some (.date old) ← getSlot id | fault .typeError
+  if let some need := localeMethods.lookup name then return ← Locale.format need old args
   if let some op := getters.lookup name then return .prim (← checked (Date.get op (.number old)))
   if name == "getYear" then
     let y ← checked (Date.get .fullYear (.number old))
@@ -101,5 +106,40 @@ def run : Native := fun name receiver args newTarget => do
   | "Date.now" => return .prim (.number (← now))
   | "Date.parse" | "Date.UTC" => scalarBuiltin name receiver args newTarget
   | _ => method (name.drop "Date.prototype.".length) receiver args
+
+private def localeFixture (p : Program) (time : JS.Number) : Context :=
+  { program := p, world := {
+      store.objects := HeapArray.ofArray #[{},{}]
+      slots := HeapArray.ofArray #[some (.date time), none] } }
+
+-- Receiver validation and the invalid-date return precede all observable
+-- locale lookups. A Date prototype impostor carries no Date slot.
+example (p : Program) (args : List Val) :
+    let c := localeFixture p .nan
+    run "Date.prototype.toLocaleString" (.obj 0) args none c = .ok (.str "Invalid Date") c ∧
+    run "Date.prototype.toLocaleString" (.obj 1) args none c = .error (.fault .typeError) c := by
+  intro c
+  exact ⟨rfl, rfl⟩
+
+-- Mutating the object while retrieving locales.length cannot change
+-- which instant is formatted. The mutation itself remains in the world.
+set_option maxRecDepth 16384 in
+example (p : Program) :
+    let c := localeFixture p .zero
+    let changed := localeFixture p .nan
+    ∃ k, run "Date.prototype.toLocaleDateString" (.obj 0) [.obj 1] none c =
+        .suspend (.get 1 .length (.obj 1)) c k ∧
+      k (.ok (.value (.nat 0))) changed = .ok (.str "1/1/1970") changed := by
+  intro c changed
+  refine ⟨_, rfl, ?_⟩
+  dsimp only [c, changed]
+  rfl
+
+example (p : Program) :
+    let c := localeFixture p .zero
+    run "Date.prototype.toLocaleTimeString" (.obj 0) [.str "en-US-u-hc-h23"] none c =
+      .ok (.str "00:00:00") c := by
+  dsimp only
+  rfl
 
 end Leaner.Source.Heap.Dates
