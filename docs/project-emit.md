@@ -234,6 +234,57 @@ certificate. The two-call property is a separate replay under the stated
 protocol. Neither the TypeScript erasure nor a particular JS engine is
 verified by this replay.
 
+### Replay the two annotated declarations
+
+These are separate proof fixtures. They leave the `--project certify`
+grammar and report unchanged. With the locked packages, Rust binary and
+pinned Lean available, run the checks from the repository root.
+
+```sh
+lake build Leaner.Check.Erasure
+LEANER_REQUIRE_LEAN=1 node --test test/erasure.test.mjs test/bigint-machine.test.mjs
+```
+
+The [replay](../test/erasure.test.mjs) uses the exact [Boolean source](../tests/claims/Boolean.ts)
+and just the `grant` declaration from [Quota.ts](../examples/Quota.ts).
+It captures the stock TypeScript 5.9.3 writes for strict ES2022 and
+ESNext modules. Each must match a frozen JS body and its complete
+source map comment. The test checks the project input and module digests,
+absence of runtime requests, JS number policy and the fresh linked Lean
+definitions. The model never reads a source map.
+
+1. [Artifact claims](../tests/claims/Artifacts.lean) use the JS byte
+   grammars and check each imported project body by definitional equality.
+   They require no TypeScript proof. The [audit](../tests/claims/ErasureReview.lean)
+   checks that neither artifact proof depends on the TypeScript semantics.
+2. [Typed declarations](../Leaner/Source/TypeScript.lean) are exact ASCII
+   forms. Negation has a truth table. The grant rule distinguishes depleted
+   budget, nonpositive request, fitting request and capped request in
+   that order. These rules share the event types with the JS model.
+   [Erasure](../Leaner/Check/Erasure.lean) equates complete typed and JS
+   traces under the respective byte checks.
+3. [Policy claims](../tests/claims/Erasure.lean) connect those traces to
+   the linked bodies. Two Boolean calls restore the initial input. For
+   all mathematical BigInts `a` and `r`, the helper and the imported
+   readable `Quota.grant` return `max 0 (min a r)`.
+
+The caller supplies primitive arguments with exact arity and an undefined
+receiver in one ordinary realm, without interference or resource exhaustion.
+Annotations impose no runtime guard. Changing `value: boolean` to
+`value: unknown` yields the same JS file. The source obligation then fails
+while the independently replayed JS theorem still applies. These limited
+declarations do not validate arbitrary TypeScript syntax or compiler options.
+
+[QuotaPolicy](../tests/claims/QuotaPolicy.lean) proves a separate property
+of the generated Lean definition. With a nonnegative budget and a list of
+records, the allocator returns the smaller of the budget and the sum of
+positive enabled amounts. A constant-zero implementation still satisfies
+the bounds but fails this property on budget 2 and a single enabled
+request for 1. Relating the original loop to that list still requires
+ordinary dense iteration, stable data properties, absence of reentrant
+reads and evidence of no writes or other effects. The theorem says
+nothing about fairness or individual recipients.
+
 ## Run a capture
 
 Select a trusted Node executable and the directory containing the locked
