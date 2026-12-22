@@ -79,7 +79,7 @@ fn conflicts(a: &str, b: &str) -> bool {
     true
 }
 
-fn linked(metadata: &Metadata) -> bool {
+pub(super) fn linked(metadata: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -90,7 +90,7 @@ fn linked(metadata: &Metadata) -> bool {
     metadata.is_symlink()
 }
 
-fn check_file(file: &File) -> Result<Metadata, ViewError> {
+pub(super) fn check_file(file: &File) -> Result<Metadata, ViewError> {
     let metadata = file.metadata()?;
     #[cfg(windows)]
     let links = winapi_util::file::information(file)?.number_of_links();

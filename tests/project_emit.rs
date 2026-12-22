@@ -1,5 +1,6 @@
 use leaner::project::{
     Edge, EmitMode, FileKind, ProjectCompiler, ProjectSnapshot, SnapshotRequest, Toolchain,
+    TranslationTarget,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -202,6 +203,11 @@ fn project_type_only_edges_do_not_become_runtime_imports() {
     assert!(heap.executable.requests.is_empty());
     assert!(!heap.executable.code.contains("unused"));
     let unchecked = compiler.check(&snapshot, EmitMode::Unchecked).unwrap();
+    assert!(
+        unchecked
+            .translation_artifact(&snapshot, &Default::default(), TranslationTarget::Heap)
+            .is_err()
+    );
     let error = unchecked
         .translate_javascript(&snapshot, &Default::default())
         .unwrap_err();
@@ -245,10 +251,127 @@ fn a_resolved_declaration_cannot_supply_a_missing_runtime_module() {
     let build = compiler.check(&snapshot, EmitMode::Standard).unwrap();
     assert!(build.bundle.blockers.is_empty());
     assert_eq!(build.facts.edges[0].to.as_deref(), Some("dep.d.ts"));
+    assert!(
+        build
+            .translation_artifact(
+                &snapshot,
+                &Default::default(),
+                TranslationTarget::JavaScript
+            )
+            .is_err()
+    );
     let error = build
         .translate_javascript(&snapshot, &Default::default())
         .unwrap_err();
     assert_eq!(error[0].code, "JS_LINK");
     assert_eq!(error[0].file_name, "dist/main.js");
     assert!(error[0].message.contains("./dep.js"));
+}
+
+#[test]
+fn publication_binds_the_rebuilt_translation_and_never_replaces_a_generation() {
+    let compiler = compiler();
+    let prepare = |value| {
+        let snapshot = capture_pair(
+            compiler.tools().clone(),
+            "import { n } from './dep.js'; export function read() { return n(); }",
+            &format!("export function n(): bigint {{ return {value}n; }}"),
+        );
+        let build = compiler.check(&snapshot, EmitMode::Standard).unwrap();
+        build
+            .translation_artifact(&snapshot, &Default::default(), TranslationTarget::Heap)
+            .unwrap()
+    };
+    let old = prepare(1);
+    let new = prepare(2);
+    assert_ne!(old.digest(), new.digest());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    old.stage(root).unwrap().publish().unwrap();
+    prepare(1).verify(root).unwrap();
+    let path = root.join(format!("{}.json", old.digest()));
+    let bytes = fs::read(&path).unwrap();
+    use sha2::{Digest, Sha256};
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), old.digest());
+    let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["target"], "heap");
+    assert_eq!(
+        data["translation"]["executable"]["requests"][0]["resolved"],
+        "dist/dep.js"
+    );
+    drop(new.stage(root).unwrap());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    assert_eq!(
+        new.verify(root).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    let first = new.stage(root).unwrap();
+    let second = new.stage(root).unwrap();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            start.wait();
+            first.publish()
+        });
+        start.wait();
+        let other = second.publish();
+        let results = [writer.join().unwrap(), other];
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert_eq!(
+            results.into_iter().find_map(Result::err).unwrap().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+    });
+    new.verify(root).unwrap();
+    old.verify(root).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn publication_rejects_changed_staging_files_corruption_and_aliases() {
+    let compiler = compiler();
+    let snapshot = capture_pair(
+        compiler.tools().clone(),
+        "import { n } from './dep.js'; export function read() { return n(); }",
+        "export function n(): bigint { return 1n; }",
+    );
+    let build = compiler.check(&snapshot, EmitMode::Standard).unwrap();
+    let artifact = build
+        .translation_artifact(
+            &snapshot,
+            &Default::default(),
+            TranslationTarget::JavaScript,
+        )
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let staged = artifact.stage(root).unwrap();
+    let temporary = fs::read_dir(root).unwrap().next().unwrap().unwrap().path();
+    fs::write(temporary, b"unexpected").unwrap();
+    assert!(staged.publish().is_err());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+
+    artifact.stage(root).unwrap().publish().unwrap();
+    let path = root.join(format!("{}.json", artifact.digest()));
+    let alias = root.join("alias");
+    fs::hard_link(&path, &alias).unwrap();
+    assert!(artifact.verify(root).is_err());
+    fs::remove_file(&alias).unwrap();
+    fs::write(&path, b"corrupt").unwrap();
+    assert!(artifact.verify(root).is_err());
+    assert!(artifact.stage(root).unwrap().publish().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"corrupt");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        fs::rename(&path, &alias).unwrap();
+        symlink(&alias, &path).unwrap();
+        assert!(artifact.verify(root).is_err());
+        assert!(artifact.stage(root).unwrap().publish().is_err());
+        assert_eq!(fs::read(&alias).unwrap(), b"corrupt");
+        let linked = root.join("linked");
+        symlink(root, &linked).unwrap();
+        assert!(artifact.stage(&linked.join(".")).is_err());
+        assert!(artifact.verify(&linked).is_err());
+    }
 }

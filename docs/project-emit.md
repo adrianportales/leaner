@@ -65,6 +65,42 @@ changes can affect capture evidence without changing the execution model.
 Use a trusted checker and a stable file inventory. This stage neither
 publishes a deployment nor proves equivalence to the TypeScript source.
 
+## Publish and check a translation
+
+Use an existing, dedicated output directory with trusted ancestors. Keep
+the directory stable during staging and publication. Given a checked build
+and its immutable snapshot, select `TranslationTarget::JavaScript` or
+`TranslationTarget::Heap` and handle translation diagnostics before writing.
+
+```rust
+use leaner::project::TranslationTarget;
+
+let artifact = build.translation_artifact(&snapshot, &options, TranslationTarget::Heap)?;
+let staged = artifact.stage(output_root)?;
+staged.publish()?;
+println!("{}", artifact.digest());
+```
+
+The [publisher](../src/project/publication.rs) writes one
+`<sha256>.json` file per generation. The digest covers the exact JSON
+bytes, including the `ProjectTranslation/1.0` schema, target, namespace
+and complete `LinkedProject` under `translation`. This includes generated
+Lean text and references to capture evidence by digest. Retain the capture
+records separately. The file carries no certificate or deployment approval.
+
+Drop the staged value to cancel. Publication rechecks the staged bytes
+and creates the destination without replacing anything. On
+`AlreadyExists`, call `artifact.verify(output_root)?` before reusing the
+file. Verification rejects linked files, truncation and extra bytes.
+Consumers select a generation by digest. There is no mutable latest file.
+
+To check freshness against disk, capture again, check again and regenerate
+the artifact with the intended target and options. Compare its digest
+with the requested generation and run `verify` on the regenerated artifact.
+Reusing the original snapshot checks only that snapshot. The API assumes
+a filesystem supporting atomic creation without replacement. It does
+not guard against hostile path swaps or guarantee crash durability.
+
 ## Supported project profile
 
 - Declare explicit ordered `.ts` roots and an entry. An optional single
