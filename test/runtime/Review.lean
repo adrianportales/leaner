@@ -31,6 +31,8 @@ run_cmd do
       (``Lemma.Script.Expr.steps_eq, [``Lemma.Script.Expr.steps]),
       (``enough_steps, [``program_run, ``Lemma.Script.Expr.run]),
       (``parsed_trace, [``program_run, ``Executes.exact_trace]),
+      (``parsed_steps, [``parse_size, ``tokenize_length, ``tokensNeeded, ``Lemma.Script.Expr.steps]),
+      (``default_run, [``parsed_steps, ``enough_steps, ``defaultFuel]),
       (``Executes.exact_trace, [``Lemma.Source.Machine.Executes.unique]),
       (``executes_iff, [``run_sound, ``Executes.replay, ``Lemma.Source.Machine.Executes.replay])] do
     let some (.thmInfo root) := env.checked.get.find? name

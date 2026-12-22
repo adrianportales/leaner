@@ -162,4 +162,31 @@ theorem parsed_trace {p : Program} (parsed : parse bytes = .ok p) (xs : List Eve
     ⟨p, parsed, Source.Machine.run_sound (program_run p)⟩
   exact complete.exact_trace xs
 
+private theorem expression_budget (e : Expr) : e.steps + 1 ≤ 2 * e.tokens := by
+  induction e <;> simp only [Expr.steps, Expr.tokens] <;> omega
+
+private theorem program_budget (p : Program) : steps p ≤ 2 * tokensNeeded p := by
+  induction p with
+  | nil => exact Nat.le_refl _
+  | cons s rest ih =>
+    have arg := expression_budget s.argument
+    simp only [steps, tokensNeeded]
+    omega
+
+/-- Two steps per source byte suffice for every successfully parsed script. -/
+theorem parsed_steps {p : Program} (parsed : parse bytes = .ok p) :
+    steps p ≤ 2 * bytes.length ∧ 2 * bytes.length ≤ defaultFuel := by
+  obtain ⟨tokens, limit⟩ := parse_size parsed
+  exact ⟨Nat.le_trans (program_budget p) (Nat.mul_le_mul_left 2 tokens), Nat.mul_le_mul_left 2 limit⟩
+
+/-- The console model never runs out of the CLI's budget on an accepted script. -/
+theorem default_run {p : Program} (parsed : parse bytes = .ok p) :
+    run bytes .console defaultFuel = .ok ⟨trace p, .normal⟩ := by
+  obtain ⟨cost, limit⟩ := parsed_steps parsed
+  obtain ⟨k, hk⟩ := Nat.exists_eq_add_of_le (Nat.le_trans cost limit)
+  unfold run
+  rw [parsed, hk]
+  change Except.ok (evaluate .console _ p) = _
+  rw [enough_steps]
+
 end Lemma.Script

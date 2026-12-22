@@ -39,4 +39,16 @@ structure Diagnostic where
 
 def maxBytes : Nat := 4096
 
+/-- Tokens needed by the expression grammar. Parentheses count as a pair. -/
+def Expr.tokens : Expr → Nat
+  | .literal .. => 1
+  | .group _ e => e.tokens + 2
+  | .binary _ _ l r => l.tokens + 1 + r.tokens
+
+/-- Each call adds the six tokens in `console.log( );`. Empty statements
+and blocks require no evaluator steps and are absent from the syntax tree. -/
+def tokensNeeded : Program → Nat
+  | [] => 0
+  | s :: rest => s.argument.tokens + 6 + tokensNeeded rest
+
 end Lemma.Script

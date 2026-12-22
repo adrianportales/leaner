@@ -64,7 +64,11 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script(' '.repeat(4096), '');
   script('console.log(' + '('.repeat(2040) + '7' + ')'.repeat(2040) + ');', '7\n');
   script('console.log(' + '('.repeat(4084), '', 1, /^hello\.js:1:4097: syntax error/);
-  script('console.log(' + '1+'.repeat(2040) + '1);', '2041\n');
+  // 2,040 binary operations take 8,163 steps in a 4,096-byte file.
+  const dense = 'console.log(' + '1+'.repeat(2040) + '1);\n';
+  assert.equal(Buffer.byteLength(dense), 4096);
+  script(dense, '2041\n');
+  script(dense + '\n', '', 3, /limit/);
   script('console.log(7);'.repeat(273), '7\n'.repeat(273));
 
   // 128 independent small integer results. No eval or shell interpolation.

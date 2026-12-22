@@ -39,3 +39,12 @@ example (p : Program) (bytes : List UInt8) (events : List Event) (h : parse byte
 
 example (p : Program) (k : Nat) : evaluate .console (steps p + k) p = ⟨trace p, .normal⟩ :=
   enough_steps p k
+
+-- No hypothesis about the expression shape, nesting or number of calls.
+example {bytes : List UInt8} {p : Program} (h : parse bytes = .ok p) :
+    steps p ≤ 2 * bytes.length ∧ 2 * bytes.length ≤ defaultFuel :=
+  parsed_steps h
+
+example {bytes : List UInt8} {p : Program} (h : parse bytes = .ok p) :
+    run bytes .console defaultFuel = .ok ⟨trace p, .normal⟩ :=
+  default_run h

@@ -111,4 +111,33 @@ def tokenize (bytes : List UInt8) : Except Diagnostic (List Token) :=
     .error ⟨.limit, ⟨maxBytes, maxBytes + 1⟩, "script exceeds 4096 bytes"⟩
   else scan (bytes.length + 1) 0 bytes [] false
 
+-- Every branch either stops or recurses with at most one more token.
+private theorem scan_length {fuel pos : Nat} {bs : List UInt8} {acc ts : List Token} {br : Bool}
+    (h : scan fuel pos bs acc br = .ok ts) : ts.length ≤ acc.length + fuel := by
+  induction fuel generalizing pos bs acc br with
+  | zero => simp [scan] at h
+  | succ fuel ih =>
+    cases bs with
+    | nil =>
+      simp only [scan, Except.ok.injEq] at h
+      subst ts
+      simp
+    | cons c rest =>
+      rw [scan] at h
+      simp only [bind, Except.bind, pure, Except.pure] at h
+      repeat' first | contradiction | split at h
+      all_goals
+        have smaller := ih h
+        simp only [List.length_cons] at smaller
+        omega
+
+/-- Each scanner step emits at most one token, including the final EOF. -/
+theorem tokenize_length {bytes : List UInt8} {ts : List Token}
+    (h : tokenize bytes = .ok ts) :
+    ts.length ≤ bytes.length + 1 ∧ bytes.length ≤ maxBytes := by
+  unfold tokenize at h
+  split at h
+  · contradiction
+  · exact ⟨by simpa using scan_length h, by omega⟩
+
 end Lemma.Script
