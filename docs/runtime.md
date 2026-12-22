@@ -112,18 +112,37 @@ statement. Reaching the empty statement list is the only normal endpoint.
 `executes_iff` relates this definition to a successful bounded run.
 An exhausted run cannot on its own establish divergence.
 
-For any parsed program under the console host, `parsed_trace` identifies
-the whole trace by evaluating each expression recursively in order.
-`Expr.steps_eq` proves the expression cost and `enough_steps` proves
-that the calculated program budget, or any larger one, suffices. The
-example needs 11 steps. The tests check that ten leave the run incomplete.
+For the console host, `parsed_trace` identifies the whole trace by
+evaluating each expression recursively in order. The cost is exact.
+`normal_iff` proves that a run completes normally with a given trace
+exactly when the budget covers `steps p` and the events equal `trace p`.
+With less fuel, `insufficient_steps` proves exhaustion and a strict prefix
+of the events. For example, the fixture needs 11 steps. Ten leave its
+single event pending.
 
-This proof concerns the pure model with a fixed console binding. It shares
-the parser and Number operations with the executable. It assumes those
-definitions capture the intended semantics. Agreement with the full
-ECMAScript specification, sufficient CLI fuel for every admissible byte
-string, the native compiler, filesystem and terminal remain separate
-obligations. The comparison of the actual printed bytes is a host test.
+### Why the default budget suffices
+
+The [scanner](../Lemma/Script/Lex.lean) produces at most one token per
+input byte plus the end marker. The [parser](../Lemma/Script/Parse.lean)
+accounts for the tokens consumed by every expression and the six tokens
+surrounding each argument. An expression costs at most twice its token
+count minus one step. The surrounding tokens cover lookup and logging.
+For any successful parse of `bytes` into `p`, `parsed_steps` proves
+
+```lean
+steps p ≤ 2 * bytes.length ∧ 2 * bytes.length ≤ defaultFuel
+```
+
+Thus `default_run` guarantees normal completion with the entire trace
+for every accepted script under the fixed console model. A 4,096-byte
+test with 2,040 additions needs 8,163 steps. The default is 8,192.
+
+The bound counts evaluator transitions. It gives no time or memory
+guarantee for the parser, arithmetic or native process. The host can
+still reject Number values it cannot print. The proof uses the model's
+parser and Number operations. Agreement with ECMAScript, the native
+compiler, filesystem and terminal remain separate obligations. The
+comparison of the actual printed bytes is a host test.
 
 ## Checks and scope
 
