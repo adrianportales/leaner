@@ -1,8 +1,11 @@
 # 04 · ECMAScript semantics and the Lean runtime
 
-**Decision.** Give the JavaScript emitted by the selected TypeScript build an explicit operational semantics in Lean. Generate convenient pure definitions when their correspondence to that semantics can be established. The runtime is an object of proof in its own right. Correct code generation on top of an incorrect addition, property lookup or job rule can certify the wrong result.
-
-The first language baseline is [ECMA-262, 16th edition, June 2025](https://262.ecma-international.org/16.0/). An ES2022 TypeScript emit target can execute against this baseline. The emit target, available declarations, language edition and deployed engine are separate choices. Record all four. Deal with later editions under RT-30. See [TypeScript](02-typescript.md), [compiler](03-compiler.md), [modules and hosts](05-modules-and-hosts.md) and [proofs](06-proofs.md) for the adjoining contracts.
+**Decision.** Parse and execute ECMAScript directly in Lean 4. The executable
+rules are also the subject of program proofs. Start with
+[ECMA-262, 16th edition, June 2025](https://262.ecma-international.org/16.0/).
+The [runtime roadmap](09-roadmap.md) sets the delivery order. Use the RT
+requirements below as a language inventory. References to TypeScript emit,
+translation and generated definitions describe the earlier compiler design.
 
 The existing [semantic contract](../docs/semantics.md) is a useful restricted case. Its result-only relation deliberately forgets allocation, aliases and effects. Even a function taking an apparently immutable record can trigger a getter, and a zero-argument function can allocate a fresh object on each call. Generalizing the syntax without changing that relation would invalidate client proofs.
 

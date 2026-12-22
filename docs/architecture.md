@@ -1,5 +1,7 @@
 # How Leaner works
 
+> Historical compiler design. See the [Lean 4 runtime roadmap](../specs/09-roadmap.md) for current priorities.
+
 Leaner helps developers answer questions about code that would be hard to
 settle by testing alone. For example, can a function that promises to return
 an unsigned number ever return a negative one?
@@ -134,7 +136,7 @@ The original TypeScript path still relies on trust in the translator and
 its [input assumptions](semantics.md). A proof about the generated function
 alone cannot detect a mistake that changed the function during translation.
 
-The [roadmap](../specs/09-roadmap.md) tackles that gap in stages. First
+The [roadmap](../specs/legacy-roadmap.md) tackles that gap in stages. First
 make builds reproducible, then identify the executable files, then prove
 that a small translation preserves behavior. Expand to more language
 features, libraries and runtime environments as each becomes checkable.
