@@ -1828,3 +1828,168 @@ checkHeap('heap ES2026 byte decoders commit complete chunks and revalidate after
   ["const x=Object.getOwnPropertyDescriptor(Uint8Array.prototype,'setFromHex');return x.value.length===1&&x.value.name==='setFromHex'&&x.writable&&x.configurable&&!x.enumerable", true],
   ["const a=Uint8Array.fromHex('00feff');return Uint8Array.fromBase64(a.toBase64({alphabet:'base64url'}),{alphabet:'base64url',lastChunkHandling:'strict'}).toHex()", "00feff"],
 ]);
+
+compareScripts('heap script eval shares live bindings and preserves strict lexical scope', [
+  "eval('var x=3');x",
+  "let x=2;eval('x+=3');x",
+  "let x=2;eval('var x=4');x",
+  "const x=5;eval('let x=3;x')",
+  "let x=2;(0,eval)('x+=5');x",
+  "let x=2;function f(){let x=3;return (0,eval)('x')}f()",
+  "function f(){var x=1;eval('var x=3');return x}f()",
+  "function f(){eval('var x=1');return [delete x,typeof x].join()}f()",
+  "function f(){let f=()=>typeof x;let a=f();eval('var x=8');return [a,f(),x].join()}f()",
+  "function f(){let a=()=>x;eval('var x=8');return a}f()()",
+  "function f(){eval('var x=8');return eval('++x')}f()",
+  "function f(){eval(\"var x=8;eval('var y=2');x+y\");return x+y}f()",
+  "function f(){const a=eval(\"let x=8;()=>++x\");return a()+a()}f()",
+  "function f(){eval(\"let x=8;function a(){return ++x}\");return a()+a()}f()",
+  "function f(){let x=8;return eval(\"function a(){return ++x}a();a()\")}f()",
+]);
+
+compareScripts('heap script eval honors parameter, catch and with environments', [
+  "function f(){let x=8;try{eval(\"var y=3; var x=5\")}catch(e){return e.name+typeof y}}f()",
+  "function f(){let x=8;eval(\"'use strict';var x=5\");return x}f()",
+  "function f(){let x=8;eval(\"x=9\");return x}f()",
+  "function f(){let x=8;eval(\"let x=9\");return x}f()",
+  "function f(){let x=3;{let y=2;eval('var x=4')}return x}f()",
+  "function f(){let o={x:3};with(o){eval('var x=4')}return [x,o.x].join()}f()",
+  "function f(){let o={x:3};with(o){eval('function x(){return 4}')}return [x(),o.x].join()}f()",
+  "function f(){try{throw 5}catch(x){eval('var x=4');if(x!==4)return false}return x===undefined}f()",
+  "function f(){try{throw {x:5}}catch({x}){eval('var x=4');return x}}f()",
+  "function f(){try{throw 2}catch(x){{let x;eval('var x')}}}f()",
+  "function f(x){eval('var x=9');return x+arguments[0]}f(2)",
+  "function f(x){eval('function x(){return 7}');return x()===arguments[0]()}f(2)",
+  "function f(a=1){eval('var a');return typeof a}f()",
+  "function f(a=eval(\"var x=4;0\")){return a+x}f()",
+  "function f(a=eval('var a=2')){return a}f()",
+]);
+
+compareScripts('heap script eval resolves Annex B declarations and global variables', [
+  "function f(a=eval('var b=3'),b=2){return b}f()",
+  "function f(a=eval('var arguments=7')){return arguments}f()",
+  "function f(a=eval(\"var x=4;()=>x\")){eval(\"var x=8\");return a()+x}f()",
+  "function f(){return (()=>eval(\"var x=4;x\"))()}f()",
+  "function f(){return (x=>eval(\"var x=5;x\"))(3)}f()",
+  "function f(){const g=()=>{eval('var x=7');return x};return g()+\":\"+typeof x}f()",
+  "function f(){eval(\"function a(){'use strict';return this}\");return a()===undefined}f()",
+  "function f(){eval('var x=2');let g=()=>x;delete x;eval('var x=9');return g()}f()",
+  "function f(){eval(\"var x=2\");let g=()=>typeof x;delete x;return g()}f()",
+  "function f(){eval(\"var x=1\");let old=x;eval(\"var x\");return x===old}f()",
+  "function f(){let x=4;return eval(\"var a=1;{let x=7;function g(){return x}};g()\")}f()",
+  "function f(){let x=4;eval(\"{function x(){return 7}}\");return x}f()",
+  "function f(){try{throw 2}catch(x){eval('{function x(){return 8}}')}return typeof x}f()",
+  "function f(x){eval('{function x(){return 5}}');return x()}f(2)",
+  "function f(){eval('if(false) function f(){}');return typeof f}f()",
+]);
+
+compareScripts('heap script eval distinguishes direct calls from aliases and shadowing', [
+  "function f(){eval(\"function h(){return 2}\");return delete h+\":\"+typeof h}f()",
+  "eval(\"var a=1;function b(){}\");[delete a,delete b].join()",
+  "var a=3;eval(\"var a=1\");[a,delete a].join()",
+  "eval('this')===globalThis",
+  "eval(\"new.target\")",
+  "eval(\"0;super.x\")",
+  "function f(){let x=7;const g=eval;return g(\"typeof x\")}f()",
+  "function f(){const eval=x=>x;return eval(\"bad )\")}f()",
+  "function f(){let x=3;with({eval}){return eval(\"x\")}}f()",
+  "function f(){eval(\"function g(){return this===globalThis}\");return g()}f()",
+  "let y=1;try{eval(\"var a=++y;throw 7\")}catch{};a+y",
+  "function f(){let x=2;return eval(\"x++\")+x}f()",
+  "eval('var x=1;');eval('let x=4;x')+x",
+  "eval(\"var f=7;\");(0,eval)(\"f+1\")",
+  "{let a=2;eval(\"a*=4\");a}",
+]);
+
+compare('heap eval returns statement completions and captures local cells', [
+  "return eval(\"1+2*3\")",
+  "return eval(\"1;let x=0;\")",
+  "return eval(\"1;{};\")",
+  "return eval(\"4;try{7}finally{8}\")",
+  "return eval(\"4;switch(2){case 1:3;break;case 2:9;break;}\")",
+  "return eval(\"for(let i=0;i<3;i++){i**2}\")",
+  "return eval('')",
+  "return eval(\"/*abc*/\")",
+  "return eval(\"let n=3;n++\")",
+  "return eval(\"let x=4;()=>++x\")()",
+  "return eval(\"function add(x){return x+2}add(5)\")",
+  "let x=8;eval(\"x+=2\");return x",
+  "let x=8;return eval(\"var x=9;x++\")+x",
+]);
+
+compare('heap eval keeps direct references and argument order', [
+  "let x=2;return eval(\"let x=3;x\")+x",
+  "function f(x){return eval(\"arguments[0]+x\")}return f(4)",
+  "return eval(\"new Function('return 4')()\")",
+  "let x=3;return eval(\"eval('x+7')\")",
+  "const a=eval(\"x=>x+1\");return a.toString()",
+  "const x=8;return eval(`x + ${3}`)",
+  "const src=\"x + 1\";const x=2;return eval(src)",
+  "let x=9;return (eval)(\"x\")",
+  "let x=2;return eval(\"x++\", x=6)+x",
+  "return eval(32)",
+  "const o={toString(){throw 1}};return eval(o)===o",
+]);
+
+compare('heap eval checks strict syntax before side effects', [
+  "return eval(\"with({}){}\")",
+  "return eval(\"return 2\")",
+  "return eval(\"let x; let x;\")",
+  "return eval(\"let x=x\")",
+  "return eval(\"delete x\")",
+  "let a=1;try{eval(\"a=2;let 9\")}catch(e){return a+e.name}",
+  "let a=1;try{eval(\"a=2;throw 3\")}catch(e){return a+e}",
+  "return eval(\"var n=010;n\")",
+  "return eval(\"import.meta\")",
+  "return eval(\"await 1\")",
+  "return eval(\"1+\\\\\")",
+  "return eval(\"2+3; //ok\")",
+  "return eval(\"class C{static f(){return 9}};C.f()\")",
+  "return eval(\"var y=1;y\")+\":\"+typeof y",
+  "let x=4;return eval(\"(()=>x*2)()\")",
+]);
+
+compare('heap eval runs indirect calls with the global this binding', [
+  "let local=7;return (0,eval)(\"typeof local\")",
+  "const x=2,e=eval;return e(\"typeof x\")",
+  "let x=3;return eval?.(\"typeof x\")",
+  "let x=4;return eval.call(null,\"typeof x\")",
+  "let x=5;return globalThis.eval(\"typeof x\")",
+  "return (0,eval)(\"this===globalThis\")",
+  "return (0,eval)(\"with({a:42})a\")",
+  "return (0,eval)(\"'use strict';with({}){}\")",
+  "return (0,eval)(\"var a=7; a;\")+globalThis.a",
+  "return (0,eval)(\"var b=8; delete b\")",
+  "return (0,eval)(\"let x=2;x\")+\":\"+(0,eval)(\"typeof x\")",
+  "const o={eval(x){return this.k+x},k:3};return o.eval(5)",
+]);
+
+compare('heap eval inherits this, super, private names and the new target', [
+  "function C(){return eval(\"new.target\")===C?{n:1}:{n:2}}return new C().n",
+  "function f(){return eval(\"new.target\")}return f()",
+  "function f(){return eval(\"this.k\")}return f.call({k:7})",
+  "class A { #n=8; get(){return eval(\"this.#n\")} }return new A().get()",
+  "class A { #n=8; get(){return eval(\"x=>#n in x\")} }const o=new A();return o.get()(o)",
+  "class A { get(){return eval(\"false && this.#x\")} }return new A().get()",
+  "class A {m(){return 5}} class B extends A {m(){return eval(\"super.m() + 2\")}}return new B().m()",
+  "class A {constructor(x){this.x=x}} class B extends A {constructor(){eval(\"super(4)\")}}return new B().x",
+  "class A{f(){return eval(\"super()\")}}return new A().f()",
+  "function f(){return eval(\"super.x\")}return f()",
+  "class A{#x=5;n=eval(\"this.#x\")}return new A().n",
+  "class A{k=eval(\"arguments\")}return new A().k",
+  "class A{static m(){return eval(\"(()=>super.toString.call([1,2]))()\")}}return A.m()",
+  "class A{m(){return eval(\"class B{#x=9; f(){return this.#x}}; new B().f()\")}}return new A().m()",
+  "return (0,eval)(\"new.target\")",
+  "let a=0;try{eval(\"a=1;this.#bad\")}catch(e){return a+e.name}",
+  "function f(){return eval(\"(()=>arguments[0])()\")}return f(\"yes\")",
+  "const f=eval(\"class C { static /* x*/ m(){return 1} };C.m\");return f.toString()",
+]);
+
+// ECMA-262 §§13.3.6.1 and 13.3.8.1 apply direct evaluation after
+// ArgumentListEvaluation, including spread. Node 22 uses indirect eval here.
+checkHeap('heap eval recognizes direct references with spread arguments', [
+  ["let x=5;return eval(...['x'])", 5],
+  ["let x=2;return eval(...['++x'],x=7)+x", 16],
+  ["let x=2;return (0,eval)(...['typeof x'])", "undefined"],
+  ["let x=8;return eval?.(...['typeof x'])", "undefined"],
+]);

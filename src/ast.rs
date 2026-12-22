@@ -13,12 +13,24 @@ enum Child {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
+pub(crate) struct EvalContext {
+    pub strict_caller: bool,
+    pub new_target: bool,
+    pub super_property: bool,
+    pub super_call: bool,
+    pub arguments: bool,
+    pub private_names: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct Syntax {
     kind: String,
     start: usize,
     end: usize,
     source_start: Option<usize>,
     fragment_split: usize,
+    eval_context: Option<Box<EvalContext>>,
     pub depth: usize,
     children: HashMap<String, Child>,
     text: String,
@@ -164,6 +176,10 @@ impl<'a> Node<'a> {
 
     pub fn fragment_split(self) -> usize {
         self.data.fragment_split
+    }
+
+    pub fn eval_context(self) -> Option<&'a EvalContext> {
+        self.data.eval_context.as_deref()
     }
 
     pub fn template_part(self) -> (Option<&'a [u16]>, &'a [u16]) {

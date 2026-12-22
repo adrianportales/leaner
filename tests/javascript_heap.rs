@@ -485,3 +485,60 @@ fn imports_in_constructor_bodies_use_the_defining_logical_module() {
     assert!(bundle.code.contains("source := some (3, 0,"));
     assert_eq!(bundle.requests.len(), 1);
 }
+
+#[test]
+fn eval_sources_are_closed_and_checked_in_the_selected_context() {
+    let src = r#"export function f() {
+        let local=5;
+        const call = eval;
+        eval("with({x:2})x");
+        call("with({x:2})x");
+        return eval("local");
+    }"#;
+    let code = heap(src);
+    assert_eq!(code.matches(".callEval (some 1)").count(), 2);
+    assert_eq!(code.matches("goal := .strictEval").count(), 2);
+    assert_eq!(code.matches("goal := .eval").count(), 2);
+    assert_eq!(
+        code.matches("entry := none, goal := .strictEval").count(),
+        1
+    );
+    assert!(!code.contains("entry := none, goal := .eval"));
+    assert!(heap(r#"eval("super()")"#).contains("superCall := true"));
+    assert!(heap(r#"eval("new.target")"#).contains("newTarget := true"));
+    assert!(heap(r##"eval("this.#k")"##).contains("privateNames := [\"#k\"]"));
+    assert!(heap(r#"eval("arguments")"#).contains("arguments := true"));
+    assert!(!heap(r#"eval?.("x")"#).contains(".callEval"));
+    assert!(!heap(r#"(0,eval)("x")"#).contains(".callEval"));
+    assert!(!heap(r#"function f(x){return eval(x)}"#).contains("fragments :="));
+    assert!(!heap(r#"export const text="eval('process.exit(1)')""#).contains("fragments :="));
+    assert!(heap(r#"eval("process.exit(99)")"#).contains("goal := .eval"));
+}
+
+#[test]
+fn direct_sloppy_eval_allocates_an_environment_only_in_its_own_activation() {
+    use leaner::compile_javascript_script;
+    let opts = CompileOptions::default();
+    let code = compile_javascript_script(
+        r#"function outer(a){function nested(){eval("var x = 1")}return a}"#,
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(code.matches(".evalScope ").count(), 1);
+    assert!(code.contains(r#".evalVars [] ["x"] []"#));
+    assert!(code.contains(".scriptScope"));
+    let settings = compile_javascript_script(
+        r#"function f(a=eval("var b=1")){eval("var y=2");return a}"#,
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(settings.matches(".evalScope ").count(), 2);
+    assert!(settings.contains(r#".evalScope ["arguments"] ["a"]"#));
+    assert_eq!(
+        compile_javascript_script(r#"function plain(){var n=3;return ()=>n}"#, &opts)
+            .unwrap()
+            .matches(".evalScope ")
+            .count(),
+        0
+    );
+}

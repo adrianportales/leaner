@@ -133,9 +133,12 @@ impl<'a> Builder<'a, '_> {
     fn arguments(&mut self, n: Node<'a>, construct: bool) -> Result<()> {
         let args = n.list("arguments");
         let super_call = n.get("callee").js_kind() == "Super";
+        let eval = !construct && super::declarations::direct_eval(n);
         if args.iter().any(|n| n.js_kind() == "SpreadElement") {
             self.elements(&args)?;
-            self.emit(if super_call {
+            self.emit(if eval {
+                ".callEval none"
+            } else if super_call {
                 ".superApply"
             } else if construct {
                 ".constructArray"
@@ -145,6 +148,10 @@ impl<'a> Builder<'a, '_> {
         } else {
             for &a in &args {
                 self.expression(a)?;
+            }
+            if eval {
+                self.emit(format!(".callEval (some {})", args.len()));
+                return Ok(());
             }
             let op = if super_call {
                 ".superCall"

@@ -219,6 +219,12 @@ impl<'a> Builder<'a, '_> {
                     self.reserve(name, true);
                 }
                 self.pattern(pattern, true)?;
+                if !self.strict && pattern.js_kind() == "Identifier" {
+                    self.emit(format!(
+                        ".simpleCatch {}",
+                        super::quote(pattern.identifier()?)
+                    ));
+                }
             } else {
                 self.emit(".pop");
             }
@@ -297,7 +303,13 @@ impl<'a> Builder<'a, '_> {
             "Directive" | "EmptyStatement" | "DebuggerStatement" => {}
             "FunctionDeclaration" => {
                 if let Some(name) = self.legacy.publish.get(&n.span().0) {
-                    self.emit(format!(".publishBlock {}", super::quote(name)));
+                    let name = super::quote(name);
+                    if self.eval_body {
+                        self.emit(format!(".read {name}"));
+                        self.emit(format!(".evalWrite {name}"));
+                    } else {
+                        self.emit(format!(".publishBlock {name}"));
+                    }
                 }
             }
             "WithStatement" => {
