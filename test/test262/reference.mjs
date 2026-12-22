@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { sha256 } from '../baseline/observe.mjs';
+import { disposition, outcome } from './reference-result.mjs';
 import { readImageId } from '../baseline/linux/image.mjs';
 import { account, cases, inventory } from '../corpus/inventory.mjs';
 import { verifyCache } from '../corpus/verify-cache.mjs';
@@ -24,11 +25,10 @@ const report = {
   results,
 };
 
-function runVariant(bytes, variant, result) {
+function runVariant(bytes, variant) {
   const { original, dependencies } = selection.find(c => c.id === variant.originalId);
   const scripts = [...dependencies, original].map(({ sha256 }) => bytes.get(sha256).toString('utf8'));
   if (variant.mode === 'strict') scripts[2] = '"use strict";\n' + scripts[2];
-  result.executedSha256 = sha256(scripts[2]);
   const proc = spawnSync('docker', [
     'run', '--pull=never', '--rm', '--init', '--network=none', '--read-only', '--cap-drop=ALL',
     '--security-opt=no-new-privileges', '--user=1000:1000', '--cpus=1', '--memory=512m',
@@ -40,22 +40,7 @@ function runVariant(bytes, variant, result) {
     input: JSON.stringify({ scripts, mode: variant.mode }), encoding: 'utf8', windowsHide: true,
     timeout: 30000, maxBuffer: 8192, killSignal: 'SIGKILL',
   });
-  if (proc.error?.code === 'ENOENT' || proc.status === 125) return 'docker-unavailable';
-  if (proc.error?.code === 'ETIMEDOUT' || proc.status === 124) return 'timeout';
-  if (proc.error || proc.status !== 0 || proc.stderr) return 'worker-failure';
-  let record;
-  try {
-    record = JSON.parse(proc.stdout);
-  } catch {
-    return 'invalid-report';
-  }
-  if (JSON.stringify(record) + '\n' !== proc.stdout ||
-      record.executedSha256 !== result.executedSha256 ||
-      !/^v22\.\d+\.\d+$/.test(record.node) || !record.v8) return 'invalid-report';
-  result.node = record.node;
-  result.v8 = record.v8;
-  return ['pass', 'harness-failure', 'reference-failure'].includes(record.status)
-    ? record.status : 'invalid-report';
+  return outcome(proc, sha256(scripts[2]));
 }
 
 function main(cache, imageFile) {
@@ -75,17 +60,11 @@ function main(cache, imageFile) {
       ? { status: 'failed', reason: 'invalid-input' } : { status: 'blocked', reason: 'missing-input' };
   }
   for (const [index, variant] of variants.entries()) {
-    const result = results[index];
-    const status = runVariant(bytes, variant, result);
-    if (status === 'docker-unavailable') return { status: 'blocked', reason: status };
-    if (status === 'pass' || status === 'reference-failure' || status === 'harness-failure') {
-      result.status = status;
-    } else {
-      result.status = 'exhausted';
-      result.reason = status;
-    }
+    const result = runVariant(bytes, variant);
+    Object.assign(results[index], result);
+    if (result.reason === 'docker-unavailable') break;
   }
-  return { status: results.every(r => r.status === 'pass') ? 'passed' : 'failed' };
+  return disposition(results);
 }
 
 try {
