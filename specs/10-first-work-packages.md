@@ -1,8 +1,6 @@
 # First work packages · ECMAScript on Lean 4
 
-Implement [R0 and R1](09-roadmap.md) in order. All commands and paths below
-are proposals. The historical [W01–W12 records](legacy-work-packages.md)
-remain available for interpreting earlier evidence.
+Implement [R0 and R1](09-roadmap.md) in order. Use [Test262](../test/test262/README.md) for conformance.
 
 ## R0 · Run a JavaScript file
 
@@ -38,7 +36,7 @@ execution budget. Document the supported number formatting range.
 ### R0.4 · Ship the first executable
 
 **Owner** — CLI maintainer. Add a Lake executable and implement
-`leaner run hello.js`. Read the source once, parse the whole script, then
+`lemma run hello.js`. Read the source once, parse the whole script, then
 execute it and render console events. Test missing files, malformed input and
 successful runs in a clean environment with only the packaged runtime and
 required system libraries. Record platform, revision, artifact digest and

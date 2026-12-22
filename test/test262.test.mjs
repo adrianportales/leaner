@@ -1,18 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { translate, verify } from './support.mjs';
-import { check, expressions, functions, leanChecks, nodeResults } from './test262/division.mjs';
+import { verify } from './test262/support.mjs';
+import { check, expressions, leanChecks, nodeResults } from './test262/division.mjs';
 
 test('Test262 division expressions on Node.js', async t => {
   check(await nodeResults());
   t.diagnostic(`23 checks, 32 expressions, Node ${process.version}`);
 });
 
-for (const path of ['primitive', 'machine', 'generated']) {
+for (const path of ['primitive', 'machine']) {
   test('Test262 division expressions on Lean ' + path, t => {
-    const code = path === 'generated' ? translate(functions(true)) : '';
-    const log = verify(t, leanChecks(path, code));
-    if (log === null) return;
+    const log = verify(leanChecks(path));
     const rows = log.trim().split(/\r?\n/).map(line => {
       const parts = line.match(/^result (\w+) (\d+)$/);
       assert.ok(parts, 'unexpected Lean output: ' + line);

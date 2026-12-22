@@ -1,8 +1,8 @@
 // Deterministic differential check against Node 22.16.0. From the repository root in Bash:
 // mkdir -p target
-// lake build Leaner.Source.Power
+// lake build Lemma.Source.Power
 // lake env lean -c target/power.c test/javascript/power.lean
-// ir=.lake/build/ir/Leaner
+// ir=.lake/build/ir/Lemma
 // leanc -O1 -o target/power "$ir"/Runtime/{Binary64,Arithmetic,Bitwise,Number}.c "$ir"/Source/Power.c target/power.c
 // node test/javascript/power.mjs --inputs >target/power.in
 // target/power <target/power.in >target/power.out

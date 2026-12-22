@@ -4,10 +4,7 @@
 rules are also the subject of program proofs. Start with
 [ECMA-262, 16th edition, June 2025](https://262.ecma-international.org/16.0/).
 The [runtime roadmap](09-roadmap.md) sets the delivery order. Use the RT
-requirements below as a language inventory. References to TypeScript emit,
-translation and generated definitions describe the earlier compiler design.
-
-The existing [semantic contract](../docs/semantics.md) is a useful restricted case. Its result-only relation deliberately forgets allocation, aliases and effects. Even a function taking an apparently immutable record can trigger a getter, and a zero-argument function can allocate a fresh object on each call. Generalizing the syntax without changing that relation would invalidate client proofs.
+requirements below as a language inventory.
 
 ## 1. Foundation
 
@@ -60,12 +57,12 @@ Use an injective, extensible correspondence between reachable reference identiti
 
 ### RT-05 · Complete binary64 semantics
 
-Start with [Binary64](../Leaner/Runtime/Binary64.lean), [Arithmetic](../Leaner/Runtime/Arithmetic.lean), [Bitwise](../Leaner/Runtime/Bitwise.lean) and [existing proof coverage](../docs/numbers.md). Preserve the transparent integer-based implementation as a candidate realization. Prove these operations against a second, mathematical interpretation of [Number operations §6.1.6](https://tc39.es/ecma262/2025/multipage/ecmascript-data-types-and-values.html#sec-ecmascript-language-types-number-type). Define the representable set, nearest representable neighbors, halfway parity, overflow boundary, signs and exceptional results independently of the implementation's search and division routines.
+Start with [Binary64](../Lemma/Runtime/Binary64.lean), [Arithmetic](../Lemma/Runtime/Arithmetic.lean), [Bitwise](../Lemma/Runtime/Bitwise.lean) and [existing proof coverage](../Lemma/Theorems.lean). Preserve the transparent integer-based implementation as a candidate realization. Prove these operations against a second, mathematical interpretation of [Number operations §6.1.6](https://tc39.es/ecma262/2025/multipage/ecmascript-data-types-and-values.html#sec-ecmascript-language-types-number-type). Define the representable set, nearest representable neighbors, halfway parity, overflow boundary, signs and exceptional results independently of the implementation's search and division routines.
 
 1. Cover decoding and encoding, literals from emitted text, decimal and radix parsing and printing, signs of zero, subnormals, infinities and NaN. Include halfway and very long strings. Record specification-permitted choices.
 2. Prove addition, subtraction, multiplication, division and truncated-quotient remainder, including every exceptional pair. Round once per specified operation. Prohibit reassociation and fused operations without a refinement argument.
 3. Cover equality, order, unary conversions, shifts including unsigned right shift, bitwise truncation, exponentiation and numeric intrinsics. Isolate implementation-approximated cases under RT-20. Keep raw byte observations under RT-25.
-4. Require proof of all path-specific intermediate range, integrality, signed zero and observation conditions before a mathematical integer shortcut can transfer a property. A TypeScript annotation or safe input alone cannot discharge them.
+4. Require proof of all path-specific intermediate range, integrality, signed zero and observation conditions before a mathematical integer shortcut can transfer a property. A safe input alone cannot discharge them.
 
 **Acceptance.** Half of the least positive subnormal rounds to positive zero. Its negative counterpart yields negative zero. The reciprocal distinguishes the zeros. At the maximum safe integer, adding two then subtracting the original returns one. An exact negative multiple leaves a negative zero remainder for a nonzero finite divisor. Exercise carry into infinity and crossing from subnormal to normal. Compare bits for determinate results and test the separate NaN policies.
 
@@ -77,7 +74,7 @@ Map BigInt values to unbounded mathematical integers, with explicit [BigInt rule
 
 ### RT-07 · Carry all UTF-16 code units
 
-Use sequences of 16-bit units with the language length limit of 2⁵³ − 1. Preserve unpaired surrogates across parsing, transport, hashing, comparison, concatenation, indexing, slicing, property names, output and witnesses. The [current adapter](../src/typescript.cjs) marks ill-formed text and the pure contract assumes well-formed input. Both boundaries must change before admitting these values. Retain scalar-string shortcuts only for operations with a proved relation. Distinguish code-unit order and indexing, code-point traversal and user-perceived text. See [String type](https://262.ecma-international.org/16.0/#sec-ecmascript-language-types-string-type) and [text processing](https://tc39.es/ecma262/2025/multipage/text-processing.html).
+Use sequences of 16-bit units with the language length limit of 2⁵³ − 1. Preserve unpaired surrogates across parsing, transport, hashing, comparison, concatenation, indexing, slicing, property names, output and witnesses. Retain scalar-string shortcuts only for operations with a proved relation. Distinguish code-unit order and indexing, code-point traversal and user-perceived text. See [String type](https://262.ecma-international.org/16.0/#sec-ecmascript-language-types-string-type) and [text processing](https://tc39.es/ecma262/2025/multipage/text-processing.html).
 
 **Acceptance.** A supplementary character has length two and iterates once. A slice can yield an isolated surrogate that survives serialization unchanged. Concatenating matching halves creates a pair. Canonically equivalent strings can compare unequal. Order a supplementary character against U+E000 by units, then verify the different scalar ordering would fail.
 
@@ -215,11 +212,11 @@ Use [the memory model §29](https://tc39.es/ecma262/2025/multipage/memory-model.
 ### RT-30 · Close the edition and manage change
 
 1. **Select an edition explicitly.** Track additions, removals, changed constraints, algorithms, grammar and host hooks line by line. Include changed behavior of existing operations. For [ECMAScript 2026](https://tc39.es/ecma262/2026/), examples for initial triage include Error.isError, Math.sumPrecise, Map insertion helpers and Uint8Array base64 and hexadecimal methods. Generate the complete delta before publishing a new profile.
-2. **Separate emitted helpers from native features.** A downlevel helper runs like other JavaScript under its exact library and dependency assumptions. Native syntax, polyfills and engine extensions each need their own register entries. Recognizing a name in a TypeScript declaration file does not add the corresponding runtime feature.
+2. **Separate emitted helpers from native features.** A downlevel helper runs like other JavaScript under its exact library and dependency assumptions. Native syntax, polyfills and engine extensions each need their own register entries.
 3. **Treat interactions as release obligations.** Generate dependency paths across the feature groups. Require a positive, a failing or abrupt case where possible, a nested interaction and a proof of the observation relation at the requested assurance level for each admitted rule. Track deliberate mutations that the checks must catch.
-4. **Close packaging as well as semantics.** Include the transitive runtime imports and data digests in the isolated verification package. The [Rust verifier](../src/verify.rs) currently embeds a fixed list of numeric modules. A release must detect missing or substituted runtime dependencies in a clean environment without relying on a prebuilt local Lake tree.
+4. **Close packaging as well as semantics.** Include the transitive runtime imports and data digests in the isolated verification package. A release must detect missing or substituted runtime dependencies in a clean environment without relying on a prebuilt local Lake tree.
 
-**Acceptance.** Requalify a changed primitive through affected intrinsic, application and theorem dependencies. Reject a downgraded runtime masquerading as a newer one. Compare supported and excluded rows with [external suites](07-external-suites.md) and the [qualification gates](08-qualification.md). The full-edition claim stays blocked by any required gap.
+**Acceptance.** Requalify a changed primitive through affected intrinsic, application and theorem dependencies. Reject a downgraded runtime masquerading as a newer one. Compare supported and excluded rows with [Test262](../test/test262/README.md). The full-edition claim stays blocked by any required gap.
 
 ## 7. Suggested delivery slices
 

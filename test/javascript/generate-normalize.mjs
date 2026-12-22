@@ -140,7 +140,7 @@ const tables = [
   'private def compositions : Packed :=\n  ' + packed(52, pairs),
 ];
 
-const file = new URL('../../Leaner/Source/Normalize.lean', import.meta.url);
+const file = new URL('../../Lemma/Source/Normalize.lean', import.meta.url);
 const original = readFileSync(file, 'utf8');
 const begin = '-- BEGIN generated Unicode 16.0.0 tables\n', end = '\n-- END generated tables';
 const i = original.indexOf(begin), j = original.indexOf(end);

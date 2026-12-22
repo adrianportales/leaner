@@ -1,7 +1,7 @@
-import Leaner.Source.Casing
+import Lemma.Source.Casing
 
 /-! Produce the offline comparison stream for casing.mjs. -/
-open Leaner.Source.Casing
+open Lemma.Source.Casing
 
 private def units (cp : Nat) : List UInt16 :=
   if cp < 0x10000 then [cp.toUInt16]

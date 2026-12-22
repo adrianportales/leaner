@@ -1,8 +1,8 @@
 // Optional exhaustive comparison from the repository root with Node 22.16.0.
 // mkdir -p target
-// lake build Leaner.Source.Casing
+// lake build Lemma.Source.Casing
 // lake env lean -c target/casing.c test/javascript/casing.lean
-// leanc -O2 -o target/casing .lake/build/ir/Leaner/Source/Casing.c target/casing.c
+// leanc -O2 -o target/casing .lake/build/ir/Lemma/Source/Casing.c target/casing.c
 // target/casing >target/casing.bin
 // node test/javascript/casing.mjs target/casing.bin
 import assert from 'node:assert/strict';

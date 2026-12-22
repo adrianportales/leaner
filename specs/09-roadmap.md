@@ -1,7 +1,7 @@
-# Leaner roadmap · ECMAScript on Lean 4
+# lemma roadmap · ECMAScript on Lean 4
 
 **Goal** — Build a standalone JavaScript runtime in Lean 4. Like Node.js or Bun,
-Leaner should let someone run a file, import modules and write applications that
+lemma should let someone run a file, import modules and write applications that
 use host services. Start with a documented subset of ECMA-262 2025. Publish
 language coverage and host API compatibility separately. Full compatibility
 with a particular Node.js or Bun release is outside the initial scope.
@@ -12,7 +12,7 @@ With the [Lake executable](../docs/runtime.md) on PATH, run a file containing
 `console.log(1 + 2 * 3);`.
 
 ```console
-$ leaner run hello.js
+$ lemma run hello.js
 7
 ```
 
@@ -76,19 +76,16 @@ conformance tests and program theorems as separate evidence.
 
 ## Starting point and release discipline
 
-Reuse [values](../Leaner/Source/Value.lean), [operators](../Leaner/Source/Operators.lean),
-the [execution relation](../Leaner/Source/Machine.lean) and
-[local statements](../Leaner/Source/Local.lean) where their assumptions fit.
-Existing [proof examples](../examples/javascript/JavaScriptProofs.lean) show
-what can be proved today. The [first script runner](../Leaner/Script/Eval.lean)
+Reuse [values](../Lemma/Source/Value.lean), [operators](../Lemma/Source/Operators.lean),
+the [execution relation](../Lemma/Source/Machine.lean) and
+[local statements](../Lemma/Source/Local.lean) where their assumptions fit.
+Existing [proof examples](../test/runtime/Eval.lean) show
+what can be proved today. The [first script runner](../Lemma/Script/Eval.lean)
 uses the Number operations and deterministic machine with a separate Script
 grammar and console host.
 
 For each feature record the specification clause, positive and adverse examples,
-expected observations and proof scope. Run selected Test262 cases directly
-through Leaner as soon as their harness is supported. Keep reference engines
+expected observations and proof scope. Use [Test262](../test/test262/README.md) as the primary suite. Run selected cases directly
+through lemma as soon as their harness is supported. Keep reference engines
 optional for comparison. Count skipped, blocked, failed and passed cases
 separately. Record the tested revision, toolchain and evidence digests.
-
-The [earlier plan](legacy-roadmap.md) is archived. Its milestones, staffing
-estimates and dependencies do not apply to this roadmap.

@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
-import { sha256 } from '../baseline/observe.mjs';
-import { cases } from '../corpus/inventory.mjs';
+import { sha256 } from './support.mjs';
 
 // Admit only this reviewed reduction. Never evaluate a supplied cache file.
 const bytes = readFileSync(new URL('division.json', import.meta.url));
 assert.equal(sha256(bytes), '4847dbd2591200a6bd04b672a0ef3a166536102a500d5dac75f96f818251082b');
 export const expressions = JSON.parse(bytes).map(Object.freeze);
 Object.freeze(expressions);
-const ids = cases.filter(c => c.checkLines).flatMap(c =>
-  c.checkLines.map((_, i) => c.clause.split('_').at(-1) + '_' + (i + 1)));
+const ids = [4, 6, 5, 8].flatMap((count, i) =>
+  Array.from({ length: count }, (_, j) => 'T' + [4, 8, 9, 10][i] + '_' + (j + 1)));
 assert.equal(ids.length, 23);
 assert.deepEqual(expressions.map(([id]) => id).filter(id => /^T\d+_\d+$/.test(id)), ids);
 assert.equal(new Set(expressions.map(([id]) => id)).size, 32);
@@ -74,19 +72,19 @@ for (const [i, [id, expr, label]] of expressions.entries()) {
   groups.get(name).push({ js, lean: equal ? eq : `(.negated ${eq})` });
 }
 
-// The JS and TypeScript paths retain the original expression text.
-export function functions(typed) {
+// The reference checks retain the original expression text.
+function functions() {
   const values = expressions.map(([id, expr]) =>
-    `export function ${id}()${typed ? ': number' : ''} { return ${expr}; }`);
+    `export function ${id}() { return ${expr}; }`);
   for (const [name, guards] of groups) {
     const body = guards.map(g => `if (${g.js}) { return false; }`).join('\n');
-    values.push(`export function ${name}()${typed ? ': boolean' : ''} {\n${body}\nreturn true;\n}`);
+    values.push(`export function ${name}() {\n${body}\nreturn true;\n}`);
   }
   return values.join('\n');
 }
 
 export async function nodeResults() {
-  const js = Buffer.from(functions(false)).toString('base64');
+  const js = Buffer.from(functions()).toString('base64');
   const module = await import('data:text/javascript;base64,' + js);
   for (const name of groups.keys()) assert.equal(module[name](), true, name + ' failed');
   return expressions.map(([id]) => [id, bits(module[id]())]);
@@ -95,28 +93,35 @@ export async function nodeResults() {
 // The local machine consumes a tree of literal values and divisions. Only
 // signs on literal operands are folded here. No quotient is precomputed.
 function tree(text, machine) {
-  const file = ts.createSourceFile('test.js', text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  assert.deepEqual(file.parseDiagnostics, []);
-  assert.equal(file.statements.length, 1);
-  function operand(e) {
-    if (ts.isParenthesizedExpression(e)) return operand(e.expression);
-    if (ts.isBinaryExpression(e)) {
-      assert.equal(e.operatorToken.kind, ts.SyntaxKind.SlashToken);
-      const a = operand(e.left);
-      const b = operand(e.right);
-      return machine ? `(.bin .div ${a} ${b})` : `(JS.Number.div ${a} ${b})`;
+  const tokens = text.split(/([/()])/).map(s => s.trim()).filter(Boolean);
+  function operand() {
+    const token = tokens.shift();
+    if (token === '(') {
+      const inner = quotient();
+      assert.equal(tokens.shift(), ')');
+      return inner;
     }
-    const token = e.getText(file);
     const hex = words[token] ?? bits(Number(token));
     assert.notEqual(hex, words.NaN, 'unsupported operand ' + token);
     const literal = `(JS.Number.ofBits 0x${hex})`;
     return machine ? `(.lit (.number ${literal}))` : literal;
   }
-  return operand(file.statements[0].expression);
+  function quotient() {
+    let left = operand();
+    while (tokens[0] === '/') {
+      tokens.shift();
+      const right = operand();
+      left = machine ? `(.bin .div ${left} ${right})` : `(JS.Number.div ${left} ${right})`;
+    }
+    return left;
+  }
+  const result = quotient();
+  assert.equal(tokens.length, 0);
+  return result;
 }
 
 const machineRunner = `
-open Leaner.Source.Local
+open Lemma.Source.Local
 
 def observe (id : String) (expr : Expr) : IO Unit := do
   let some s := start (.ret expr) | throw (IO.userError s!"{id} rejected")
@@ -127,10 +132,10 @@ def observe (id : String) (expr : Expr) : IO Unit := do
 
 // #eval runs the evaluator. Separately require kernel reduction, including
 // the complete local trace rather than just the final numeric word.
-export function leanChecks(path, generated) {
-  assert.ok(['primitive', 'machine', 'generated'].includes(path));
-  const head = path === 'machine' ? 'import Leaner.Source.Local\n' + machineRunner
-    : path === 'generated' ? generated : 'import Leaner.Runtime.Number';
+export function leanChecks(path) {
+  assert.ok(['primitive', 'machine'].includes(path));
+  const head = path === 'machine' ? 'import Lemma.Source.Local\n' + machineRunner
+    : 'import Lemma.Runtime.Number';
   const checks = expressions.map(([id, expr, label]) => {
     const expected = `JS.Number.ofBits 0x${words[label]}`;
     if (path === 'machine') {
@@ -139,12 +144,11 @@ export function leanChecks(path, generated) {
 example : Observes (.ret ${id}) [.returned (.number (${expected}))] :=
   (observes_iff ..).mpr ⟨3, by decide⟩`;
     }
-    const number = path === 'primitive' ? tree(expr, false) : 'Generated.' + id;
+    const number = tree(expr, false);
     return `#eval IO.println s!"result ${id} {JS.Number.toBits ${number}}"
 example : ${number} = ${expected} := by decide`;
   });
   for (const [name, guards] of groups) {
-    if (path === 'generated') checks.push(`example : Generated.${name} = true := by decide`);
     if (path === 'machine') {
       const body = guards.reduceRight((tail, g) =>
         `(.seq (.branch ${g.lean} (.ret (.lit (.bool false))) .skip) ${tail})`,

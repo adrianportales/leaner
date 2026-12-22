@@ -1,6 +1,6 @@
-import Leaner.Script.Parse
+import Lemma.Script.Parse
 
-open Leaner.Script
+open Lemma.Script
 
 private def readScript (s : String) := (parse s.toUTF8.data.toList).toOption
 
@@ -54,3 +54,8 @@ example : issue "console.log(1);console.log(2);" = none := by decide +kernel
 example : issue "console.log(1)\nconsole.log(2);" = some (.unsupported, 15) := by decide +kernel
 example : issue "console.log(1)\r\n \tconsole.log(2);" = some (.unsupported, 18) := by decide +kernel
 example : issue "console.log(1) console.log(2);" = some (.syntaxError, 15) := by decide +kernel
+
+example : readScript "#!lemma\n// preface\n/* block */;{}" = some [] := by decide +kernel
+example : issue "/* unterminated" = some (.syntaxError, 0) := by decide +kernel
+example : issue "console.log(1)/*\n*/console.log(2);" = some (.unsupported, 19) := by decide +kernel
+example : errorAt [47, 47, 255] = some (.invalidUTF8, 0) := by decide +kernel

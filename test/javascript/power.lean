@@ -1,6 +1,6 @@
-import Leaner.Source.Power
+import Lemma.Source.Power
 
-open JS.Number Leaner.Source.Power
+open JS.Number Lemma.Source.Power
 
 -- Binary64 ties, including one reached through a non-integral exponent.
 example : pow (ofNat 3) (ofNat 34) = ofNat (3^34) := rfl
