@@ -12,6 +12,7 @@ mod module;
 mod names;
 mod numbers;
 pub mod project;
+mod runtime;
 mod types;
 
 pub use ir::NumberMode;
@@ -19,6 +20,7 @@ pub use javascript::{
     JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_heap_modules,
     compile_javascript_modules,
 };
+pub use runtime::dependencies as runtime_dependencies;
 
 use serde::{Deserialize, Serialize};
 

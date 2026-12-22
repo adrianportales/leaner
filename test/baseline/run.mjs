@@ -165,7 +165,7 @@ function reproduce() {
   check('runtime', () => {
     // Account for the probe and both cold-build budgets in build-runtime.mjs.
     run(process.execPath, ['test/build-runtime.mjs'], checkout, { timeout: 1_020_000 });
-    report.embedded = embeddedModules(readFileSync(join(checkout, 'src/verify.rs'), 'utf8'), sources);
+    report.embedded = embeddedModules(readFileSync(join(checkout, 'src/runtime.rs'), 'utf8'), sources);
   });
   check('node', () => {
     const suites = readdirSync(join(checkout, 'test')).filter(f => f.endsWith('.test.mjs')).sort();
