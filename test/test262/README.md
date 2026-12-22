@@ -48,7 +48,7 @@ and requested includes. The console host cannot provide that environment yet.
 The percentage is passed variants divided by all variants. A green CI result
 means no detected regression within this scope.
 
-[Probe.lean](Probe.lean) also feeds every non-module variant to lemma’s parser,
+[Probe.lean](Probe.lean) also feeds every non-module variant to the lemmajs parser,
 including blocked ones. It prepends the required directive for strict variants.
 Unsupported strict directives and the 4,096-byte input limit affect these counts.
 This pass never evaluates a script and cannot award a conformance pass.

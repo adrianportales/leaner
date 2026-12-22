@@ -1,4 +1,4 @@
-name = "lemma"
+name = "lemmajs"
 version = "0.1.0"
 defaultTargets = ["Lemma", "lemma"]
 

@@ -1,4 +1,4 @@
-# lemma · ECMAScript on Lean 4
+# lemmajs · ECMAScript on Lean 4
 
 Build a standalone JavaScript runtime in Lean 4. A user should be able to run a
 file from the command line. A proof author should be able to import the same

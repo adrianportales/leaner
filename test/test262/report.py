@@ -10,11 +10,11 @@ def chart(summary):
     executed = total - totals.get("blocked", 0)
     svg = ['''<svg xmlns="http://www.w3.org/2000/svg" width="920" height="408" viewBox="0 0 920 408"
  role="img" aria-labelledby="title desc">
-<title id="title">lemma · Test262 coverage</title>
+<title id="title">lemmajs · Test262 coverage</title>
 <desc id="desc">Counts of executed variants by result and blocked variants by missing capability. Each group uses its own scale.</desc>
 <rect width="920" height="408" rx="14" fill="#f6f8fa"/>
 <g font-family="system-ui,sans-serif" fill="#193245">
-<text x="32" y="40" font-size="23" font-weight="700">lemma / Test262</text>''']
+<text x="32" y="40" font-size="23" font-weight="700">lemmajs / Test262</text>''']
 
     def text(x, y, label, size=15, weight=400, anchor="start"):
         svg.append(f'<text x="{x}" y="{y}" font-size="{size}" font-weight="{weight}" text-anchor="{anchor}">{label}</text>')
@@ -39,7 +39,7 @@ def chart(summary):
         summary["blockers"].items(), key=lambda pair: -pair[1])], total - executed)
     text(32, 371, f"Parse only   /   {summary['parser'].get('accepted', 0):,} accepted   ·   "
          f"{summary['parser'].get('limit', 0):,} over limit   ·   parser results do not count as passes", 14)
-    text(32, 393, f"Test262 {summary['test262'][:12]}   /   lemma {summary['lemma'][:12]}   /   Each column uses its own total.", 13)
+    text(32, 393, f"Test262 {summary['test262'][:12]}   /   lemmajs {summary['lemma'][:12]}   /   Each column uses its own total.", 13)
     return "\n".join(svg + ["</g></svg>\n"])
 
 

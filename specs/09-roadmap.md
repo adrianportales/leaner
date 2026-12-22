@@ -1,7 +1,7 @@
-# lemma roadmap · ECMAScript on Lean 4
+# lemmajs roadmap · ECMAScript on Lean 4
 
 **Goal** — Build a standalone JavaScript runtime in Lean 4. Like Node.js or Bun,
-lemma should let someone run a file, import modules and write applications that
+lemmajs should let someone run a file, import modules and write applications that
 use host services. Start with a documented subset of ECMA-262 2025. Publish
 language coverage and host API compatibility separately. Full compatibility
 with a particular Node.js or Bun release is outside the initial scope.
@@ -89,6 +89,6 @@ grammar and console host.
 
 For each feature record the specification clause, positive and adverse examples,
 expected observations and proof scope. Use [Test262](../test/test262/README.md) as the primary suite. Run selected cases directly
-through lemma as soon as their harness is supported. Keep reference engines
+through lemmajs as soon as their harness is supported. Keep reference engines
 optional for comparison. Count skipped, blocked, failed and passed cases
 separately. Record the tested revision, toolchain and evidence digests.

@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="920" height="408" viewBox="0 0 920 408"
  role="img" aria-labelledby="title desc">
-<title id="title">lemma · Test262 coverage</title>
+<title id="title">lemmajs · Test262 coverage</title>
 <desc id="desc">Counts of executed variants by result and blocked variants by missing capability. Each group uses its own scale.</desc>
 <rect width="920" height="408" rx="14" fill="#f6f8fa"/>
 <g font-family="system-ui,sans-serif" fill="#193245">
-<text x="32" y="40" font-size="23" font-weight="700">lemma / Test262</text>
+<text x="32" y="40" font-size="23" font-weight="700">lemmajs / Test262</text>
 <text x="888" y="39" font-size="16" font-weight="500" text-anchor="end">54,056 files   /   103,864 variants</text>
 <text x="32" y="84" font-size="24" font-weight="700" text-anchor="start">20 passed   ·   0.0193% of the full inventory</text>
 <text x="32" y="125" font-size="13" font-weight="700" text-anchor="start">EXECUTED   /   30</text>
@@ -38,5 +38,5 @@
 <rect x="480" y="267" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
 <rect x="480" y="267" rx="4" width="3.25" height="10" fill="#5277bb"/>
 <text x="32" y="371" font-size="14" font-weight="400" text-anchor="start">Parse only   /   15 accepted   ·   2,548 over limit   ·   parser results do not count as passes</text>
-<text x="32" y="393" font-size="13" font-weight="400" text-anchor="start">Test262 61dc4de40b46   /   lemma 3c74bcc4a52c   /   Each column uses its own total.</text>
+<text x="32" y="393" font-size="13" font-weight="400" text-anchor="start">Test262 61dc4de40b46   /   lemmajs 3c74bcc4a52c   /   Each column uses its own total.</text>
 </g></svg>

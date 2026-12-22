@@ -1,4 +1,4 @@
-name: lemma runtime
+name: lemmajs runtime
 on: [push, pull_request]
 permissions:
   contents: read

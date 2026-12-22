@@ -1,6 +1,6 @@
-# lemma architecture
+# lemmajs architecture
 
-lemma runs JavaScript directly in Lean 4. The executable and the proofs share
+lemmajs runs JavaScript directly in Lean 4. The executable and the proofs share
 the file parser and pure execution machines. The executable handles files and output.
 Lean proofs describe what the evaluator does with specific bytes and a modeled
 host.

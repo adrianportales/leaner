@@ -1,6 +1,6 @@
-# lemma
+# lemmajs
 
-A standalone ECMAScript runtime in Lean 4. The executable reads a JavaScript
+A standalone ECMAScript runtime in Lean 4. The `lemma` executable reads a JavaScript
 file, parses it in Lean, evaluates it on a pure machine and writes console output.
 
 ## Run a script
