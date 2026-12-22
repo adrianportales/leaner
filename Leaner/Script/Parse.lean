@@ -10,12 +10,12 @@ namespace Leaner.Script
 namespace Parser
 
 -- Only tokenize constructs an input stream. Its final token locates EOF.
-private def peek (ts : List Token) := ts.headD ⟨.eof, ⟨0, 0⟩⟩
+private def peek (ts : List Token) := ts.headD ⟨.eof, ⟨0, 0⟩, false⟩
 
 private def expect (wanted : Kind) (desc : String) (ts : List Token) : Except Diagnostic (Token × List Token) := do
   let t := peek ts
   if t.kind = wanted then return (t, ts.drop 1)
-  if wanted = .semi && t.kind = .eof then
+  if wanted = .semi && (t.kind = .eof || (t.kind = .console && t.lineBreakBefore)) then
     throw ⟨.unsupported, t.span, "explicit semicolon required"⟩
   throw ⟨.syntaxError, t.span, "expected " ++ desc⟩
 
@@ -71,7 +71,7 @@ private def statement (fuel : Nat) (ts : List Token) : Except Diagnostic (Log ×
 
 def statements : Nat → List Token → Program → Except Diagnostic Program
   | 0, ts, _ => .error (exhausted ts)
-  | _ + 1, [⟨.eof, _⟩], acc => .ok acc.reverse
+  | _ + 1, [⟨.eof, _, _⟩], acc => .ok acc.reverse
   | fuel + 1, ts, acc => do
     let (stmt, rest) ← statement fuel ts
     statements fuel rest (stmt :: acc)

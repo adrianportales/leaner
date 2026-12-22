@@ -48,3 +48,9 @@ example : issue "console.log();" = some (.unsupported, 12) := by decide +kernel
 example : issue "console.log(1 2);" = some (.syntaxError, 14) := by decide +kernel
 example : issue "1+2;" = some (.unsupported, 0) := by decide +kernel
 example : issue "console.log(1);console.log(2);" = none := by decide +kernel
+
+-- The host requires explicit semicolons. A line break before a new call
+-- can make omission valid in ECMAScript. A space on the same line cannot.
+example : issue "console.log(1)\nconsole.log(2);" = some (.unsupported, 15) := by decide +kernel
+example : issue "console.log(1)\r\n \tconsole.log(2);" = some (.unsupported, 18) := by decide +kernel
+example : issue "console.log(1) console.log(2);" = some (.syntaxError, 15) := by decide +kernel

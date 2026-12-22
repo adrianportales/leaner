@@ -46,6 +46,8 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('console.log(1);)', '', 1, /^hello\.js:1:16: syntax error/);
   script('console.log(1);\nconsole.log(2 - 1);', '', 2, /^hello\.js:2:15: unsupported/);
   script('console.log(1);\rconsole.warn(2);', '', 2, /^hello\.js:2:9: unsupported/);
+  script('console.log(1)\nconsole.log(2);', '', 2, /^hello\.js:2:1: unsupported/);
+  script('console.log(1) console.log(2);', '', 1, /^hello\.js:1:16: syntax error/);
   script('console.log(1000000000);', '', 2, /^hello\.js:1:13: unsupported/);
   script('console.log(999999999);', '999999999\n');
   script('console.log(999999999 * 999999999);', '', 2, /unsupported.*safe integer/);
