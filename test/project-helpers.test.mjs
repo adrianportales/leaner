@@ -104,6 +104,16 @@ test('changing just the captured helper changes initialization in Node and the l
     return JSON.parse(result.stderr || result.stdout);
   }
 
+  function observeNode(observed) {
+    const node = spawnSync(process.execPath, ['--input-type=module', '-e',
+      'try { const mod = await import("./dist/main.js"); console.log("return", String(mod.mark())) }' +
+      ' catch (e) { if (typeof e !== "bigint") throw e; console.log("throw", String(e)) }'],
+    { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    assert.ifError(node.error);
+    assert.equal(node.status, 0, node.stderr);
+    assert.equal(node.stdout.trim(), observed);
+  }
+
   const blocked = project('inventory', [], 1);
   assert.equal(blocked.status, 'blocked');
   assert.equal(blocked.loadPlan.requests[0].specifier, 'tslib');
@@ -135,17 +145,31 @@ test('changing just the captured helper changes initialization in Node and the l
     }
     previous = { check, digest, path, bytes };
 
-    const node = spawnSync(process.execPath, ['--input-type=module', '-e',
-      'try { const mod = await import("./dist/main.js"); console.log("return", String(mod.mark())) }' +
-      ' catch (e) { if (typeof e !== "bigint") throw e; console.log("throw", String(e)) }'],
-    { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
-    assert.ifError(node.error);
-    assert.equal(node.status, 0, node.stderr);
-    assert.equal(node.stdout.trim(), observed);
+    observeNode(observed);
     verify(t, payload.lean.code + '\nopen Leaner.Source Leaner.Source.Heap\n' +
       '#guard observe 8000 (Generated.mark []) == ' + wanted + '\n');
   }
   const { check, path, bytes } = previous;
+  // The selected runtime and metadata are still byte-identical. A closer
+  // package or a package self-reference can change the actual code loaded.
+  const shadow = 'dist/node_modules/tslib';
+  const substitute = 'export function __esDecorate() {} export function __runInitializers() { throw 19n; }';
+  mkdirSync(join(root, shadow), { recursive: true });
+  write(shadow + '/package.json', item.files[metadata]);
+  write(shadow + '/runtime.js', substitute);
+  observeNode('throw 19');
+  assert.equal(project('freshness', ['--expect', previous.digest]).status, 'fresh');
+  assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
+  rmSync(join(root, shadow), { recursive: true });
+  write('dist/substitute.js', substitute);
+  write('dist/package.json', JSON.stringify({ name: 'tslib', type: 'module', exports: './substitute.js' }));
+  observeNode('throw 19');
+  assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
+  rmSync(join(root, 'dist/package.json'));
+  observeNode('throw 11');
+  assert.equal(project('freshness', check).deployment, 'matched');
+  assert.deepEqual(readFileSync(path), bytes);
+
   write(metadata, item.files[metadata].replace('"import"', '"default"'));
   assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
   write(metadata, item.files[metadata]);

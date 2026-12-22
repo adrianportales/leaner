@@ -53,16 +53,15 @@ impl ProjectBuild {
             translation: &translation,
         })
         .expect("translation records contain only strings, lists and structs");
-        let helper = if translation
-            .executable
-            .requests
-            .iter()
-            .any(|r| r.specifier == "tslib")
-        {
-            HelperPackage::select(snapshot, self.facts.mode)
-        } else {
-            None
-        };
+        let helper = HelperPackage::select(snapshot, self.facts.mode).and_then(|pkg| {
+            pkg.requested_by(
+                translation
+                    .executable
+                    .requests
+                    .iter()
+                    .map(|r| (r.importer.as_str(), r.specifier.as_str())),
+            )
+        });
         Ok(TranslationArtifact::from_bytes(
             bytes,
             translation.executable,
@@ -141,13 +140,25 @@ impl TranslationArtifact {
             .modules
             .iter()
             .map(|m| (m.path.as_str(), m.sha256.as_str()))
-            .chain(
-                self.helper
-                    .iter()
-                    .map(|p| (p.path.as_str(), p.digest.as_str())),
-            );
+            .chain(self.helper.iter().flat_map(|p| {
+                [
+                    (p.path.as_str(), p.digest.as_str()),
+                    ("package.json", p.project_digest.as_str()),
+                ]
+            }));
         let paths: Vec<_> = files.clone().map(|(path, _)| path).collect();
-        let view = FileView::deployed(root, &paths).map_err(|e| {
+        let absent: Vec<_> = self
+            .helper
+            .iter()
+            .flat_map(|p| p.absent.iter().map(String::as_str))
+            .collect();
+        let view = FileView::deployed(root, &paths, &absent).map_err(|e| {
+            if e == ViewError::Changed && !absent.is_empty() {
+                return io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Deployment changed or an intervening helper package or scope is present.",
+                );
+            }
             let kind = match e {
                 ViewError::Missing => io::ErrorKind::NotFound,
                 ViewError::Changed | ViewError::InvalidEncoding => io::ErrorKind::InvalidData,
