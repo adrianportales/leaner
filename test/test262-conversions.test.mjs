@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { sha256 } from './baseline/observe.mjs';
-import { cases } from './corpus/inventory.mjs';
-import { translate, verify } from './support.mjs';
+import { sha256, verify } from './test262/support.mjs';
 
-const table = cases.find(c => c.original.path === 'harness/byteConversionValues.js');
+const table = { expected: { rows: 56 }, deferred: { index: 20 } };
 const bytes = readFileSync(new URL('./test262/conversions.json', import.meta.url));
 assert.equal(sha256(bytes), '6283bec086e59894fae87317f416d448f57a48d8b644df81d946ba7ea7c07e38');
 const rows = JSON.parse(bytes);
@@ -52,17 +50,12 @@ test('Test262 numeric conversions on Node.js', t => {
   t.diagnostic(`55 Int32 and 55 Uint32, Node ${process.version}. Row 20 (undefined) is outside the numeric input relation.`);
 });
 
-const source = `
-export function signed(x: number): number { return x | 0; }
-export function unsigned(x: number): number { return x >>> 0; }
-`;
-
 // Require a complete run of each statement. Rejection, an exception or
 // a residual state cannot supply a Number for the comparison.
-const machine = `import Leaner.Source.Local
-open Leaner.Source.Local
+const machine = `import Lemma.Source.Local
+open Lemma.Source.Local
 
-def execute (op : Leaner.Source.BinOp) (x : JS.Number) : Option JS.Number := do
+def execute (op : Lemma.Source.BinOp) (x : JS.Number) : Option JS.Number := do
   let s ← start (.ret (.bin op (.lit (.number x)) (.lit (.number .zero))))
   let ([.returned (.number n)], .done) := machine.run 3 s | none
   some n
@@ -71,31 +64,10 @@ def convert (x : JS.Number) : Option (JS.Number × JS.Number) := do
   return (← execute .bitOr x, ← execute .ushr x)
 `;
 
-const primitive = `import Leaner.Runtime.Number
+const primitive = `import Lemma.Runtime.Number
 def convert (x : JS.Number) : Option (JS.Number × JS.Number) :=
   some (.ofInt x.toInt32, .ofNat x.toUint32)
 `;
-
-function generated() {
-  // Link these exact generated definitions to complete machine traces for
-  // arbitrary Number inputs. Both paths use the shared binary64 runtime.
-  return 'import Leaner.Source.Local\n' + translate(source) + `
-open Leaner.Source.Local
-
-theorem signed_agrees (x : JS.Number) :
-    Observes (.ret (.bin .bitOr (.lit (.number x)) (.lit (.number .zero))))
-      [.returned (.number (Generated.signed x))] :=
-  (observes_iff ..).mpr ⟨3, rfl⟩
-
-theorem unsigned_agrees (x : JS.Number) :
-    Observes (.ret (.bin .ushr (.lit (.number x)) (.lit (.number .zero))))
-      [.returned (.number (Generated.unsigned x))] :=
-  (observes_iff ..).mpr ⟨3, rfl⟩
-
-def convert (x : JS.Number) : Option (JS.Number × JS.Number) :=
-  some (Generated.signed x, Generated.unsigned x)
-`;
-}
 
 function leanChecks(header) {
   const checks = vectors.map(({ index, input, signed, unsigned }) => {
@@ -111,10 +83,9 @@ def observe (index : Nat) (x : JS.Number) : IO Unit := do
 ` + checks.join('\n');
 }
 
-for (const [path, header] of [['primitive', () => primitive], ['machine', () => machine], ['generated', generated]]) {
+for (const [path, header] of [['primitive', () => primitive], ['machine', () => machine]]) {
   test('Test262 numeric conversions on Lean ' + path, t => {
-    const log = verify(t, leanChecks(header()));
-    if (log === null) return;
+    const log = verify(leanChecks(header()));
     check(log.trim().split(/\r?\n/).map(line => {
       const match = line.match(/^row (\d+) (\d+) (\d+) (\d+)$/);
       assert.ok(match, 'unexpected Lean output: ' + line);
@@ -128,8 +99,8 @@ test('row 20 coercions on Node and the machine are separate from the 110 numeric
   const [, , signed, unsigned] = rows[table.deferred.index];
   assert.equal(undefined | 0, signed);
   assert.equal(undefined >>> 0, unsigned);
-  verify(t, `import Leaner.Source.Local
-open Leaner.Source.Local
+  verify(`import Lemma.Source.Local
+open Lemma.Source.Local
 example : Observes (.ret (.bin .bitOr (.lit .undefined) (.lit (.number .zero))))
     [.returned (.number (.ofBits ${bits(signed)}))] := (observes_iff ..).mpr ⟨3, by decide +kernel⟩
 example : Observes (.ret (.bin .ushr (.lit .undefined) (.lit (.number .zero))))

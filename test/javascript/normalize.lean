@@ -1,8 +1,8 @@
-import Leaner.Source.Normalize
+import Lemma.Source.Normalize
 
 /-! Emit all four normalizations as length-prefixed little-endian UTF-16.
 See normalize.mjs for the matching Unicode and Node comparisons. -/
-open Leaner.Source.Normalize
+open Lemma.Source.Normalize
 
 -- Form arguments are case-sensitive even for an empty receiver.
 example : apply [] (.string [0x6e, 0x66, 0x63]) = .error .rangeError := rfl

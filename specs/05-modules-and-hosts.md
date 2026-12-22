@@ -1,10 +1,10 @@
 # 05 · Modules, asynchronous execution and host boundaries
 
-The [front end](02-typescript.md) discovers what a build refers to. The [runtime](04-ecmascript-runtime.md) implements language operations. This specification determines **when** code runs, in which realm, with which shared state, and what external systems may do. Start with a closed loader and deterministic virtual host. Production profiles must cover every allowed choice, including failure and reentry.
+The [runtime](04-ecmascript-runtime.md) implements language operations. This specification determines **when** code runs, in which realm, with which shared state, and what external systems may do. Start with a closed loader and deterministic virtual host. Production profiles must cover every allowed choice, including failure and reentry.
 
 ## Linking and initialization
 
-**MH-01 · Bind a loader to the proof.** The loader consumes the compiler's [LoadPlan](03-compiler.md). Each request records referrer, literal or computed specifier, import attributes, mode, condition set, realm, host mapping, result identity, format, contents or contract digest and failure phase. Resolve against captured bytes and metadata without executing package hooks. Statically closed imports, finite dynamic alternatives, open dynamic loads and host-builtins require distinct justifications.
+**MH-01 · Bind a loader to the proof.** The loader resolves module requests from the entry script. Each request records referrer, literal or computed specifier, import attributes, mode, condition set, realm, host mapping, result identity, format, contents or contract digest and failure phase. Resolve against captured bytes and metadata without executing package hooks. Statically closed imports, finite dynamic alternatives, open dynamic loads and host-builtins require distinct justifications.
 
 - Key caches by the selected host's module identity, including URL, format, attributes where relevant, realm and symlink policy. A source symbol is never the cache key. [Node ESM](https://nodejs.org/api/esm.html) can instantiate the same file twice through distinct URL queries.
 - Capture entry selection, package boundaries, conditional exports, self references, import maps if applicable, extension and directory lookup, canonical case, loader flags and module metadata, including observable URLs and filenames. Keep checker and runtime resolution paths separately inspectable.

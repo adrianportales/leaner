@@ -1,6 +1,6 @@
-import Leaner.Script.Eval
+import Lemma.Script.Eval
 
-open Leaner.Script
+open Lemma.Script
 
 private def checkRun (s : String) (fuel : Nat := 80) (host : Host := .console) : Option Outcome :=
   (run s.toUTF8.data.toList host fuel).toOption

@@ -1,6 +1,6 @@
-import Leaner.Source.Trig
+import Lemma.Source.Trig
 
-open JS.Number Leaner.Source.Trig
+open JS.Number Lemma.Source.Trig
 
 -- Directed high-precision references for hard reductions and signed axes.
 example : sin (ofBits 0x400921fb54442d18) =

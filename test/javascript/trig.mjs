@@ -1,8 +1,8 @@
 // Deterministic differential check against Node 22.16.0. Run in Bash from the repository root.
 // mkdir -p target
-// lake build Leaner.Source.Trig
+// lake build Lemma.Source.Trig
 // lake env lean -c target/trig.c test/javascript/trig.lean
-// ir=.lake/build/ir/Leaner
+// ir=.lake/build/ir/Lemma
 // leanc -O1 -o target/trig "$ir"/Runtime/{Binary64,Arithmetic,Bitwise,Number}.c "$ir"/Source/{Power,Elementary,Trig}.c target/trig.c
 // node test/javascript/trig.mjs --inputs >target/trig.in
 // target/trig <target/trig.in >target/trig.out

@@ -2,14 +2,14 @@
 // reference inputs and never reach the generated-code tests.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sha256 } from '../baseline/observe.mjs';
-import { verify } from '../support.mjs';
-import { bigintCases } from './bigint-selection.mjs';
+import { sha256, verify } from './support.mjs';
 
+const sources = readFileSync(new URL('bigint-sources.json', import.meta.url));
+assert.equal(sha256(sources), '4bbcfee948d59dd0ce125e6e1b1e3de48a191cc657c9f32ff8b55fb2d492a2b4');
 const bytes = readFileSync(new URL('bigint.json', import.meta.url));
 assert.equal(sha256(bytes), '9a09ef64b031e9598b6617be0a7894cfc2772b10347b181678684df1d54d01b2');
 const groups = JSON.parse(bytes);
-assert.deepEqual(Object.keys(groups), bigintCases.map(c => c.original.path));
+assert.deepEqual(Object.keys(groups), Object.keys(JSON.parse(sources)));
 
 export function integer(token) {
   if (token === '(-1n)') return -1n;
@@ -50,7 +50,7 @@ export function checkLean(selection, log) {
 }
 
 const observer = `
-open Leaner.Source.Local
+open Lemma.Source.Local
 
 def execute (e : Expr) : Option Event := do
   let s ← start (.ret e)
@@ -96,16 +96,6 @@ example : ${batch} = [${oracle.join(',\n')}] := by decide +kernel
   return source;
 }
 
-function javascriptChecks(selection, source, offset) {
-  return source + `
-open Leaner.Source.Local
-def call (s : Stmt) : Option Event := do
-  let initial ← start s
-  let ([event], .done) := machine.run 3 initial | none
-  return event
-` + leanBatches(selection, (_, i) => 'call (Generated.v' + i + ' [])', offset);
-}
-
 export function verifyInGroups(t, emit) {
   // Bound each Lean process to 13 complete kernel batches. Keep global row
   // and batch indices so repeated assertions retain their original positions.
@@ -113,17 +103,9 @@ export function verifyInGroups(t, emit) {
   const logs = [];
   for (let offset = 0; offset < rows.length; offset += size) {
     const batch = rows.slice(offset, offset + size);
-    const log = verify(t, emit(batch, offset));
-    if (log === null) return;
+    const log = verify(emit(batch, offset));
     logs.push(log.trimEnd());
   }
   checkLean(rows, logs.join('\n'));
   t.diagnostic('1286 arithmetic and 152 comparisons plus 12 RangeErrors, evaluator and kernel');
-}
-
-export function verifyJavaScript(t, emit) {
-  return verifyInGroups(t, (batch, offset) => {
-    const names = batch.map((_, i) => 'v' + (offset + i));
-    return javascriptChecks(batch, emit(batch, names), offset);
-  });
 }
