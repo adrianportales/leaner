@@ -157,9 +157,16 @@ private def callArgs (constructing : Bool) (count : Option Nat) (evalRef := fals
   else
     let receiver ← pop
     let callee ← pop
-    if evalRef && callee == .obj (← getIntrinsic "eval") then
-      push (← Evaluation.perform (arg args) true)
-    else push (← call callee receiver args)
+    -- A bind inside (&&) would fetch the intrinsic even for ordinary calls.
+    if evalRef then
+      if callee == .obj (← getIntrinsic "eval") then
+        return ← push (← Evaluation.perform (arg args) true)
+    push (← call callee receiver args)
+
+-- Ordinary calls must reduce even when the realm's intrinsic table is opaque.
+example (c : Context) (fn receiver : Val) :
+    callArgs false (some 0) false { c with frame.stack := [receiver, fn] } =
+      (do push (← call fn receiver [])) { c with frame.stack := [] } := rfl
 
 private def copyScope (names : List String) : Eval Unit := do
   let (cells, scope) ← checked ((← world).cells.copyMany (← frame).scope names)
