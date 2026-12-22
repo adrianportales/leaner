@@ -1,9 +1,10 @@
 //! Explicit W05 inventories. Neither project JSON nor a captured file selects
 //! an executable, a package installation or the output directory.
-use super::{Args, problem};
+use super::{Args, lean_error, problem, verify};
 use leaner::project::{
-    Edge, EmitMode, FileKind, FileView, LoadPlan, ProjectBuild, ProjectCompiler, ProjectSnapshot,
-    SnapshotRequest, Toolchain, TranslationArtifact, TranslationTarget,
+    CertificateCandidate, Edge, EmitMode, FileKind, FileView, LoadPlan, ProjectBuild,
+    ProjectCompiler, ProjectSnapshot, SnapshotRequest, Toolchain, TranslationArtifact,
+    TranslationTarget,
 };
 use leaner::{CompileOptions, Diagnostic};
 use serde::Deserialize;
@@ -25,6 +26,10 @@ pub(super) enum Operation {
     Translate,
     /// Regenerate and check --expect DIGEST in -o DIR without writing it
     Freshness,
+    /// Check the published Lean translation in a private Lean build
+    Elaborate,
+    /// Check a byte theorem for one import-free local-machine unary export
+    Certify,
 }
 
 #[derive(Deserialize)]
@@ -191,57 +196,96 @@ fn check_files(dir: &str, check: io::Result<()>) -> Result<()> {
     })
 }
 
-fn finish(
+fn publish(
     artifact: &TranslationArtifact,
     dir: Option<&str>,
-    expected: Option<&str>,
-    deployed: Option<&str>,
     revalidate: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let Some(dir) = dir else {
         revalidate()?;
         return stdout(artifact.bytes());
     };
-    let status = if let Some(expected) = expected {
-        if artifact.digest() != expected {
-            return Err(problem(
-                "CLI_STALE",
-                dir,
-                "Regenerated manifest differs from the requested digest.",
-            ));
+    let staged = artifact
+        .stage(Path::new(dir))
+        .map_err(|e| problem("CLI_IO", dir, e))?;
+    revalidate()?;
+    if let Err(e) = staged.publish() {
+        if e.kind() != io::ErrorKind::AlreadyExists {
+            return Err(problem("CLI_IO", dir, e));
         }
         check_files(dir, artifact.verify(Path::new(dir)))?;
-        if let Some(root) = deployed {
-            check_files(root, artifact.verify_deployment(Path::new(root)))?;
-        }
-        revalidate()?;
-        "fresh"
-    } else {
-        let staged = artifact
-            .stage(Path::new(dir))
-            .map_err(|e| problem("CLI_IO", dir, e))?;
-        revalidate()?;
-        if let Err(e) = staged.publish() {
-            if e.kind() != io::ErrorKind::AlreadyExists {
-                return Err(problem("CLI_IO", dir, e));
-            }
-            check_files(dir, artifact.verify(Path::new(dir)))?;
-        }
-        "published"
-    };
-    let mut receipt =
-        json!({"schema":"ProjectReceipt/1.0","digest":artifact.digest(),"status":status});
-    if deployed.is_some() {
-        receipt["deployment"] = json!("matched");
     }
-    report(receipt)
+    report(json!({"schema":"ProjectReceipt/1.0","digest":artifact.digest(),"status":"published"}))
+}
+
+fn freshness(
+    artifact: &TranslationArtifact,
+    dir: &str,
+    expected: &str,
+    deployed: Option<&str>,
+) -> Result<()> {
+    if artifact.digest() != expected {
+        return Err(problem(
+            "CLI_STALE",
+            dir,
+            "Regenerated manifest differs from the requested digest.",
+        ));
+    }
+    check_files(dir, artifact.verify(Path::new(dir)))?;
+    if let Some(root) = deployed {
+        check_files(root, artifact.verify_deployment(Path::new(root)))?;
+    }
+    Ok(())
+}
+
+fn proof_report(
+    artifact: &TranslationArtifact,
+    target: TranslationTarget,
+    candidate: Option<&CertificateCandidate>,
+    deployed: bool,
+) -> Result<Value> {
+    let source = candidate.map_or_else(|| artifact.lean(), |c| &c.code);
+    let check = verify::project(source, candidate.map(|c| c.theorem.as_str()))
+        .map_err(|e| lean_error("<generated.lean>", e))?;
+    let sha = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
+    let imports: Vec<_> = leaner::runtime_dependencies(&check.code)
+        .map_err(|e| problem("CLI_LEAN", "<generated.lean>", e))?
+        .into_iter()
+        .map(|(path, text)| json!({"path":format!("Leaner/{path}.lean"), "digest":sha(text)}))
+        .collect();
+    let claim = candidate.map(|c| {
+        json!({
+            "anchor":"emittedJavaScript", "module":c.module, "export":c.export,
+            "predicate":"Leaner.Source.Local.MappedUnary.Correct", "theorem":c.theorem,
+            "direction":"iff", "observation":"returnAfterExportResolution", "input":"oneSourceValue",
+            "axioms":["propext","Quot.sound"],
+            "assumptions":["strictModule", "pristineUnshadowedIntrinsicsWhenUsed"],
+        })
+    });
+    Ok(json!({
+        "schema":"ProjectProofReport/1.0",
+        "operation":if candidate.is_some() {"certify"} else {"elaborate"},
+        "manifest":artifact.digest(), "target":target,
+        "deployment":if deployed {"matched"} else {"notRequested"},
+        "elaboration":"passed",
+        "certification":if candidate.is_some() {"passed"} else {"notRequested"},
+        "claim":claim,
+        "lean":{"code":check.code,"digest":sha(&check.code), "imports":imports,
+            "toolchain":verify::TOOLCHAIN.trim(), "revision":verify::REVISION,
+            "timeoutSeconds":check.timeout.to_string()},
+    }))
 }
 
 pub(super) fn run(args: &Args, operation: Operation) -> Result<ExitCode> {
     let invalid = |message| problem("CLI_USAGE", "leaner", message);
     let output = args.output.as_deref().filter(|s| *s != "-");
     match operation {
-        Operation::Freshness => {
+        Operation::Certify if args.heap => {
+            return Err(invalid(
+                "Project certification requires the local machine. Omit --heap.",
+            ));
+        }
+        Operation::Freshness | Operation::Elaborate | Operation::Certify => {
             if output.is_none()
                 || !args.expect.as_deref().is_some_and(|s| {
                     s.len() == 64
@@ -250,15 +294,19 @@ pub(super) fn run(args: &Args, operation: Operation) -> Result<ExitCode> {
                 })
             {
                 return Err(invalid(
-                    "Freshness requires -o DIR and --expect with a lowercase SHA-256 digest.",
+                    "This check requires -o DIR and --expect with a lowercase SHA-256 digest.",
                 ));
             }
         }
         _ if args.deployed.is_some() => {
-            return Err(invalid("--deployed requires --project freshness."));
+            return Err(invalid(
+                "--deployed requires --project freshness, elaborate or certify.",
+            ));
         }
         _ if args.expect.is_some() => {
-            return Err(invalid("--expect requires --project freshness."));
+            return Err(invalid(
+                "--expect requires --project freshness, elaborate or certify.",
+            ));
         }
         Operation::Inventory if output.is_some() || args.heap || args.namespace != "Generated" => {
             return Err(invalid(
@@ -323,13 +371,40 @@ pub(super) fn run(args: &Args, operation: Operation) -> Result<ExitCode> {
     } else {
         TranslationTarget::JavaScript
     };
-    let artifact = driver.manifest_artifact(&snapshot, mode, &options, target, &producer)?;
-    finish(
-        &artifact,
-        output,
-        args.expect.as_deref(),
-        args.deployed.as_deref(),
-        revalidate,
-    )?;
+    let translation;
+    let proposal;
+    let (artifact, candidate) = if operation == Operation::Certify {
+        proposal = driver.certificate_candidate(&snapshot, mode, &options, &producer)?;
+        (&proposal.translation, Some(&proposal))
+    } else {
+        translation = driver.manifest_artifact(&snapshot, mode, &options, target, &producer)?;
+        (&translation, None)
+    };
+    if operation == Operation::Translate {
+        publish(artifact, output, revalidate)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let dir = output.expect("validated publication directory");
+    let digest = args
+        .expect
+        .as_deref()
+        .expect("validated publication digest");
+    let deployed = args.deployed.as_deref();
+    freshness(artifact, dir, digest, deployed)?;
+    revalidate()?;
+    if operation == Operation::Freshness {
+        let mut receipt = json!({"schema":"ProjectReceipt/1.0","digest":digest,"status":"fresh"});
+        if deployed.is_some() {
+            receipt["deployment"] = json!("matched");
+        }
+        report(receipt)?;
+    } else {
+        // Lean may take minutes. Withhold the report until both the live
+        // inputs and the published/deployed bytes have been checked again.
+        let evidence = proof_report(artifact, target, candidate, deployed.is_some())?;
+        revalidate()?;
+        freshness(artifact, dir, digest, deployed)?;
+        report(evidence)?;
+    }
     Ok(ExitCode::SUCCESS)
 }

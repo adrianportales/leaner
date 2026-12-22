@@ -1,6 +1,6 @@
 //! Verify freshly generated code against the exact runtime bundled into this build.
 use std::env;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -20,11 +20,65 @@ impl From<io::Error> for Error {
 }
 
 pub fn check(code: &str) -> Result<(), Error> {
+    run(code, budget(code)).map(drop)
+}
+
+pub const TOOLCHAIN: &str = include_str!("../lean-toolchain");
+pub const REVISION: &str = "6caaee842e9495688c1567e78c0e68dbb96942aa";
+
+pub struct ProjectCheck {
+    pub code: String,
+    pub timeout: u64,
+}
+
+// Check the identity reported by the Lean process elaborating the actual
+// file. For certification also require the successful theorem audit marker.
+pub fn project(code: &str, theorem: Option<&str>) -> Result<ProjectCheck, Error> {
+    let code = format!(
+        "{code}\n#eval IO.println s!\"LeanerToolchain {{Lean.versionString}} {{Lean.githash}}\"\n"
+    );
+    // Both project operations rebuild the complete linked runtime, which
+    // can approach the single-file deadline under parallel test loads.
+    let timeout = budget(&code).max(Duration::from_secs(360));
+    let mut output = run(&code, timeout)?;
+    if output.metadata()?.len() > 1 << 20 {
+        return Err(io::Error::other("Lean project report exceeds 1 MiB.").into());
+    }
+    output.rewind()?;
+    let mut log = String::new();
+    output.read_to_string(&mut log)?;
+    receipt(&log, theorem)?;
+    Ok(ProjectCheck {
+        code,
+        timeout: timeout.as_secs(),
+    })
+}
+
+fn receipt(log: &str, theorem: Option<&str>) -> io::Result<()> {
+    let version = TOOLCHAIN
+        .trim()
+        .strip_prefix("leanprover/lean4:v")
+        .expect("pinned Lean toolchain");
+    let mut lines = log.lines().rev();
+    if lines.next() != Some(format!("LeanerToolchain {version} {REVISION}").as_str()) {
+        return Err(io::Error::other(
+            "Missing or unexpected Lean version or revision.",
+        ));
+    }
+    if let Some(name) = theorem
+        && lines.next() != Some(format!("Checked {name}").as_str())
+    {
+        return Err(io::Error::other("Missing Lean theorem audit receipt."));
+    }
+    Ok(())
+}
+
+fn budget(code: &str) -> Duration {
     let local = code.starts_with("import Leaner.Source.Local");
     let heap = code.starts_with("import Leaner.Source.Heap\n");
     // Exact-byte certificates rebuild a larger independent source model.
     let certified = code.starts_with("import Leaner.Source.Local.");
-    let timeout = Duration::from_secs(if heap {
+    Duration::from_secs(if heap {
         480
     } else if certified {
         360
@@ -32,7 +86,12 @@ pub fn check(code: &str) -> Result<(), Error> {
         180
     } else {
         60
-    });
+    })
+}
+
+fn run(code: &str, timeout: Duration) -> Result<File, Error> {
+    let heap = code.starts_with("import Leaner.Source.Heap\n");
+    let local = code.starts_with("import Leaner.Source.Local");
     let deadline = Instant::now() + timeout;
     let executable = env::var_os("LEAN")
         .filter(|s| !s.is_empty())
@@ -73,18 +132,18 @@ fn check_module(
     output: &std::path::Path,
     deadline: Instant,
     timeout: Duration,
-) -> Result<(), Error> {
+) -> Result<File, Error> {
     command.arg("-o").arg(output);
-    invoke(command, deadline, timeout)?;
+    let log = invoke(command, deadline, timeout)?;
     // A wrapper that silently exits successfully is not evidence of a
     // completed Lean run. The destination is fresh for every invocation.
     if !fs::metadata(output).is_ok_and(|f| f.is_file() && f.len() > 0) {
         return Err(io::Error::other("Lean produced no compiled module.").into());
     }
-    Ok(())
+    Ok(log)
 }
 
-fn invoke(mut command: Command, deadline: Instant, timeout: Duration) -> Result<(), Error> {
+fn invoke(mut command: Command, deadline: Instant, timeout: Duration) -> Result<File, Error> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
     command
@@ -112,7 +171,7 @@ fn invoke(mut command: Command, deadline: Instant, timeout: Duration) -> Result<
         thread::sleep(Duration::from_millis(10));
     };
     if status.success() {
-        return Ok(());
+        return Ok(stdout);
     }
     let Some(status) = status.code() else {
         return Err(io::Error::other(format!("Lean terminated by {status}")).into());
@@ -131,4 +190,23 @@ fn invoke(mut command: Command, deadline: Instant, timeout: Duration) -> Result<
         details.push(format!("Lean exited with status {status}."));
     }
     Err(Error::Rejected(details.join("\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_receipts_bind_the_pinned_lean_revision_and_requested_theorem() {
+        let marker = format!("LeanerToolchain 4.19.0 {REVISION}\n");
+        let name = "Example.f_project_correct";
+        let checked = format!("Checked {name}\n{marker}");
+        assert!(receipt(&marker, None).is_ok());
+        assert!(receipt(&checked.replace('\n', "\r\n"), Some(name)).is_ok());
+        assert!(receipt(&marker, Some(name)).is_err());
+        assert!(receipt(&checked, Some("Example.other")).is_err());
+        assert!(receipt(&checked.replace(REVISION, "unknown"), Some(name)).is_err());
+        assert!(receipt(&marker.replace("4.19.0", "4.19.1"), None).is_err());
+        assert!(receipt("", None).is_err());
+    }
 }

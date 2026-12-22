@@ -256,3 +256,39 @@ fn unsupported_conditions_and_missing_transitive_helper_code_keep_the_chain() {
                 .contains("dist/main.js -> node_modules/tslib/runtime.js")
     }));
 }
+
+#[test]
+fn certification_uses_emitted_imports_even_when_the_compiler_always_looks_up_tslib() {
+    let driver = compiler();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let plan = request(&driver, root, PLAIN);
+    fs::write(root.join(RUNTIME), BODY).unwrap();
+    let snapshot = || ProjectSnapshot::capture(root, &plan, &"1".repeat(64)).unwrap();
+    let candidate = |input: &ProjectSnapshot| {
+        driver.certificate_candidate(
+            input,
+            EmitMode::ImportHelpers,
+            &Default::default(),
+            &"2".repeat(64),
+        )
+    };
+    let plain = candidate(&snapshot()).unwrap();
+    assert_eq!(plain.export, "invert");
+    let document: serde_json::Value = serde_json::from_slice(plain.translation.bytes()).unwrap();
+    let load = &document["payload"]["loadPlan"]["payload"];
+    assert_eq!(load["requests"], serde_json::json!([]));
+    assert!(load["policy"].get("helper").is_none());
+    assert_eq!(load["modules"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        document["payload"]["materials"]["compilerEdges"][0]["to"],
+        DECL
+    );
+
+    fs::write(root.join("main.ts"), DECORATED).unwrap();
+    let input = snapshot();
+    let (_, graph) = driver.inventory(&input, EmitMode::ImportHelpers).unwrap();
+    assert!(graph.is_closed());
+    assert_eq!(graph.helper.unwrap().target, RUNTIME);
+    assert!(candidate(&input).is_err());
+}

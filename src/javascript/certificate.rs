@@ -507,6 +507,54 @@ fn rest_fold(source: &str, name: &str, f: Node, param: Node, compact: &str) -> O
     ))
 }
 
+/// Propose a single export over a mapped project write. Only the proposal
+/// inspects a stripped body. The witness below includes every original byte.
+pub(crate) fn mapped_unary(source: &str, stem: &str, root: Node) -> Option<(String, String)> {
+    if stem.is_empty()
+        || !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return None;
+    }
+    let items = root.list("body");
+    let [decl] = items.as_slice() else {
+        return None;
+    };
+    if decl.kind() != "ExportNamedDeclaration" {
+        return None;
+    }
+    let f = decl.child("declaration")?;
+    if f.kind() != "FunctionDeclaration" {
+        return None;
+    }
+    let name = f.child("id")?.identifier().ok()?;
+    let params = f.list("params");
+    let [x] = params.as_slice() else { return None };
+    let param = x.identifier().ok()?;
+    let body = f.get("body").list("body");
+    let [stmt] = body.as_slice() else { return None };
+    if stmt.kind() != "ReturnStatement" {
+        return None;
+    }
+    let plain = source.strip_suffix(&format!("\n//# sourceMappingURL={stem}.js.map"))?;
+    let compact = compact(plain)?;
+    let expr = compact
+        .strip_prefix(&format!("exportfunction{name}({param}){{return"))?
+        .strip_suffix(";}")?;
+    let op = unary(expr, stmt.child("argument")?, name, param)?;
+    let proof = named_witness(
+        "MappedUnary",
+        source,
+        name,
+        "MappedUnary.Correct",
+        &format!(" \"{stem}\" \"{param}\" .{op}"),
+        "MappedUnary.certify (by decide +kernel) rfl",
+        "project_correct",
+    );
+    Some((name.into(), proof.theorem))
+}
+
 fn named_export(source: &str, name: &str, f: Node) -> Option<Witness> {
     if f.kind() != "FunctionDeclaration" {
         return None;

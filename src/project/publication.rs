@@ -4,7 +4,7 @@ use super::{
     FileView, HelperPackage, LinkedProject, ProjectBuild, ProjectSnapshot, ViewError, view,
 };
 use crate::evidence::codec::hash;
-use crate::{CompileOptions, Diagnostic, JavaScriptModule};
+use crate::{CompileOptions, Diagnostic, JavaScriptBundle};
 use serde::Serialize;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -22,7 +22,7 @@ pub enum TranslationTarget {
 pub struct TranslationArtifact {
     bytes: Vec<u8>,
     digest: String,
-    modules: Vec<JavaScriptModule>,
+    pub(super) executable: JavaScriptBundle,
     helper: Option<HelperPackage>,
 }
 
@@ -65,7 +65,7 @@ impl ProjectBuild {
         };
         Ok(TranslationArtifact::from_bytes(
             bytes,
-            translation.executable.modules,
+            translation.executable,
             helper,
         ))
     }
@@ -83,15 +83,20 @@ fn output_root(root: &Path) -> io::Result<PathBuf> {
 impl TranslationArtifact {
     pub(super) fn from_bytes(
         bytes: Vec<u8>,
-        modules: Vec<JavaScriptModule>,
+        executable: JavaScriptBundle,
         helper: Option<HelperPackage>,
     ) -> Self {
         Self {
             digest: hash(&bytes),
             bytes,
-            modules,
+            executable,
             helper,
         }
+    }
+
+    /// The exact linked Lean source embedded in the generation.
+    pub fn lean(&self) -> &str {
+        &self.executable.code
     }
 
     /// Exact JSON bytes covered by the generation digest.
@@ -132,6 +137,7 @@ impl TranslationArtifact {
     /// Paths are relative to the deployment root, including the dist/ prefix.
     pub fn verify_deployment(&self, root: &Path) -> io::Result<()> {
         let files = self
+            .executable
             .modules
             .iter()
             .map(|m| (m.path.as_str(), m.sha256.as_str()))

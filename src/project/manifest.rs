@@ -144,6 +144,18 @@ impl ProjectCompiler {
         target: TranslationTarget,
         producer: &str,
     ) -> Result<TranslationArtifact, Vec<Diagnostic>> {
+        self.build_manifest(snapshot, mode, options, target, producer)
+            .map(|(artifact, _)| artifact)
+    }
+
+    pub(super) fn build_manifest(
+        &self,
+        snapshot: &ProjectSnapshot,
+        mode: EmitMode,
+        options: &CompileOptions,
+        target: TranslationTarget,
+        producer: &str,
+    ) -> Result<(TranslationArtifact, ProjectBuild), Vec<Diagnostic>> {
         let inputs = snapshot.payload();
         let problem = |code, message: String| {
             diagnostics(&inputs.entry, "", vec![Rejection::at_start(code, message)])
@@ -254,10 +266,9 @@ impl ProjectCompiler {
                 "Translation manifest exceeds 32 MiB.".into(),
             ));
         }
-        Ok(TranslationArtifact::from_bytes(
-            bytes,
-            graph.modules,
-            graph.helper,
+        Ok((
+            TranslationArtifact::from_bytes(bytes, linked, graph.helper),
+            build,
         ))
     }
 }

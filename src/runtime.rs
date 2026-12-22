@@ -115,6 +115,7 @@ const BUNDLED: &[Module] = modules![
     "Source/Local/Fold",
     "Source/Local/Formula",
     "Source/Local/Infix",
+    "Source/Local/MappedUnary",
     "Source/Local/Named",
     "Source/Local/Predicate",
     "Source/Local/Proofs",

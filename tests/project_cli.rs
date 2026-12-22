@@ -169,6 +169,13 @@ fn project_usage_is_disjoint_from_the_compatibility_adapter() {
         ("inventory", vec!["-o", "out"]),
         ("inventory", vec!["--heap"]),
         ("freshness", vec!["-o", "out"]),
+        ("elaborate", vec!["-o", "out"]),
+        ("certify", vec!["--expect", &"a".repeat(64)]),
+        ("certify", vec!["-o", "out", "--expect", "ABC"]),
+        (
+            "certify",
+            vec!["-o", "out", "--expect", &"a".repeat(64), "--heap"],
+        ),
         ("freshness", vec!["--expect", &"a".repeat(64)]),
         ("freshness", vec!["--expect", "ABC", "-o", "out"]),
         ("translate", vec!["--expect", "ABC"]),
@@ -296,4 +303,71 @@ fn freshness_can_require_an_exact_deployed_closure() {
         run(root, "translate", &["--deployed", "served"], 2)[0]["code"],
         "CLI_USAGE"
     );
+}
+
+#[test]
+fn proof_requests_require_the_exact_publication_and_never_write_on_failure() {
+    let dir = project();
+    let root = dir.path();
+    let receipt = run(root, "translate", &["-o", "out"], 0);
+    let digest = receipt["digest"].as_str().unwrap();
+    let args = ["-o", "out", "--expect", digest];
+    let path = root.join(format!("out/{digest}.json"));
+    let original = fs::read(&path).unwrap();
+    let check = |op: &str, code: i32| {
+        result(
+            command(root, op, &args)
+                .env("LEAN", root.join("missing-lean"))
+                .output()
+                .unwrap(),
+            code,
+        )
+    };
+    let diag = check("certify", 1);
+    assert_eq!(diag[0]["code"], "JS_CERTIFICATE");
+    assert!(diag[0]["message"].as_str().unwrap().contains("import-free"));
+    assert_eq!(check("elaborate", 2)[0]["code"], "CLI_LEAN");
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::write(&path, b"{}").unwrap();
+    assert_eq!(check("elaborate", 1)[0]["code"], "CLI_STALE");
+    assert_eq!(fs::read(&path).unwrap(), b"{}");
+    assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 1);
+}
+
+#[test]
+fn no_lean_success_is_inferred_from_a_fresh_unary_translation() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("src/main.ts"),
+        "import type { Flag } from './dep.js'; export function g(x: Flag) { return !x; }",
+    )
+    .unwrap();
+    fs::write(root.join("src/dep.ts"), "export type Flag = boolean;").unwrap();
+    let receipt = run(root, "translate", &["-o", "out"], 0);
+    let digest = receipt["digest"].as_str().unwrap();
+    let args = ["-o", "out", "--expect", digest];
+    let path = root.join(format!("out/{digest}.json"));
+    let bytes = fs::read(&path).unwrap();
+    let missing = command(root, "certify", &args)
+        .env("LEAN", root.join("missing-lean"))
+        .output()
+        .unwrap();
+    assert_eq!(result(missing, 2)[0]["code"], "CLI_LEAN");
+    #[cfg(unix)]
+    {
+        let noop = command(root, "certify", &args)
+            .env("LEAN", "/bin/true")
+            .output()
+            .unwrap();
+        assert_eq!(result(noop, 2)[0]["code"], "CLI_LEAN");
+    }
+    fs::create_dir(root.join("served")).unwrap();
+    let mut deployed = args.to_vec();
+    deployed.extend(["--deployed", "served"]);
+    assert_eq!(run(root, "certify", &deployed, 1)[0]["code"], "CLI_STALE");
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::write(&path, b"{}").unwrap();
+    assert_eq!(run(root, "certify", &args, 1)[0]["code"], "CLI_STALE");
+    assert_eq!(fs::read(&path).unwrap(), b"{}");
 }

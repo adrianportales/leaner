@@ -16,6 +16,7 @@ mod switch;
 
 use crate::ast::Node;
 use crate::{Rejection, Result};
+pub(crate) use certificate::mapped_unary;
 pub use link::{
     JavaScriptBundle, JavaScriptModule, ModuleRequest, compile_javascript_heap_modules,
     compile_javascript_modules,
