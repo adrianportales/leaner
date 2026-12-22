@@ -4,6 +4,7 @@
     "Leaner.Source.Local.MappedUnary.certify",
     "Leaner.Source.Local.MappedUnary.Correct.grammar",
     "Leaner.Source.Local.MappedUnary.Correct.call",
+    "Leaner.Source.Local.MappedUnary.Correct.twice",
     "ReferenceProofs.twice",
     "ReferenceProofs.twice_no_throw",
     "ReferenceProofs.read_after_throw",

@@ -35,6 +35,7 @@ test('JavaScript replay requires the installed certificate, all proofs and every
     'Leaner.Source.Local.MappedUnary.certify',
     'Leaner.Source.Local.MappedUnary.Correct.grammar',
     'Leaner.Source.Local.MappedUnary.Correct.call',
+    'Leaner.Source.Local.MappedUnary.Correct.twice',
   ]);
   for (const change of [
     r => r.examples.Same.source = sha256('stale'),

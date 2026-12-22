@@ -75,4 +75,38 @@ theorem Correct.call {bytes entry stem param op f} (h : Correct bytes entry stem
   rw [(h.2 v).1, (h.2 v).2]
   simp
 
+/-- The Boolean protocol initializes once and calls the resolved function
+twice. Use the strict source machine's parameter cells and continuations.
+The unary grammar admits only a read of the parameter under the negation. -/
+def TwoCalls (bytes : List UInt8) (stem entry : String) (input : Bool)
+    (xs : List Source.Event) : Prop :=
+  ∃ body param, Mapped bytes stem body ∧ Unary.Parses body entry param .neg ∧
+    Source.Executes ⟨entry, param, param⟩ (.initialize entry input) xs
+
+/-- Classify every complete trace, including effects, and pass the actual
+first return to the second invocation of the generated definition. -/
+theorem Correct.twice {bytes entry stem param f} (h : Correct bytes entry stem param .neg f)
+    (b : Bool) :
+    (∀ xs, TwoCalls bytes stem entry b xs ↔
+      xs = [.initialized, .resolved entry, .normal (!b), .normal b]) ∧
+    (∀ ys, Local.Observes (f [.bool b]) ys ↔ ys = [.returned (.bool (!b))]) ∧
+    (∀ first, Local.Observes (f [.bool b]) [.returned first] →
+      ∀ zs, Local.Observes (f [first]) zs ↔ zs = [.returned (.bool b)]) := by
+  have call (v : Bool) (ys) :
+      Local.Observes (f [.bool v]) ys ↔ ys = [.returned (.bool (!v))] := by
+    rw [(h.2 _).2]
+    cases v <;> rfl
+  refine ⟨?_, call b, ?_⟩
+  · intro xs
+    constructor
+    · rintro ⟨_, p, _, _, ran⟩
+      exact ran.unique (Source.two_calls ⟨entry, p, p⟩ rfl b)
+    · rintro rfl
+      obtain ⟨body, mapped, parsed⟩ := h.grammar
+      exact ⟨body, param, mapped, parsed, Source.two_calls ⟨entry, param, param⟩ rfl b⟩
+  · intro first ran zs
+    have eq := (call b _).mp ran
+    cases eq
+    rw [call, Bool.not_not]
+
 end Leaner.Source.Local.MappedUnary
