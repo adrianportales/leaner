@@ -28,3 +28,14 @@ example (bytes : List UInt8) (host : Host) (events : List Event) :
     Executes bytes host events ↔
     ∃ n, (run bytes host n).toOption = some ⟨events, .normal⟩ :=
   executes_iff
+
+private def parsed := (parse program).toOption.getD []
+
+example : steps parsed = 11 := by decide +kernel
+example : trace parsed = [.log (.ofNat 7)] := by decide +kernel
+
+example (p : Program) (bytes : List UInt8) (events : List Event) (h : parse bytes = .ok p) :
+    Executes bytes .console events ↔ events = trace p := parsed_trace h events
+
+example (p : Program) (k : Nat) : evaluate .console (steps p + k) p = ⟨trace p, .normal⟩ :=
+  enough_steps p k

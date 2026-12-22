@@ -47,6 +47,9 @@ test('generate and independently replay the exact hello.js claim', t => {
   assert.match(log, /Checked HelloProof\.result/);
   assert.match(log, /Checked Leaner\.Script\.Executes\.exact_trace/);
   assert.match(log, /Checked Leaner\.Script\.executes_iff/);
+  assert.match(log, /Checked Leaner\.Script\.Expr\.steps_eq/);
+  assert.match(log, /Checked Leaner\.Script\.enough_steps/);
+  assert.match(log, /Checked Leaner\.Script\.parsed_trace/);
   t.diagnostic('Declaration SHA-256 ' + hash(generated));
   for (const line of log.trim().split(/\r?\n/)) t.diagnostic(line);
 
