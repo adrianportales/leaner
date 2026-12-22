@@ -1,0 +1,77 @@
+// Only the test driver uses Node. Copy the native executable and clear its environment.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const hello = readFileSync(join(root, 'examples/runtime/hello.js'));
+
+test('the script fixture has the reviewed UTF-8 bytes including one LF', () => {
+  assert.deepEqual(hello, Buffer.from('console.log(1 + 2 * 3);\n'));
+});
+
+test('the standalone executable reads scripts with an empty environment', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'leaner-runtime-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const name = process.platform === 'win32' ? 'leaner.exe' : 'leaner';
+  const bin = join(dir, name);
+  copyFileSync(join(root, '.lake/build/bin', name), bin);
+
+  function run(args, status, out, err) {
+    const p = spawnSync(bin, args, { cwd: dir, env: {}, windowsHide: true, timeout: 10_000 });
+    assert.ifError(p.error);
+    assert.equal(p.signal, null);
+    assert.equal(p.status, status, p.stderr.toString());
+    assert.deepEqual(p.stdout, Buffer.from(out));
+    if (err instanceof RegExp) assert.match(p.stderr.toString(), err);
+    else assert.deepEqual(p.stderr, Buffer.from(err));
+  }
+
+  function script(input, output, status = 0, error = '') {
+    writeFileSync(join(dir, 'hello.js'), input);
+    run(['run', 'hello.js'], status, output, error);
+  }
+
+  script(hello, '7\n');
+  script('console.log((1 + 2) * 3);', '9\n');
+  script('console.log(3 * 4);\nconsole.log(5 + 6);\n', '12\n11\n');
+  script(' console\t. log (0);\r\nconsole.log(17*2+3*4);', '0\n46\n');
+  script(' \r\n\t', '');
+  script('console.log(1);\nconsole.log(1 + );', '', 1, /^hello\.js:2:17: syntax error/);
+  script('console.log(1);\r\nconsole.log(2;', '', 1, /^hello\.js:2:14: syntax error/);
+  script('console.log(1);)', '', 1, /^hello\.js:1:16: syntax error/);
+  script('console.log(1);\nconsole.log(2 - 1);', '', 2, /^hello\.js:2:15: unsupported/);
+  script('console.log(1);\rconsole.warn(2);', '', 2, /^hello\.js:2:9: unsupported/);
+  script('console.log(1)\nconsole.log(2);', '', 2, /^hello\.js:2:1: unsupported/);
+  script('console.log(1) console.log(2);', '', 1, /^hello\.js:1:16: syntax error/);
+  script('console.log(1000000000);', '', 2, /^hello\.js:1:13: unsupported/);
+  script('console.log(999999999);', '999999999\n');
+  script('console.log(999999999 * 999999999);', '', 2, /unsupported.*safe integer/);
+  script(Buffer.concat([hello, Buffer.from([0xff])]), '', 1, /^hello\.js:2:1: invalid UTF-8/);
+  script(' '.repeat(4097), '', 3, /limit/);
+  script('console.log(134217728*67108863+134217727);', '9007199254740991\n');
+  script('console.log(1);console.log(134217728*67108864);', '', 2, /unsupported.*safe integer/);
+  script(' '.repeat(4096), '');
+  script('console.log(' + '('.repeat(2040) + '7' + ')'.repeat(2040) + ');', '7\n');
+  script('console.log(' + '('.repeat(4084), '', 1, /^hello\.js:1:4097: syntax error/);
+  script('console.log(' + '1+'.repeat(2040) + '1);', '2041\n');
+  script('console.log(7);'.repeat(273), '7\n'.repeat(273));
+
+  // 128 independent small integer results. No eval or shell interpolation.
+  const values = [0n, 1n, 3n, 99n];
+  for (const a of values) {
+    let source = '', expected = '';
+    for (const b of values) for (const c of values) {
+      source += 'console.log(' + a + '+' + b + '*' + c + ');\n';
+      source += 'console.log((' + a + '+' + b + ')*' + c + ');\n';
+      expected += String(a + b * c) + '\n' + String((a + b) * c) + '\n';
+    }
+    script(source, expected);
+  }
+  run(['run', 'missing.js'], 66, '', /^missing\.js: /);
+  run([], 64, '', 'usage: leaner run FILE\n');
+});

@@ -1,14 +1,28 @@
 # Leaner
 
-Leaner’s goal is to **run ECMAScript directly on Lean 4**. The planned standalone
-runtime will read JavaScript files, parse and evaluate them in Lean, and provide
-host services such as console output, files and timers. Lean users will be able
-to state and check theorems about the same execution rules.
+Leaner runs a small subset of JavaScript directly in **Lean 4**. The first
+standalone executable reads a file, parses the entire script, evaluates
+arithmetic with the binary64 Number model and writes console output.
 
-**Current status** — The repository contains an [executable Lean model](Leaner/Source/Local.lean)
-for selected JavaScript features and [worked proofs](examples/javascript/JavaScriptProofs.lean).
-The standalone JavaScript CLI is planned. Start with the [runtime roadmap](specs/09-roadmap.md)
-and [first work packages](specs/10-first-work-packages.md).
+## Run the first script
+
+Use [Lean 4.19.0](lean-toolchain) and its bundled Lake to build the executable.
+
+```console
+$ lake build leaner
+$ .lake/build/bin/leaner run examples/runtime/hello.js
+7
+```
+
+The [example](examples/runtime/hello.js) evaluates `console.log(1 + 2 * 3);`.
+Run the built executable on a compatible system with its system libraries.
+It needs no installed Lean, Rust or Node toolchain at runtime.
+
+The [standalone runner](docs/runtime.md) accepts semicolon-terminated
+`console.log` calls, small unsigned decimal integers, parentheses, addition
+and multiplication. Other syntax, imports and general host APIs remain open.
+See the [runtime roadmap](specs/09-roadmap.md) and
+[first work packages](specs/10-first-work-packages.md).
 
 ## Existing translation tools
 

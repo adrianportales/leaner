@@ -8,7 +8,8 @@ with a particular Node.js or Bun release is outside the initial scope.
 
 ## First user experience
 
-Proposed command and output for a file containing `console.log(1 + 2 * 3);`
+With the [Lake executable](../docs/runtime.md) on PATH, run a file containing
+`console.log(1 + 2 * 3);`.
 
 ```console
 $ leaner run hello.js
@@ -79,7 +80,9 @@ Reuse [values](../Leaner/Source/Value.lean), [operators](../Leaner/Source/Operat
 the [execution relation](../Leaner/Source/Machine.lean) and
 [local statements](../Leaner/Source/Local.lean) where their assumptions fit.
 Existing [proof examples](../examples/javascript/JavaScriptProofs.lean) show
-what can be proved today. The standalone file runner remains to be built.
+what can be proved today. The [first script runner](../Leaner/Script/Eval.lean)
+uses the Number operations and deterministic machine with a separate Script
+grammar and console host.
 
 For each feature record the specification clause, positive and adverse examples,
 expected observations and proof scope. Run selected Test262 cases directly
