@@ -1,12 +1,16 @@
-.PHONY: build test test262 runtime proof
+.PHONY: build test test262 operations runtime proof
 
 build:
 	lake build
 
-test: test262 runtime proof
+test: test262 operations runtime proof
 
 test262: build
-	node --test test/test262/raw.mjs
+	lake build test262-parse
+	python3 -m unittest discover -s test/test262 -p 'test_*.py'
+	python3 test/test262/suite.py
+
+operations: build
 	lake build Lemma.Source.Local
 	node --test --test-concurrency=1 test/test262*.test.mjs
 

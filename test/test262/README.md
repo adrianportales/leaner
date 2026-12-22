@@ -1,32 +1,76 @@
-# Test262 in lemma
+# Test262 coverage
 
-Run `make test262` for the primary language checks or `make test` to include
-local regression tests. CI runs the same checks. Node 22 orchestrates the tests.
-Only the native lemma executable runs the upstream scripts.
+[tc39/test262](https://github.com/tc39/test262) lives at
+[`vendor/test262`](../../vendor/test262/) as a Git submodule. The parent
+commit selects the upstream version. The [driver](suite.py) reads the original
+files and YAML metadata and requires a clean checkout matching that pin.
+A normal runtime build does not need the suite.
 
-## Raw scripts
+## Reproduce the graph
 
-The [hashbang directory](https://github.com/tc39/test262/tree/61dc4de40b466df629a796773055b825e7a9e8fe/test/language/comments/hashbang)
-is vendored unchanged under [upstream](upstream/) with the [license](upstream/LICENSE).
-The [driver](raw.mjs) checks every SHA-256 before selection. It runs nine raw
-Script cases in separate processes, without injecting a harness or rewriting
-the input. Four must complete silently. Five require a parse-time SyntaxError
-with empty stdout. Unsupported diagnostics, timeouts and crashes fail these checks.
+From the repository root, use the pinned Lean toolchain, Make and Python 3.10+
+with PyYAML. Install Python packages inside a virtual environment if needed.
 
-Twenty cases are skipped for unsupported syntax, modules or harness dependencies.
-Other directories are outside this inventory. To check the same cases against
-a local checkout of the pinned revision, set `TEST262_ROOT` to its root and run
-`make test262`. An absent or changed file fails the run.
+```sh
+git submodule update --init --depth 1 vendor/test262
+python3 -m pip install PyYAML==6.0.2
+make test262
+```
 
-Extend the inventory from a specific upstream revision, preserving exact bytes,
-licenses and relative paths. Review flags, includes, variants and expected phase
-before enabling cases. Keep unsupported variants visible. A new language feature
-should include an upstream case where available and a local regression for any
-host observation that the upstream test leaves unspecified.
+![Recorded Test262 results](coverage.svg)
+
+Open `coverage/test262/index.html` locally. The offline report includes a
+progress chart, section totals, search by path, feature and blocker, and filters
+for exact feature tags, execution and parsing. Feature tags overlap. Each result links to the exact upstream file.
+The same directory contains `coverage.svg`, `summary.json` and one record per
+variant in `variants.jsonl`. Download the **test262-coverage** artifact from CI
+to inspect another run.
+
+## What counts
+
+Following the pinned [interpretation rules](https://github.com/tc39/test262/blob/61dc4de40b466df629a796773055b825e7a9e8fe/INTERPRETING.md),
+the inventory includes every tracked JavaScript file under `test/` except
+`_FIXTURE` dependencies. Each ordinary test gets sloppy and strict variants
+unless the flags select one mode. Modules use a separate goal. Raw scripts
+run once with unchanged bytes in a fresh lemma process.
+
+| Outcome | Interpretation |
+|---|---|
+| Passed | Silent normal completion or a matching expected parse-time SyntaxError. |
+| Unsupported | The executable rejected the syntax, output or budget. |
+| Failed | Unexpected output, failure phase, exception or completion. |
+| Blocked | The variant needs a module loader, async support, shared harness or host flag. Only the first blocker is counted. |
+| Error | Timeout, crash or unexpected process exit. |
+
+The runner currently executes only raw Scripts without additional requirements.
+Non-raw tests require a shared realm with the upstream `assert.js`, `sta.js`
+and requested includes. The console host cannot provide that environment yet.
+The percentage is passed variants divided by all variants. A green CI result
+means no detected regression within this scope.
+
+[Probe.lean](Probe.lean) also feeds every non-module variant to lemma’s parser,
+including blocked ones. It prepends the required directive for strict variants.
+Unsupported strict directives and the 4,096-byte input limit affect these counts.
+This pass never evaluates a script and cannot award a conformance pass.
+
+## Record progress
+
+`make test262` checks the [reviewed history](history.json) and fails for
+any lost pass, inventory drift on the same pin, runner error, unexpected
+test failure or empty pass set. A local run leaves tracked reports unchanged.
+To record a milestone, run `python3 test/test262/suite.py --record` after
+building and testing the committed runtime. Review and commit `history.json`
+and `coverage.svg`. The explorer compares saved counts and the current run
+only on the same upstream pin.
+
+To upgrade, fetch and check out a specific upstream commit in the submodule,
+stage `vendor/test262`, review the inventory and record a new baseline. Keep
+the new pin and report together. Prior pins retain their own history.
 
 ## Operation checks
 
-The [notice](NOTICE.txt) covers existing reduced fixtures from the same pin.
+Run `make operations` with Node 22 for this separate group.
+The [notice](NOTICE.txt) covers existing reduced fixtures from Test262 revision `61dc4de40b466df629a796773055b825e7a9e8fe`.
 These checks construct Lean inputs from digest-checked tables. They do not
 count as passing complete JavaScript files.
 

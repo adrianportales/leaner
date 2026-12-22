@@ -62,7 +62,8 @@ different meanings. Exhaustion alone says nothing about eventual termination.
 | [Lemma/Source/Machine.lean](../Lemma/Source/Machine.lean) | Shared step machine, bounded runner and relation for complete executions. |
 | [Lemma/Source/](../Lemma/Source/) | Reusable language models, including [values](../Lemma/Source/Value.lean), [bindings](../Lemma/Source/Env.lean), [local execution](../Lemma/Source/Local.lean) and the [heap](../Lemma/Source/Heap.lean). |
 | [examples/runtime/](../examples/runtime/) | JavaScript input, independent expected output and checked Lean declaration. |
-| [test/runtime/](../test/runtime/), [test/test262/](../test/test262/) | Parser, evaluator, CLI and proof regressions, plus pinned upstream cases and operation fixtures. |
+| [test/runtime/](../test/runtime/), [test/test262/](../test/test262/) | Parser, evaluator, CLI and proof regressions, plus the suite driver and reduced operation fixtures. |
+| [vendor/test262/](../vendor/test262/) | Official upstream submodule. [Probe.lean](../test/test262/Probe.lean) checks parsing independently of execution. |
 | [specs/](../specs/) | [Delivery order](../specs/09-roadmap.md), [language inventory](../specs/04-ecmascript-runtime.md) and [host design](../specs/05-modules-and-hosts.md). |
 
 **Which evaluator should I change?** The CLI calls `Lemma.Script.run`.
@@ -129,5 +130,6 @@ checks used by [CI](../.github/workflows/verify.yml).
 |---|---|
 | `make runtime` | Lean parser and evaluator examples plus isolated CLI output and exit codes. |
 | `make proof` | General execution lemmas, fixture theorem replay and audit controls. |
-| `make test262` | [Pinned raw scripts](../test/test262/README.md) executed by lemma and separate reduced operation checks. Count only raw cases as whole files. |
-| `make test` | All three groups. Node drives the tests. The standalone binary runs without Node. |
+| `make test262` | [Full Test262 inventory](../test/test262/README.md), Script parser diagnostics, execution of eligible variants and a searchable coverage report. |
+| `make operations` | Reduced numeric fixtures. These never count as whole test files. |
+| `make test` | All four groups. Python and Node drive the tests. The standalone binary runs without Node. |

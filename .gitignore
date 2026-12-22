@@ -18,3 +18,4 @@ dist/
 coverage/
 *.profraw
 *.profdata
+__pycache__/

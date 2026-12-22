@@ -1,0 +1,183 @@
+"""Inventory the upstream Git tree, probe Scripts and run eligible raw variants."""
+import argparse
+import json
+import re
+import subprocess
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import yaml
+
+from report import render
+
+ROOT = Path("vendor/test262")
+HERE = Path(__file__).parent
+OUT = Path("coverage/test262")
+HISTORY = HERE / "history.json"
+BINS = Path(".lake/build/bin")
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def checkout():
+    if not (ROOT / ".git").exists():
+        raise SystemExit("Run git submodule update --init --depth 1 vendor/test262")
+    pin = git("rev-parse", ":vendor/test262")
+    if git("-C", ROOT, "rev-parse", "HEAD") != pin or git("-C", ROOT, "status", "--porcelain"):
+        raise SystemExit("Test262 must be clean and match the pinned Git submodule")
+    files = git("-C", ROOT, "ls-files", "-z", "test").split("\0")
+    tests = [p for p in files if p.endswith(".js") and "_FIXTURE" not in Path(p).name]
+    if not tests:
+        raise SystemExit("Empty Test262 checkout")
+    return pin, tests
+
+
+def modes(flags):
+    for flag, mode in (("module", "module"), ("raw", "raw"),
+                       ("onlyStrict", "strict"), ("noStrict", "sloppy")):
+        if flag in flags:
+            return [mode]
+    return ["sloppy", "strict"]
+
+
+def inventory(files):
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    for path in files:
+        match = re.search(rb"/\*---(.*?)---\*/", (ROOT / path).read_bytes(), re.S)
+        if not match:
+            raise ValueError(f"Missing Test262 metadata in {path}")
+        meta = yaml.load(match[1], Loader=loader)
+        flags = meta.get("flags", [])
+        for mode in modes(flags):
+            row = dict(path=path, mode=mode, features=meta.get("features", []),
+                       negative=meta.get("negative"), flags=flags, includes=meta.get("includes", []))
+            yield row
+
+
+def blocker(row):
+    if row["mode"] == "module":
+        return "module loader"
+    if "async" in row["flags"]:
+        return "async host"
+    if row["mode"] != "raw" or row["includes"]:
+        return "shared harness"
+    if set(row["flags"]) - {"raw", "generated"}:
+        return "host flags"
+    return None
+
+
+def classify(code, out, err, negative):
+    if code in (2, 3):
+        return "unsupported", "syntax or output" if code == 2 else "resource limit"
+    if code == 0 and not err and not out:
+        return ("failed", "expected exception") if negative else ("passed", "normal")
+    if code == 1 and not out and re.search(rb":\d+:\d+: syntax error: ", err):
+        if negative == {"phase": "parse", "type": "SyntaxError"}:
+            return "passed", "parse SyntaxError"
+        return "failed", "unexpected parse SyntaxError"
+    if code == 1 and b": uncaught " in err:
+        return "failed", "unexpected throw"
+    if code in (0, 1):
+        return "failed", "unexpected output or diagnostic"
+    return "error", f"process exit {code}"
+
+
+def run(row):
+    reason = blocker(row)
+    if reason:
+        return "blocked", reason
+    try:
+        proc = subprocess.run([BINS / "lemma", "run", ROOT / row["path"]],
+                              capture_output=True, timeout=10, env={})
+    except subprocess.TimeoutExpired:
+        return "error", "timeout"
+    return classify(proc.returncode, proc.stdout, proc.stderr, row["negative"])
+
+
+def probe(rows):
+    scripts = [r for r in rows if r["mode"] != "module"]
+    requests = "".join(f"{r['mode']}\t{ROOT / r['path']}\n" for r in scripts)
+    result = subprocess.run([BINS / "test262-parse"], input=requests, text=True,
+                            stdout=subprocess.PIPE, timeout=600, check=True)
+    for row, diagnostic in zip(scripts, result.stdout.splitlines(), strict=True):
+        if diagnostic not in ("accepted", "syntax-error", "unsupported", "limit", "invalid-utf8"):
+            raise ValueError(f"Unexpected parser response {diagnostic}")
+        row["parser"] = diagnostic
+
+
+def summarize(pin, rows):
+    groups = defaultdict(Counter)
+    features = defaultdict(Counter)
+    for r in rows:
+        for tag in set(r["features"]):
+            features[tag][r["status"]] += 1
+        groups[r["path"].split("/")[1]][r["status"]] += 1
+    return dict(test262=pin, lemma=git("rev-parse", "HEAD"),
+                files=len({r["path"] for r in rows}), variants=len(rows),
+                totals=dict(Counter(r["status"] for r in rows)),
+                blockers=dict(Counter(r["reason"] for r in rows if r["status"] == "blocked")),
+                reasons=dict(Counter(r["reason"] for r in rows)),
+                parser=dict(Counter(r["parser"] for r in rows)), sections=dict(groups),
+                features=dict(sorted(features.items())),
+                passed=[r["path"] + "#" + r["mode"] for r in rows if r["status"] == "passed"])
+
+
+def snapshot(summary):
+    return dict(lemma=summary["lemma"], test262=summary["test262"],
+                files=summary["files"], variants=summary["variants"],
+                passed=len(summary["passed"]), successes=summary["passed"])
+
+
+def regressions(previous, current):
+    if previous["test262"] != current["test262"]:
+        return ["new Test262 pin needs a reviewed snapshot"]
+    errors = sorted(set(previous["successes"]) - set(current["successes"]))
+    if any(previous[key] != current[key] for key in ("files", "variants")):
+        errors.append("inventory changed for the same Test262 pin")
+    return errors
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--record", action="store_true", help="save a reviewed progress snapshot")
+    args = parser.parse_args()
+    pin, files = checkout()
+    print(f"Test262 {pin} · {len(files):,} files", flush=True)
+    rows = list(inventory(files))
+    for row in rows:
+        row["parser"] = "not-probed"
+        row["status"], row["reason"] = run(row)
+    probe(rows)
+    summary = summarize(pin, rows)
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    with (OUT / "variants.jsonl").open("w") as f:
+        for r in rows:
+            print(json.dumps(r), file=f)
+    print(f"{len(rows):,} variants", summary["totals"], flush=True)
+    history = json.loads(HISTORY.read_text()) if HISTORY.exists() else []
+    comparable = [h for h in history if h["test262"] == pin]
+    current = snapshot(summary)
+    previous = comparable[-1] if comparable else None
+    problems = regressions(previous, current) if previous else []
+    if not previous and not args.record:
+        problems.append("missing baseline for this Test262 pin")
+    if summary["totals"].get("error") or summary["totals"].get("failed") or not current["passed"]:
+        problems.append("failed variants, runner errors or no passing tests")
+    if previous != current:
+        comparable.append(current)
+    render(OUT, summary, rows, comparable)
+    print(f"Report: {OUT / 'index.html'}")
+    if problems:
+        raise SystemExit("Test262 regression: " + ", ".join(problems))
+    if args.record:
+        if previous != current:
+            history.append(current)
+            HISTORY.write_text(json.dumps(history, indent=2) + "\n")
+        (HERE / "coverage.svg").write_bytes((OUT / "coverage.svg").read_bytes())
+
+
+if __name__ == "__main__":
+    main()

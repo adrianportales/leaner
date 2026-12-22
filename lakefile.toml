@@ -8,3 +8,8 @@ name = "Lemma"
 [[lean_exe]]
 name = "lemma"
 root = "Main"
+
+[[lean_exe]]
+name = "test262-parse"
+srcDir = "test/test262"
+root = "Probe"

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lemma · Test262 coverage</title>
+<style>
+body{margin:32px auto;padding:0 16px;max-width:1040px;color:#193245;font:15px/1.5 system-ui,sans-serif}
+svg{width:100%;height:auto}h2{margin:28px 0 8px;font-size:19px}a{color:#17569c}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:7px;border-bottom:1px solid #dfe7ee;text-align:right}
+td:first-child,th:first-child{text-align:left;overflow-wrap:anywhere}section{overflow:auto}
+input,select,button{font:inherit;color:inherit;padding:6px;background:white;border:1px solid #adc0d0;border-radius:6px}
+button:disabled{opacity:.45}button:enabled{cursor:pointer}input{flex:1;min-width:180px}
+select{max-width:100%}nav{display:flex;flex-wrap:wrap;gap:8px}#count{margin-right:auto}progress{accent-color:#00856f}
+.passed{color:#00705a}.failed,.error{color:#aa3020}.unsupported{color:#985909}
+</style>
+<!--chart-->
+<h2>Progress on this Test262 revision</h2>
+<div id="trend"></div>
+<h2>Results by section</h2>
+<section><table><thead><tr><th>Section<th>Passed<th>Unsupported<th>Blocked<th>Failed<th>Error<th>Total</tr></thead><tbody id="groups"></tbody></table></section>
+<h2>Explore variants</h2>
+<p>Search by path, feature or blocker. Feature tags overlap, so their counts do not add up to the suite total. Click a path for the original upstream file.
+Parser diagnostics describe the source alone. A syntax error passes only when the executed test expects it at parse time.</p>
+<nav>
+<input id="query" aria-label="Search" placeholder="e.g. hashbang, Temporal, shared harness">
+<select id="featureFilter" aria-label="Feature"><option value="">All features</option></select>
+<select id="statusFilter" aria-label="Outcome"><option value="">All outcomes</option></select>
+<select id="parseFilter" aria-label="Parser"><option value="">All parser results</option></select>
+</nav>
+<section><table><thead><tr><th>Source<th>Mode<th>Outcome<th>Reason<th>Parser</tr></thead><tbody id="results"></tbody></table></section>
+<nav><span id="count"></span><button id="prev">Previous</button><button id="next">Next</button></nav>
+<script id="data" type="application/json">/*payload*/</script>
+<script>
+// JSON.parse preserves the upstream "__proto__" feature as an ordinary key.
+const [summary, history, rows] = JSON.parse(document.getElementById('data').textContent);
+const el = id => document.getElementById(id);
+const states = ['passed','unsupported','blocked','failed','error'];
+function line(target, cells){
+  const tr=el(target).insertRow();
+  for(const value of cells) tr.insertCell().textContent=value;
+  return tr;
+}
+for(const [name,group] of Object.entries(summary.sections)){
+  line('groups',[name,...states.map(k=>group[k]||0),Object.values(group).reduce((a,b)=>a+b,0)]);
+}
+for(const [feature,group] of Object.entries(summary.features)){
+  const total=Object.values(group).reduce((a,b)=>a+b,0);
+  el('featureFilter').add(new Option(feature+' · '+(group.passed||0)+'/'+total+' passed',feature));
+}
+for(const state of states) el('statusFilter').add(new Option(state,state));
+for(const key of Object.keys(summary.parser)) el('parseFilter').add(new Option(key,key));
+const peak=Math.max(1,...history.map(h=>h.passed));
+for(const h of history){
+  const bar=document.createElement('progress');
+  bar.max=peak; bar.value=h.passed;
+  const item=document.createElement('div');
+  item.append(bar,'  '+h.lemma.slice(0,10)+' · '+h.passed+' / '+h.variants+' passed');
+  el('trend').append(item);
+}
+el('trend').append('Bars compare pass counts with the best recorded count on this pin.');
+let page=0, matches=rows;
+function draw(){
+  el('results').replaceChildren();
+  for(const [path,mode,status,reason,parser] of matches.slice(page,page+50)){
+    const tr=line('results',['',mode,status,reason,parser]);
+    tr.cells[2].className=status;
+    const link=document.createElement('a');
+    link.href='https://github.com/tc39/test262/blob/'+summary.test262+'/'+path.split('/').map(encodeURIComponent).join('/');
+    link.textContent=path; tr.cells[0].append(link);
+  }
+  el('count').textContent=(matches.length?page+1:0)+'–'+Math.min(page+50,matches.length)+' of '+matches.length;
+  el('prev').disabled=!page; el('next').disabled=page+50>=matches.length;
+}
+function filter(){
+  const q=el('query').value.toLowerCase(), s=el('statusFilter').value, p=el('parseFilter').value;
+  const feature=el('featureFilter').value;
+  matches=rows.filter(r=>(!feature||r[5].includes(feature))&&(!s||s===r[2])&&(!p||p===r[4])&&(!q||r.join(' ').toLowerCase().includes(q)));
+  page=0; draw();
+}
+for(const id of ['query','featureFilter','statusFilter','parseFilter']) el(id).oninput=filter;
+el('prev').onclick=()=>{page-=50;draw()};
+el('next').onclick=()=>{page+=50;draw()};
+draw();
+</script></html>

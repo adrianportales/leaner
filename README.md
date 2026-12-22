@@ -35,16 +35,26 @@ The CLI tests check the actual output bytes separately.
 
 ## Test
 
-[Test262](test/test262/README.md) is the primary conformance suite.
-Use Node 22 and Make for the test driver. No package installation is needed.
+[Test262](test/test262/README.md) is the primary conformance suite. The
+[official tc39/test262 repository](https://github.com/tc39/test262) is a
+pinned submodule. Use Python 3.10+ with PyYAML for the report, and Node 22
+for the additional regression tests.
 
 ```sh
+git submodule update --init --depth 1 vendor/test262
+python3 -m pip install PyYAML==6.0.2
 make test262
-make test
 ```
 
-The second command also checks Lean examples, isolated CLI behavior and proof replay.
-Only a small pinned selection of Test262 runs today. The suite reports raw
-scripts separately from individual operations tested against the Lean models.
+Open `coverage/test262/index.html` to search the complete inventory, inspect
+individual outcomes and compare recorded revisions. CI publishes the same
+report as the **test262-coverage** artifact. The graph below shows the latest
+reviewed baseline. The pass percentage uses every required variant, including
+those blocked by missing host or harness support.
+
+![Test262 progress and current blockers](test/test262/coverage.svg)
+
+`make test` also checks reduced operation fixtures, the isolated CLI, Lean
+examples and proof replay.
 
 See the [architecture and code map](docs/architecture.md), [roadmap](specs/09-roadmap.md) and [work packages](specs/10-first-work-packages.md).
