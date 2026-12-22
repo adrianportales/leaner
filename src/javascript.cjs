@@ -56,6 +56,10 @@ function flatten(root) {
       out.units = units(node.code);
       out.fragment_split = node.split;
     }
+    if (node.type === 'EvalFragment') {
+      out.units = units(node.code);
+      out.eval_context = node.context;
+    }
     if (node.shorthand) out.shorthand = true;
     if (node.computed || node.generator || node.async) out.original = node.type;
     if (node.computed) out.computed = true;

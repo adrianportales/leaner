@@ -116,13 +116,14 @@ def dynamicText (kind : String) (parts : List Units) : Nat × Units :=
   (params.length, utf16 (pre ++ " anonymous(") ++ params ++ utf16 "\n) {\n" ++ body ++ utf16 "\n}")
 
 def Program.functionFragment (p : Program) (owner split : Nat) (text : Units) : Option Fragment :=
-  p.fragments.find? fun f => f.owner == owner && f.split == split && f.source == text
+  p.fragments.find? fun f =>
+    f.goal == .dynamic && f.owner == owner && f.split == split && f.source == text
 
 /-- A syntactic candidate cannot redirect a constructor to another
 source, module, or parameter/body split, even when hints are ambiguous. -/
 theorem Program.functionFragment_exact {p : Program} {owner split : Nat} {text : Units} {f : Fragment}
     (h : p.functionFragment owner split text = some f) :
-    f ∈ p.fragments ∧ f.owner = owner ∧ f.split = split ∧ f.source = text := by
+    f ∈ p.fragments ∧ f.goal = .dynamic ∧ f.owner = owner ∧ f.split = split ∧ f.source = text := by
   unfold functionFragment at h
   refine ⟨Array.mem_of_find?_eq_some h, ?_⟩
   simpa [and_assoc] using Array.find?_some h

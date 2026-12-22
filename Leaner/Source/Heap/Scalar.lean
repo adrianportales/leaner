@@ -1,5 +1,6 @@
 import Leaner.Source.Heap.Realm
 import Leaner.Source.Heap.SumPrecise
+import Leaner.Source.Heap.Evaluation
 
 /-!
 Intrinsic functions on primitive values. Validate each receiver and convert
@@ -142,9 +143,7 @@ def coreNative : Native := fun name receiver args newTarget => do
   | "String.prototype.@@iterator" => stringIterator receiver
   | "StringIterator.prototype.next" => stringNext receiver
   | "Iterator.prototype.@@iterator" => return receiver
-  | "eval" =>
-    if let .prim (.string _) := arg args then block "dynamic eval"
-    return arg args
+  | "eval" => Evaluation.perform (arg args) false
   | "Math.sumPrecise" => SumPrecise.run (arg args)
   | "Math.random" =>
     let n :: rest := (← world).host.random | block "missing random sample"

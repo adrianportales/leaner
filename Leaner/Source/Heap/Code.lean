@@ -57,6 +57,11 @@ inductive Instr where
   | scriptScope
   | saveVars
   | publishBlock (name : String)
+  | evalScope (names barriers : List String)
+  | simpleCatch (name : String)
+  | evalVars (functions variables legacy : List String)
+  | evalWrite (name : String)
+  | evalEnd
   | openWith
   | methodName (name : String)
   | eraseName (name : String)
@@ -134,6 +139,7 @@ inductive Instr where
   /-- Function, receiver, then arguments in source order. -/
   | call (count : Nat)
   | apply
+  | callEval (count : Option Nat)
   | construct (count : Nat)
   | constructArray
   | jump (pc : Nat)
@@ -160,6 +166,7 @@ structure Function where
   arity : Nat
   selfName : Option String := none
   strict : Bool := true
+  classInitializer : Bool := false
   /-- Source index, UTF-16 offset and length of the original definition.
   Fragment indices immediately follow module indices. -/
   source : Option (Nat × Nat × Nat) := none
@@ -181,6 +188,20 @@ structure ModulePlan where
   exports : List (String × Nat × String) := []
   deriving Repr
 
+inductive FragmentGoal where
+  | dynamic | eval | strictEval
+  deriving Repr, DecidableEq
+
+/-- The caller's environment determines the validity of contextual
+syntax in eval input, including private names from enclosing classes. -/
+structure EvalNeeds where
+  newTarget : Bool := false
+  superProperty : Bool := false
+  superCall : Bool := false
+  arguments : Bool := false
+  privateNames : List String := []
+  deriving Repr
+
 /-- Source text admitted for dynamic compilation. Keep the parameter
 boundary even if two different argument lists spell the same function.
 A missing entry records a catchable parse failure. -/
@@ -189,6 +210,8 @@ structure Fragment where
   source : Units
   split : Nat
   entry : Option Nat
+  goal : FragmentGoal := .dynamic
+  needs : EvalNeeds := {}
   deriving Repr
 
 structure Program where

@@ -57,6 +57,7 @@ struct Builder<'a, 'b> {
     script: bool,
     strict: bool,
     completion: bool,
+    eval_body: bool,
     allow_await: bool,
     uses_await: bool,
     async_generator: bool,
@@ -196,6 +197,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             script: false,
             strict: true,
             completion: false,
+            eval_body: false,
             allow_await: false,
             uses_await: false,
             async_generator: false,
@@ -311,8 +313,13 @@ impl<'a, 'b> Builder<'a, 'b> {
             format!("source := some ({}, {offset}, {count}), ", self.source_file)
         });
         let mode = if job.strict { "" } else { "strict := false, " };
+        let initializer = if matches!(job.node.js_kind(), "PropertyDefinition" | "StaticBlock") {
+            "classInitializer := true, "
+        } else {
+            ""
+        };
         format!(
-            "{{ name := {}, form := .{}, arity := {arity}, selfName := {self_name}, {mode}{span}body := #[\n    {}] }}",
+            "{{ name := {}, form := .{}, arity := {arity}, selfName := {self_name}, {mode}{initializer}{span}body := #[\n    {}] }}",
             quote(&job.name),
             job.form,
             ops.join(",\n    ")

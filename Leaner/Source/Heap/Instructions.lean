@@ -3,6 +3,7 @@ import Leaner.Source.Heap.AsyncGenerators
 import Leaner.Source.Heap.Modules
 import Leaner.Source.Heap.RegexObjects
 import Leaner.Source.Heap.Arguments
+import Leaner.Source.Heap.Evaluation
 
 /-!
 One source instruction starts an action. The frame's program counter
@@ -148,14 +149,17 @@ private def updateRef (increment prefixForm : Bool) : Eval Unit := do
   writeRef base key.value v
   push (if prefixForm then v else .prim old)
 
-private def callArgs (constructing : Bool) (count : Option Nat) : Eval Unit := do
+private def callArgs (constructing : Bool) (count : Option Nat) (evalRef := false) : Eval Unit := do
   let args ← match count with
     | some n => popArgs n
     | none => do listLike (← pop)
   if constructing then push (← construct (← pop) args)
   else
     let receiver ← pop
-    push (← call (← pop) receiver args)
+    let callee ← pop
+    if evalRef && callee == .obj (← getIntrinsic "eval") then
+      push (← Evaluation.perform (arg args) true)
+    else push (← call callee receiver args)
 
 private def copyScope (names : List String) : Eval Unit := do
   let (cells, scope) ← checked ((← world).cells.copyMany (← frame).scope names)
@@ -205,11 +209,16 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
     editWorld fun w => { w with moduleScope := scope }
   | .saveVars => editFrame fun f => { f with varScope := some f.scope }
   | .publishBlock name => Environments.publishBlock name
+  | .evalScope names barriers => Evaluation.startScope names barriers
+  | .simpleCatch name => Evaluation.simpleCatch name
+  | .evalVars functions variables legacy => Evaluation.declarations functions variables legacy
+  | .evalWrite name => Evaluation.write name (← pop)
+  | .evalEnd => abrupt (.returned (← frame).completion)
   | .openWith => reserve "*with*" false (some (.obj (← toObject (← pop))))
   | .methodName name =>
     let base ← Environments.resolve name
     push (← Environments.load base name)
-    push (if base.isObject then base else .undefined)
+    push (← Environments.receiver base)
   | .eraseName name => push (.bool (← Environments.erase name))
   | .resolveName name => push (← Environments.resolve name)
   | .loadName name => push (← Environments.load (← peek) name)
@@ -359,6 +368,7 @@ def execute (copyData : CopyData) (ins : Instr) : Eval Unit := do
   | .update inc pre => updateRef inc pre
   | .call n => callArgs false (some n)
   | .apply => callArgs false none
+  | .callEval count => callArgs false count true
   | .construct n => callArgs true (some n)
   | .constructArray => callArgs true none
   | .jump pc => jump pc

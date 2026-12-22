@@ -83,7 +83,8 @@ true the global object environment, undefined the lexical environment and
 null an unresolvable name. No sentinel is exposed to source code. -/
 def resolve (name : String) : Eval Val := do
   let scope := (← frame).scope
-  if (scope.resolve "*with*").isNone || name.startsWith "*" || name.startsWith "#" then
+  if name.startsWith "*" || name.startsWith "#" ||
+      ((scope.resolve "*with*").isNone && (scope.resolve "*eval*").isNone) then
     if (scope.resolve name).isSome then return .undefined
   else
     for (key, b) in scope do
@@ -91,8 +92,16 @@ def resolve (name : String) : Eval Val := do
       if key == "*with*" then
         let id ← requireObject (← checked ((← world).cells.readAt b))
         if ← exposed id (.name name) then return .obj id
+      if key == "*eval*" then
+        let id ← requireObject (← checked ((← world).cells.readAt b))
+        if ((← world).store.getOwn id (.name name)).isSome then return .obj id
   if ← hasKey (← world).global (.name name) then return .bool true
   return .null
+
+def receiver (base : Val) : Eval Val := do
+  let .obj id := base | return .undefined
+  if let some .evalEnvironment ← getSlot id then return .undefined
+  return base
 
 def load (base : Val) (name : String) (optional := false) : Eval Val := do
   match base with

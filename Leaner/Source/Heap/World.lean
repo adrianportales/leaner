@@ -124,6 +124,10 @@ structure Frame where
   /-- The variable environment precedes body lexical declarations.
   None denotes the global object environment for Annex B publication. -/
   varScope : Option Lexical := none
+  /-- Parameter initialization conflicts and blocked Annex B updates
+  for the current non-strict eval activation. -/
+  evalBarriers : List String := []
+  skipLegacy : List String := []
   args : List Val := []
   handlers : List Handler := []
   generator : Option Nat := none
@@ -294,6 +298,9 @@ structure WeakRefs.Registration where
   deriving Repr, DecidableEq
 
 inductive Slot where
+  /-- A null-prototype backing store for deletable eval variables.
+  It is never exposed as the receiver of a source-level method call. -/
+  | evalEnvironment
   | moduleNamespace (exports : List (Units × Binding))
   | generator (state : GeneratorState)
   | asyncGenerator (state : AsyncGenerator)

@@ -30,20 +30,73 @@ function* descendants(root, scopes) {
   }
 }
 
-function parseFragment(code) {
+function parseFragment(code, context) {
   const starts = new Map();
   let last;
-  const tree = acorn.parse(code, {
+  const options = {
     ecmaVersion: 2025, sourceType: 'script',
     onToken(t) {
       if (last != null) starts.set(last, t.start);
       last = t.value === 'static' ? t.start : undefined;
     },
-  });
+  };
+  const tree = context ? parseEvalScript(code, options, context) : acorn.parse(code, options);
   for (const n of descendants(tree)) {
     if (n.static && n.type === 'MethodDefinition') definitionStarts.set(n, starts.get(n.start));
   }
   return tree;
+}
+
+// Eval parses a Script. Its outermost this environment is supplied by
+// the caller. Acorn still enforces each nested function's own grammar.
+// Record the requirements, then check them against the live environment
+// in Lean, even if the expression is in an unreachable branch.
+function parseEvalScript(code, options, context) {
+  class EvalParser extends acorn.Parser {
+    get allowNewDotTarget() {
+      if (super.allowNewDotTarget) return true;
+      if (this.currentThisScope() !== this.scopeStack[0]) return false;
+      context.new_target = true;
+      return true;
+    }
+    get allowSuper() {
+      if (super.allowSuper) return true;
+      if (this.currentThisScope() !== this.scopeStack[0]) return false;
+      context.super_property = true;
+      return true;
+    }
+    get allowDirectSuper() {
+      if (super.allowDirectSuper) return true;
+      if (this.currentThisScope() !== this.scopeStack[0]) return false;
+      context.super_call = true;
+      return true;
+    }
+    checkUnreserved(node) {
+      if (node.name === 'arguments' && this.currentThisScope() === this.scopeStack[0]) {
+        context.arguments = true;
+      }
+      return super.checkUnreserved(node);
+    }
+  }
+  const parser = new EvalParser(options, code);
+  if (context.strict_caller) parser.strict = true;
+  // This synthetic outer environment collects only uses which remain
+  // unresolved after validating any classes declared by the eval itself.
+  parser.enterClassBody();
+  const tree = parser.parse();
+  context.private_names = [...new Set(parser.privateNameStack[0].used.map(n => '#' + n.name))];
+  return tree;
+}
+
+function parseEval(code, strict_caller) {
+  const context = {strict_caller};
+  let definition = null;
+  try {
+    definition = parseFragment(code, context);
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
+  }
+  return {type: 'EvalFragment', start: 0, end: 0, code, context, definition};
 }
 
 // Parse both components separately, then validate early errors that
@@ -82,7 +135,7 @@ function memberName(n) {
 // Bound repeated expansion, deeply nested quotations and self-references.
 // A string outside these limits remains unavailable to the runtime.
 const maxFragment = 131072;
-function candidates(root, offer) {
+function candidates(root, offer, offerEval) {
   const scopes = new WeakMap();
   const calls = [];
   for (const n of descendants(root, scopes)) {
@@ -184,6 +237,20 @@ function candidates(root, offer) {
     return out;
   }
 
+  // Eval consumes only the first value. Later arguments still execute in
+  // the VM and can change bindings before the text is evaluated.
+  function first(args, depth = 0) {
+    if (!args || depth > 16 || ++budget > 4096) return;
+    for (const n of args) {
+      if (n?.type !== 'SpreadElement') return n;
+      const elements = unwrap(n.argument)?.elements;
+      if (!elements) return;
+      const part = first(elements, depth + 1);
+      if (part !== false) return part;
+    }
+    return false; // a known empty spread
+  }
+
   for (const call of calls) {
     let target = unwrap(call.callee);
     let args = call.arguments;
@@ -193,7 +260,13 @@ function candidates(root, offer) {
       args = unwrap(args[method === 'construct' ? 1 : 2])?.elements;
     } else if (method === 'call' || method === 'apply') {
       target = target.object;
-      args = method === 'call' ? args.slice(1) : unwrap(args[1])?.elements;
+      args = method === 'call' ? args?.slice(1) : unwrap(args?.[1])?.elements;
+    }
+    const fn = unwrap(target);
+    if ((fn?.type === 'Identifier' && fn.name === 'eval') || memberName(fn) === 'eval') {
+      budget = 0;
+      const code = string(first(args));
+      if (code != null && code.length <= maxFragment) offerEval(code);
     }
     for (const prefix of prefixes(target)) {
       budget = 0;
@@ -220,6 +293,11 @@ function collectFragments(root) {
       seen.add(key);
       remaining -= length;
       fragments.push(parseConstructor(prefix, params, body));
+    }, code => {
+      if (fragments.length > 126 || code.length * 2 > remaining || seen.has('eval:' + code)) return;
+      seen.add('eval:' + code);
+      remaining -= code.length * 2;
+      fragments.push(parseEval(code, false), parseEval(code, true));
     });
   }
   if (fragments.length) root.fragments = fragments;

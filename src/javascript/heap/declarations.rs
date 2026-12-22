@@ -100,6 +100,30 @@ fn uses_arguments(n: Node) -> bool {
     }
 }
 
+pub(super) fn direct_eval(n: Node) -> bool {
+    n.js_kind() == "CallExpression"
+        && !n.optional()
+        && n.get("callee").js_kind() == "Identifier"
+        && n.get("callee").text() == "eval"
+}
+
+fn uses_eval(n: Node) -> bool {
+    match n.js_kind() {
+        "FunctionDeclaration"
+        | "FunctionExpression"
+        | "ArrowFunctionExpression"
+        | "ClassDeclaration"
+        | "ClassExpression" => false,
+        _ => direct_eval(n) || n.children().any(uses_eval),
+    }
+}
+
+fn ordered(names: &HashSet<&str>) -> String {
+    let mut list = names.iter().copied().collect::<Vec<_>>();
+    list.sort_unstable();
+    strings(&list)
+}
+
 fn parameter_effects(n: Node) -> bool {
     n.js_kind() == "AssignmentPattern" || n.computed() || n.children().any(parameter_effects)
 }
@@ -137,6 +161,20 @@ impl<'a> Builder<'a, '_> {
                 self.emit(".actuals");
                 self.emit(".init \"arguments\"");
             }
+        }
+        if !self.strict && params.iter().copied().any(uses_eval) {
+            // Eval during parameter initialization cannot declare a var
+            // over a parameter. The implicit arguments binding is mutable.
+            let mut blocked = seen.clone();
+            if actuals {
+                blocked.remove("arguments");
+            }
+            let implicit = if actuals { &["arguments"][..] } else { &[] };
+            self.emit(format!(
+                ".evalScope {} {}",
+                strings(implicit),
+                ordered(&blocked)
+            ));
         }
         let mut initialized = HashSet::new();
         for (i, &param) in params.iter().enumerate() {
@@ -272,7 +310,13 @@ impl<'a> Builder<'a, '_> {
                 continue;
             }
             self.function(n, "default", "ordinary")?;
-            let op = if body { ".write" } else { ".init" };
+            let op = if !body {
+                ".init"
+            } else if self.eval_body && !self.strict {
+                ".evalWrite"
+            } else {
+                ".write"
+            };
             self.emit(format!("{op} {}", quote(name)));
         }
         Ok(())
@@ -289,6 +333,54 @@ impl<'a> Builder<'a, '_> {
         self.emit(UNDEFINED);
         self.emit(".ret");
         (hoist, evaluate)
+    }
+
+    pub(super) fn evaluation(&mut self, root: Node<'a>) -> Result<()> {
+        self.completion = true;
+        self.eval_body = true;
+        let items = root.list("body");
+        if self.strict {
+            self.vars(&items, &HashSet::new(), false)?;
+        } else {
+            self.legacy = super::legacy::Legacy::collect(&items, &[])?;
+            let mut functions = vec![];
+            let mut vars = vec![];
+            let mut seen = HashSet::new();
+            for n in items.iter().rev().copied().map(unlabel) {
+                if n.js_kind() == "FunctionDeclaration" {
+                    let name = function_name(n)?;
+                    if seen.insert(name) {
+                        functions.push(name);
+                    }
+                }
+            }
+            functions.reverse();
+            for &n in &items {
+                variables(n, &mut vars)?;
+            }
+            vars.retain(|name| seen.insert(*name));
+            let legacy = self
+                .legacy
+                .publish
+                .values()
+                .copied()
+                .filter(|name| seen.insert(*name))
+                .collect::<Vec<_>>();
+            if !seen.is_empty() {
+                self.emit(format!(
+                    ".evalVars {} {} {}",
+                    strings(&functions),
+                    strings(&vars),
+                    strings(&legacy)
+                ));
+            }
+        }
+        self.predeclare(&items, true)?;
+        for s in items {
+            self.statement(s)?;
+        }
+        self.emit(".evalEnd");
+        Ok(())
     }
 
     pub(super) fn linked_body(&mut self, root: Node<'a>) -> Result<(usize, usize)> {
@@ -343,6 +435,9 @@ impl<'a> Builder<'a, '_> {
             job.node.get("body")
         };
         if !module && !static_block && body.js_kind() != "BlockStatement" {
+            if !self.strict && uses_eval(body) {
+                self.emit(format!(".evalScope {} []", ordered(&params)));
+            }
             self.expression(body)?;
             self.emit(".ret");
             return Ok(());
@@ -354,14 +449,16 @@ impl<'a> Builder<'a, '_> {
         if module && self.script {
             self.globals(&items)?;
         } else {
-            self.vars(
-                &items,
-                &params,
-                job.node.list("params").into_iter().any(parameter_effects),
-            )?;
-        }
-        if !module && !self.legacy.publish.is_empty() {
-            self.emit(".saveVars");
+            let split = job.node.list("params").into_iter().any(parameter_effects);
+            let mut vars = self.vars(&items, &params, split)?;
+            if !self.strict && items.iter().copied().any(uses_eval) {
+                if !split {
+                    vars.extend(params);
+                }
+                self.emit(format!(".evalScope {} []", ordered(&vars)));
+            } else if !self.legacy.publish.is_empty() {
+                self.emit(".saveVars");
+            }
         }
         self.predeclare(&items, true)?;
         if module && self.script && job.node.has("fragments") {
