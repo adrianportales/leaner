@@ -203,11 +203,8 @@ fn project_usage_is_disjoint_from_the_compatibility_adapter() {
 }
 
 #[cfg(unix)]
-#[test]
-fn live_probe_drift_cancels_publication_and_cleans_up_staging() {
+fn install_launcher(root: &Path, script: &str) {
     use std::os::unix::fs::{PermissionsExt, symlink};
-    let dir = project();
-    let root = dir.path();
     let node = Command::new("node")
         .args(["-p", "process.execPath"])
         .output()
@@ -218,18 +215,25 @@ fn live_probe_drift_cancels_publication_and_cleans_up_staging() {
         root.join("host"),
     )
     .unwrap();
-    // The trusted test launcher changes the filesystem after the immutable
-    // snapshot has reached the worker. No polling or timing race is involved.
+    // Trigger changes at a known point in a worker, without relying on timing.
     let launcher = root.join("node");
     fs::write(
         &launcher,
-        r#"#!/bin/sh
-if [ "$3" = check ]; then printf '%s' '{}' > "${0%/*}/src/package.json"; fi
-exec "${0%/*}/host" "$@"
-"#,
+        format!("#!/bin/sh\n{script}\nexec \"${{0%/*}}/host\" \"$@\"\n"),
     )
     .unwrap();
     fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn live_probe_drift_cancels_publication_and_cleans_up_staging() {
+    let dir = project();
+    let root = dir.path();
+    install_launcher(
+        root,
+        r#"if [ "$3" = check ]; then printf '%s' '{}' > "${0%/*}/src/package.json"; fi"#,
+    );
     let mut cmd = command(root, "translate", &["-o", "out"]);
     let diag = result(cmd.env("PATH", root).output().unwrap(), 1);
     assert_eq!(diag[0]["code"], "CLI_STALE");
@@ -238,6 +242,61 @@ exec "${0%/*}/host" "$@"
         "{}"
     );
     assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn parser_drift_after_private_copy_withholds_the_report_and_publication() {
+    let dir = project();
+    let root = dir.path();
+    install_launcher(
+        root,
+        r#"if [ "$2" = --input-type=commonjs ] && [ -f "${0%/*}/change" ]; then
+    printf '%s' 'changed after capture' > "${0%/*}/parser/dist/acorn.js"
+fi"#,
+    );
+    let original = std::env::var_os("LEANER_ACORN")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("node_modules/acorn"));
+    let parser = root.join("parser");
+    fs::create_dir_all(parser.join("dist")).unwrap();
+    let path = parser.join("dist/acorn.js");
+    let pinned = fs::read(original.join("dist/acorn.js")).unwrap();
+    fs::write(&path, &pinned).unwrap();
+    let invoke = |op, args: &[&str]| {
+        command(root, op, args)
+            .env("PATH", root)
+            .env("LEANER_ACORN", &parser)
+            .output()
+            .unwrap()
+    };
+
+    // Before capture, a bad installation is a tool failure.
+    fs::write(&path, [&pinned[..], b" "].concat()).unwrap();
+    assert_eq!(result(invoke("inventory", &[]), 2)[0]["code"], "CLI_ACORN");
+    fs::write(&path, &pinned).unwrap();
+    let receipt = result(invoke("translate", &["-o", "out"]), 0);
+    let digest = receipt["digest"].as_str().unwrap();
+    let publication = root.join(format!("out/{digest}.json"));
+    let bytes = fs::read(&publication).unwrap();
+    let check = ["-o", "out", "--expect", digest];
+    fs::create_dir(root.join("other")).unwrap();
+    fs::write(root.join("change"), []).unwrap();
+    for (op, args) in [
+        ("translate", &["-o", "other"][..]),
+        ("inventory", &[]),
+        ("freshness", &check),
+    ] {
+        let output = invoke(op, args);
+        assert_eq!(fs::read(&path).unwrap(), b"changed after capture");
+        assert!(output.stdout.is_empty(), "{op}");
+        assert_eq!(result(output, 1)[0]["code"], "CLI_STALE");
+        assert_eq!(fs::read_dir(root.join("other")).unwrap().count(), 0);
+        assert_eq!(fs::read(&publication).unwrap(), bytes);
+        fs::write(&path, &pinned).unwrap();
+    }
+    fs::remove_file(root.join("change")).unwrap();
+    assert_eq!(result(invoke("freshness", &check), 0)["status"], "fresh");
 }
 
 #[test]

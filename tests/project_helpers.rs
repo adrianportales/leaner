@@ -149,6 +149,14 @@ fn a_captured_helper_module_participates_in_lowering_and_freshness() {
     assert_eq!(load["modules"], json!(graph.modules));
     assert_eq!(load["policy"]["conditions"], json!(["import"]));
     assert_eq!(load["policy"]["helper"]["path"], PKG);
+    assert_eq!(
+        load["policy"]["helper"]["projectDigest"],
+        format!("{:x}", Sha256::digest(r#"{"type":"module"}"#))
+    );
+    assert_eq!(
+        load["policy"]["helper"]["absent"],
+        json!(["dist/node_modules/tslib", "dist/package.json"])
+    );
     assert_eq!(load["policy"]["helper"]["condition"], "import");
     assert_eq!(
         load["policy"]["helper"]["digest"],
@@ -181,6 +189,26 @@ fn a_captured_helper_module_participates_in_lowering_and_freshness() {
         fs::write(root.join(PKG), METADATA.replace("import", "default")).unwrap();
         assert!(checked.verify_deployment(root).is_err());
         fs::write(root.join(PKG), METADATA).unwrap();
+        // No source recapture here. Deployment has its own package scope.
+        fs::write(
+            root.join("package.json"),
+            r#"{"type":"module","name":"tslib","exports":"./other.js"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            checked.verify_deployment(root).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+        let shadow = root.join("dist/node_modules/tslib");
+        fs::create_dir_all(&shadow).unwrap();
+        // Even an empty, closer package directory is outside the profile.
+        assert_eq!(
+            checked.verify_deployment(root).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        fs::remove_dir(&shadow).unwrap();
+        checked.verify_deployment(root).unwrap();
     }
     fs::write(root.join(RUNTIME), BODY.replace("0", "1")).unwrap();
     let changed = translate(&capture());

@@ -68,13 +68,13 @@ absolute package directories in `LEANER_TYPESCRIPT` and `LEANER_ACORN`.
 Packages default to the build checkout's `node_modules`. The CLI
 [stages the generation](#publish-and-check-a-translation), rereads the
 inventory, recaptures the source view and checks the compiler tool
-inventory again before publication. An identical existing generation
-is reused only after byte verification. Keep directories and tools
-stable and select the expected digest from a trusted receipt. There is
-no filesystem-wide transaction against concurrent edits after the last
-check. Usage, tool and I/O failures return 2. Use `--json` for the
-diagnostic array on stderr. A blocked inventory carries its diagnostics
-in the report on stdout.
+inventory and Acorn distribution again before publication. An identical
+existing generation is reused only after byte verification. Keep
+directories and tools stable and select the expected digest from a
+trusted receipt. Edits after the last check can escape detection.
+Usage, tool and I/O failures return 2. Use `--json` for the diagnostic
+array on stderr. A blocked inventory carries its diagnostics in the
+report on stdout.
 
 ### Check a deployed JavaScript directory
 
@@ -102,8 +102,8 @@ byte budget for emitted code.
 
 From Rust, `artifact.verify_deployment(root)?` checks the reachable paths,
 SHA-256 values and any [selected helper package metadata](#capture-external-helper-requests).
-It can check the deployed files after the source directory has gone away. Neither check
-consults unrelated files for executable code. Standalone declarations and
+It can check the deployed files after the source directory has gone away.
+Neither check consults unrelated files for executable code. Standalone declarations and
 maps do not participate. A source map comment inside JavaScript is part
 of the compared bytes. This covers the recorded static module graph on a
 stable filesystem. It does not attest a server's URL mapping, headers,
@@ -241,17 +241,17 @@ contains these files, in addition to `main.ts`.
 
 | Path | Kind | Role |
 | --- | --- | --- |
-| `package.json` | `package` | Project boundary for TypeScript's lookup |
+| `package.json` | `package` | Project package scope, e.g. `{"type":"module"}` |
 | `node_modules/tslib/package.json` | `package` | Captured package exports |
 | `node_modules/tslib/index.d.ts` | `declaration` | Helper declarations for TypeScript |
 | `node_modules/tslib/runtime.js` | `module` | Executable ES module for this example |
 
 The [package reader](../src/project/helper.rs) accepts the following
-small metadata shape. The optional `require` target stays inactive.
-For a fallback, substitute `default` for `import`. Exactly one of the
-two must be present. Keep `types` first for the compiler. The executable
-must be a portable `.js` filename directly in the package directory.
-The version takes 1–128 ASCII letters, digits, dots, plus signs or hyphens.
+small metadata shape. Keep `types` first for the compiler. The optional
+`require` target stays inactive for ES imports. Include at least one
+of `import` and `default`. Each must point to a portable `.js` filename
+directly in the package directory. The version takes 1–128 ASCII
+letters, digits, dots, plus signs or hyphens.
 
 ```json
 {
@@ -262,11 +262,21 @@ The version takes 1–128 ASCII letters, digits, dots, plus signs or hyphens.
     ".": {
       "types": "./index.d.ts",
       "import": "./runtime.js",
-      "require": "./legacy.cjs"
+      "require": "./legacy.cjs",
+      "default": "./fallback.js"
     }
   }
 }
 ```
+
+The loader follows [Node's conditional export order](https://nodejs.org/download/release/v22.16.0/docs/api/packages.html#conditional-exports)
+for this flat table. It reads the captured package bytes in source
+order. The first `import` or `default` entry selects the implementation.
+In the example, moving `default` before `import` selects `fallback.js`
+even if TypeScript writes exactly the same files. A missing selected
+module blocks the load. The loader never retries a later condition.
+Duplicate keys, invalid paths, unknown conditions and nested tables
+block selection even after a match.
 
 The compiler can request the declaration even when the emitted code
 uses no helpers. Only a reachable static `tslib` request selects a runtime
@@ -275,11 +285,32 @@ path and digest. The manifest carries this decision in
 `payload.loadPlan.payload.policy.helper`. The JavaScript digest appears
 in the module list. If the implementation may be missing, declare it in
 `probes` with kind `module`. Its absence blocks an actual import. A
-declaration never supplies code. Capture any further compiler probes
-explicitly. The loader does not discover other package files.
+declaration never supplies code. Only the selected implementation
+enters the executable graph through this request. Any other files listed
+in the input inventory still affect source freshness. Capture further
+compiler probes explicitly. The loader does not discover other package
+files.
 
-With `--deployed`, include the selected metadata file and executable
-under the same relative paths. Changing either invalidates the check.
+When a reachable emitted import selects this helper, the root
+`package.json` must declare `"type": "module"`. Its name cannot be
+`tslib`, which could redirect the request through the project's own
+exports. The manifest records the root file's SHA-256 as
+`policy.helper.projectDigest` alongside the helper package digest.
+
+With `--deployed`, provide both package files and the executable files
+at the recorded paths. The paths in `policy.helper.absent` must stay absent.
+For a helper import from `dist/main.js`, neither `dist/package.json` nor
+`dist/node_modules/tslib` may exist. Both can redirect a load while
+leaving the original JavaScript unchanged. If the entry also imports
+`dist/lib/util.js`, the check excludes `dist/lib/package.json` even when
+the latter module has no imports. A nested scope could otherwise switch
+that file to CommonJS. Only a helper import from inside `dist/lib/`
+requires `dist/lib/node_modules/tslib` to be absent. The check rejects
+even an empty package directory at a required absence. It never opens
+the intervening package's code.
+If no reachable code requests the helper, these deployment requirements
+do not apply. Source freshness still covers the captured inputs.
+
 The [integration tests](../tests/project_helpers.rs) use a minimal
 package and local helper implementations to exercise resolution,
 initialization and invalidation. This profile does not support arbitrary
@@ -317,6 +348,14 @@ requests and Lean program. Regenerate and compare the complete record for
 freshness. Changing an implementation can invalidate the proof input even
 when the declarations are unchanged. Unreachable writes and map-only
 changes can affect capture evidence without changing the execution model.
+
+The [enum freshness test](../test/project-freshness.test.mjs) compares
+every write with a separate on-disk compiler run. Changing an inlined
+constant changes the entry JavaScript and its result in Lean. Enabling
+`preserveConstEnums` alone changes a dependency write without adding an
+import to the entry. These builds need separate manifests, even when
+the deployed file and the Lean translation match.
+
 Use a trusted checker and a stable file inventory. This stage neither
 publishes a deployment nor proves equivalence to the TypeScript source.
 
@@ -346,7 +385,12 @@ checking its SHA-256. Set `LEANER_ACORN` to the absolute package directory
 if it is outside the compiler checkout. The parser worker clears the
 environment and has a 60-second deadline and a 32 MiB reply limit per
 module. As with W06, the selected installation and its ancestors must be
-stable and trusted.
+stable and trusted. The CLI checks the installed Acorn bytes again at
+the end of inventory, translation and freshness checks, and on both
+sides of elaboration and certification. A bad initial installation is
+a tool error (`CLI_ACORN`). A changed or missing parser after capture
+gives `CLI_STALE` and withholds the result. Rust callers can repeat
+the digest check with `leaner::project::verify_parser_installation()`.
 
 The [wire format](../specs/03-compiler.md#cp-02--canonical-transport)
 uses one `ArtifactManifest` 1.0 envelope with a nested `LoadPlan` 1.0
@@ -546,8 +590,11 @@ cover 12 local cases and 66 ordered writes. The [comparison](../test/project-emi
 checks all file bytes, source identities, order, diagnostics and skip
 status against separate compiler runs. The [upstream enum baseline
 review](../test/corpus/README.md#reconstruct-the-three-typescript-baselines-as-data)
-is an independent, static inspection of cached fixtures. The upstream
-runner has not been qualified or executed.
+is an independent, static inspection of cached fixtures. A separate
+[compile-only check](../test/corpus/README.md#compare-the-typescript-compiler-outputs)
+matches the reconstructed references with the pinned compiler, then
+compares five strict W06 captures against an independent CompilerHost.
+The upstream runner has not been qualified or executed.
 
 The [manifest replay](../test/project-manifest.test.mjs) checks the
 [example](../examples/project/project.json) on both translation targets.
