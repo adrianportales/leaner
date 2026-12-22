@@ -58,8 +58,9 @@ Node-compatible APIs explicitly as applications require them.
 
 ## What a generated proof means
 
-For R1, a tool can generate a Lean theorem and a proof by computation for a
-small, terminating script. The statement fixes the source bytes, execution
+For R1, [the generator](../test/runtime/Generate.lean) produces a
+[checked example](../examples/runtime/HelloProof.lean) for the first
+script. The statement fixes the source bytes, execution
 rules and initial host model. The conclusion requires normal termination and
 exactly one console event carrying `7`. Lean checks the proof. A CLI test
 separately checks that the real host writes `7\n`.

@@ -44,6 +44,10 @@ observed output. Keep the library usable without the CLI.
 
 ## R1 · Check a proof about the same script
 
+Run `make proof` to [replay the example](../docs/runtime.md#check-the-example-proof).
+The [runtime checkpoint](../docs/superpowers/plans/2026-12-22-runtime.md)
+separates the model proof, CLI observations and Test262 results.
+
 ### R1.1 · Generate and replay a concrete proof
 
 **Owner** — Proof maintainer. Generate a Lean declaration from the fixture bytes

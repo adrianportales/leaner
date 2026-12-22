@@ -68,6 +68,63 @@ in magnitude. It prepares all lines before writing them. An unsupported
 result leaves stdout empty. This host policy excludes general Number
 formatting, object coercion and user-replaceable console methods.
 
+## Check the example proof
+
+From the repository root with Lean 4.19.0, Node 22 and Make on PATH, run
+`make proof`. The [replay](../test/runtime/proof.mjs) regenerates the
+[declaration](../examples/runtime/HelloProof.lean), compares its contents
+with the committed file, compiles it in a temporary directory and checks
+the imported theorem in a fresh Lean process. No npm packages are needed.
+
+The [Lean generator](../test/runtime/Generate.lean) takes two files. One
+contains the exact source bytes. The other supplies [one expected console
+value](../examples/runtime/hello.expected), a nonnegative safe integer in
+decimal followed by LF. The generator imports the syntax types only.
+It writes a proposition and proof to stdout. To inspect them directly, run
+
+```sh
+lake build
+lake env lean --run test/runtime/Generate.lean examples/runtime/hello.js examples/runtime/hello.expected
+lake env lean examples/runtime/HelloProof.lean
+```
+
+In `Lemma.Script`, the proposition of `HelloProof.result` is equivalent to
+
+```lean
+Executes "console.log(1 + 2 * 3);\n".toUTF8.data.toList .console [.log (.ofNat 7)]
+```
+
+The generated theorem spells out all 24 bytes. It uses `by decide +kernel`
+to check the normal result at the same step budget as the executable,
+then applies `run_sound`. The [independent review](../test/runtime/Review.lean)
+reconstructs the statement from a literal string and a fixed event. It
+compares the kernel expressions before reducing execution, then checks
+the proof application, named dependencies and transitive axioms. A proof
+for different bytes fails even if it has the same output. The reviewed
+roots use only `propext` and `Quot.sound`.
+
+### What follows from the proof
+
+The [execution lemmas](../Lemma/Script/Proofs.lean) define `Executes` by
+successful parsing and a complete finite execution starting at the first
+statement. Reaching the empty statement list is the only normal endpoint.
+`Executes.exact_trace` rules out any different complete trace, and
+`executes_iff` relates this definition to a successful bounded run.
+An exhausted run cannot on its own establish divergence.
+
+For any parsed program under the console host, `parsed_trace` identifies
+the whole trace by evaluating each expression recursively in order.
+`Expr.steps_eq` proves the expression cost and `enough_steps` proves
+that the calculated program budget, or any larger one, suffices. The
+example needs 11 steps. The tests check that ten leave the run incomplete.
+
+This proof concerns the pure model with a fixed console binding. It shares
+the parser and Number operations with the executable. It assumes those
+definitions capture the intended semantics. Agreement with the full
+ECMAScript specification, sufficient CLI fuel for every admissible byte
+string, the native compiler, filesystem and terminal remain separate
+obligations. The comparison of the actual printed bytes is a host test.
+
 ## Checks and scope
 
 ```sh

@@ -21,6 +21,18 @@ The [Lean library](Lemma.lean) exposes the same parser and pure evaluator for
 reasoning about scripts. Other [language models](Lemma/Source/) cover operations
 that the file runner cannot yet parse.
 
+## Check the example proof
+
+```sh
+make proof
+```
+
+This checks that the exact [script](examples/runtime/hello.js) parses and
+finishes normally in the Lean model with one console event carrying
+`7`. The [proof replay](docs/runtime.md#check-the-example-proof) compares
+the generated statement with a separate expectation and audits its axioms.
+The CLI tests check the actual output bytes separately.
+
 ## Test
 
 [Test262](test/test262/README.md) is the primary conformance suite.
@@ -31,7 +43,7 @@ make test262
 make test
 ```
 
-The second command also checks Lean examples and isolated CLI behavior.
+The second command also checks Lean examples, isolated CLI behavior and proof replay.
 Only a small pinned selection of Test262 runs today. The suite reports raw
 scripts separately from individual operations tested against the Lean models.
 
