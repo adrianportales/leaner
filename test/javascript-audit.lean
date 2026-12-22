@@ -23,6 +23,7 @@ run_cmd do
     (`Leaner.Source.Local.MappedUnary.certify, `Leaner.Source.Local.MappedUnary.Correct),
     (`Leaner.Source.Local.MappedUnary.Correct.grammar, `Leaner.Source.Local.Unary.Parses),
     (`Leaner.Source.Local.MappedUnary.Correct.call, `Leaner.Source.Local.MappedUnary.ByteTrace),
+    (`Leaner.Source.Local.MappedUnary.Correct.twice, `Leaner.Source.Local.MappedUnary.TwoCalls),
     (`ReferenceProofs.twice, `References.twice),
     (`ReferenceProofs.twice_no_throw, `References.twice),
     (`ReferenceProofs.read_after_throw, `References.readAfterThrow),

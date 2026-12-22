@@ -165,20 +165,74 @@ intrinsics when used. It excludes objects, symbols, the heap and imported
 code. The proof checks the emitted JavaScript. TypeScript checking,
 erasure, real engines and deployment behavior remain outside the theorem.
 
-The CLI checks that the theorem's type mentions the export and
-`MappedUnary.Correct`, and audits its transitive axioms against
-`propext` and `Quot.sound`. It requires fresh compiled modules, the
-expected audit marker for certificates and the pinned Lean revision.
-These checks assume a trusted executable and tool installation. A report
-is a local record, without a signature or release assurance. Rebuild and
-recheck the request to validate it. Never run Lean text from an untrusted
-report.
+The [Lean audit](../Leaner/Check/Project.lean) reads the original write
+separately from the witness, recovers the parameter and operation with
+the byte parser and constructs the expected `MappedUnary.Correct` type.
+It compares the full kernel type after removing local `let` bindings.
+It leaves the predicate and exported constant folded, so a changed premise,
+an implication from the claim to itself or a sibling definition fails.
+The approved proof applies `MappedUnary.certify` directly to the same six
+arguments, a kernel decision for the parse and reflexivity for the body.
+The audit also requires exactly `propext` and `Quot.sound` in the axiom
+closure. A toolchain change can require review of the proof term shape.
+
+The CLI requires fresh compiled modules, the expected audit marker for
+certificates and the pinned Lean revision. The caller still trusts the
+executable to supply the right bytes and names, the tool installation
+and the formal model. A report is a local record, without a signature or
+release assurance. Rebuild and recheck the request to validate it. Never
+run Lean text from an untrusted report.
 
 From Rust, `artifact.lean()` returns the linked code.
 `ProjectCompiler::certificate_candidate` returns a fresh translation,
 the executable identity, export, theorem name and proposed proof text.
 That API stops before running Lean. The translation manifest continues
 to describe translation alone, even after a successful CLI proof.
+
+### Replay the Boolean application proof
+
+After `npm ci` and `cargo build --locked`, run the following from the
+repository root with the pinned Lean on PATH.
+
+```sh
+lake build Leaner.Check.Project
+LEANER_REQUIRE_LEAN=1 node --test --test-name-pattern='certify a deployed' test/project-proof.test.mjs
+```
+
+The [replay](../test/project-proof.test.mjs) compares stock TypeScript's
+write with the deployed module and the bytes fixed in the
+[independent Lean challenge](../tests/claims/ProjectBoolean.lean).
+It imports the fresh project certificate and a separately generated
+`Boolean.negate : Bool → Bool` from the [typed fixture](../tests/claims/Boolean.ts).
+The latter is a readable view. Its parameter name and TypeScript annotation
+differ from those of the [project input](../examples/project/unary.ts).
+
+- `ProjectBoolean.call` retains the single-call equivalence for all modeled
+  primitives.
+- `ProjectBoolean.twice` restricts inputs to primitive booleans. After one
+  initialization and lookup, the first call returns the opposite boolean
+  and the second, given the first result, restores the original input.
+  The complete traces allow no visible writes or external events.
+  The same result holds for the imported readable view.
+
+The [byte derivation](../Leaner/Source/Local/Unary.lean) binds the operand
+to the sole parameter. For negation, [TwoCalls](../Leaner/Source/Local/MappedUnary.lean)
+uses that binding in the [strict source machine](../Leaner/Source/Eval.lean).
+It assumes one ordinary realm, an undefined receiver, one argument per call,
+sufficient resources and no interference. Each linked body is checked by
+definitional equality to `Unary.target`. The [local machine](../Leaner/Source/Local.lean)
+binds the argument, reads it, negates it and returns. Its finite execution
+establishes existence and determinism rules out any other complete trace.
+The two machines share a runner and primitive representation. The Boolean
+result is also stated directly in terms of `Bool.not`.
+
+The test reports elapsed time, checked source size, proof expression object
+counts and transitive declaration counts including the root. The last two
+are Lean diagnostics and depend on representation and sharing. They are
+not release thresholds. The CLI report still describes the one-call byte
+certificate. The two-call property is a separate replay under the stated
+protocol. Neither the TypeScript erasure nor a particular JS engine is
+verified by this replay.
 
 ## Run a capture
 

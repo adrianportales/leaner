@@ -1,6 +1,18 @@
 # Leaner
 
-Leaner translates a subset of ECMAScript 2025 and a separate, statically typed subset of TypeScript into Lean 4. The Rust compiler parses one module at a time without executing it. Unsupported constructs produce source diagnostics before any output is published.
+Leaner’s goal is to **run ECMAScript directly on Lean 4**. The planned standalone
+runtime will read JavaScript files, parse and evaluate them in Lean, and provide
+host services such as console output, files and timers. Lean users will be able
+to state and check theorems about the same execution rules.
+
+**Current status** — The repository contains an [executable Lean model](Leaner/Source/Local.lean)
+for selected JavaScript features and [worked proofs](examples/javascript/JavaScriptProofs.lean).
+The standalone JavaScript CLI is planned. Start with the [runtime roadmap](specs/09-roadmap.md)
+and [first work packages](specs/10-first-work-packages.md).
+
+## Existing translation tools
+
+The existing compiler translates a subset of ECMAScript 2025 and a separate, statically typed subset of TypeScript into Lean 4. The Rust compiler parses one module at a time without executing it. Unsupported constructs produce source diagnostics before any output is published.
 
 - [JavaScript](docs/javascript.md) uses tagged primitive values and an executable Lean model of strict function calls, mutation, loops and exceptions. The compiler accepts a subset of ECMAScript modules. Full ECMAScript and host environments remain open.
 - [TypeScript](docs/semantics.md) uses the pinned TypeScript checker and generates typed Lean definitions for closed, side-effect-free code. The original Rust `compile` API retains this behavior.

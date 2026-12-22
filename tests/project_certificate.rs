@@ -68,6 +68,17 @@ fn certificate_uses_the_exact_import_free_emit_and_linked_declaration() {
             .iter()
             .any(|(module, _)| *module == "Source/Local/MappedUnary")
     );
+    // A change to the numerical policy invalidates the request even for
+    // a definition whose two Boolean outcomes would be unchanged.
+    let changed = leaner::CompileOptions {
+        numbers: leaner::NumberMode::Int,
+        ..options
+    };
+    let errors = driver
+        .certificate_candidate(&snapshot, mode, &changed, &producer)
+        .err()
+        .expect("the local JS machine requires binary64");
+    assert_eq!(errors[0].code, "JS_NUMBERS");
 }
 
 #[test]
