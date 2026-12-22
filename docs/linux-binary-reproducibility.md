@@ -58,6 +58,76 @@ raw binary hashes separately from fixture observations. No compiler flags
 or fallback behavior changed. The experiment makes no claim about general
 reproducibility or translation correctness.
 
+## Compare current project outputs
+
+The current build also reads `lean-toolchain` when embedding the runtime
+and constructing a project manifest. The experiment copies the pin into
+each source tree. The number of source paths in read-only data depends on
+the compiler and the sources. For each occurrence of the full source path
+in `.rodata`, the comparison requires precisely the final `a` to change to
+`b`. Any other change there or to machine code fails.
+
+Relocated release builds can differ in symbol order and in the decimal
+suffixes of names ending in `.llvm.<digits>`. The script compares
+sorted symbol records after removing the table index and replacing only
+that suffix. Addresses, sizes, types, bindings, visibility and section
+references must still match. It also compares the sorted string table
+entries with that same suffix substitution. It then uses `objcopy` to
+compare release images without static symbols in separate files. All
+raw hashes, CLI tests and publications use the untouched executables.
+
+The [project comparison](../test/baseline/linux/project.mjs) runs after
+the ELF checks. It selects the same locked TypeScript and Acorn packages
+explicitly for every executable and exercises the
+[two-file project](../examples/project/project.json) on the JavaScript
+and heap targets. It checks each distinct producer's canonical publication
+against the [independent replay](../test/project/manifest.mjs), including
+the stock compiler writes, the load graph and the generated Lean imports.
+For a given target the generated code must match across all builds.
+
+For each profile the repeated build and changed target directory must
+recognize the original generation as fresh. Moving the source changes
+the raw executable identity. The relocated build must recognize its own
+publication, and both builds must reject the other's digest with
+`CLI_STALE`. The test rereads every generation to ensure the checks
+preserved the published bytes. The CLI uses the raw executable hash
+throughout. Section comparisons are only a diagnostic aid.
+
+## AArch64 observations on 2026-12-22
+
+Repeated the four builds locally on Linux AArch64 with sources from
+`ffb7662`, Rust 1.90.0, GNU binutils 2.44, Node 22.16.0, TypeScript 5.9.3
+and Lean 4.19.0. The same-source trials `aa`, `aa2` and `ab` matched byte
+for byte in both profiles. The two source paths were equal in length.
+
+| Trial | Profile | Bytes | Raw executable SHA-256 |
+| --- | --- | ---: | --- |
+| aa, aa2, ab | Debug | 41,422,096 | `4dac96432fb6eebe069b183297e09bdd75ec6b205155113794b94f45eabeb389` |
+| ba | Debug | 41,422,096 | `dcd93114c18e6f7337589e3d85b4d538ca80f6e77b5f55e5a5ee79c6ae24c556` |
+| aa, aa2, ab | Installed release | 6,018,064 | `f57b75b5945c15c4cdd9c70a2d6cd5d7ef8f91e792c224f3cd19e855e127e636` |
+| ba | Installed release | 6,018,280 | `ba3e8e4adf46ce979270eaa6036c2ffbfa8c5e8d8d3436e10ceb871673f30726` |
+
+Relocation left `.text` identical in each profile. In read-only data
+seven path bytes changed in debug and five in release. Both build IDs
+changed. The other changed sections were `.debug_info` and `.debug_str`
+in debug and `.symtab` and `.strtab` in release. The release string table
+grew from 449,995 to 450,218 bytes, shifting later file offsets. The
+decoded debug comparison, symbol records and string comparisons above
+all matched. These are separate measurements from the x86-64 image.
+
+To repeat the local experiment on a trusted Linux host, use a checkout
+with the locked Rust and npm dependencies already cached, the matching
+Lean toolchain in `PATH`, and GNU binutils. Run the worker in a disposable
+copy. It installs dependencies offline, creates `trial/` and leaves the
+eight binaries, publications and inspection files there.
+
+```sh
+mkdir -p target
+work=$(mktemp -d target/relocation.XXXXXX)
+git archive HEAD | tar -xf - -C "$work"
+(cd "$work" && sh test/baseline/linux/elf.sh)
+```
+
 ## Replay
 
 Use a trusted local Linux x86-64 Docker engine with the [M0 image](baseline.md).
@@ -72,5 +142,8 @@ git archive HEAD | docker run --rm --pull=never --init --network=none \
   'mkdir checkout; cd checkout; tar xf -; sh test/baseline/linux/elf.sh'
 ```
 
-Compare the hashes and section counts above. Investigate differences before
-updating the measurements. Run in a new container for each repetition.
+Run in a new container for each repetition. For the historical
+measurements use the recorded sources and toolchain. For a current build,
+record its revision, hashes and section counts separately. Investigate any
+change outside the recorded paths, build IDs, debug information and
+symbol differences described above.
