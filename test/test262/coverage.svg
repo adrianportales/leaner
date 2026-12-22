@@ -6,17 +6,17 @@
 <g font-family="system-ui,sans-serif" fill="#193245">
 <text x="32" y="40" font-size="23" font-weight="700">lemma / Test262</text>
 <text x="888" y="39" font-size="16" font-weight="500" text-anchor="end">54,056 files   /   103,864 variants</text>
-<text x="32" y="84" font-size="24" font-weight="700" text-anchor="start">9 passed   ·   0.0087% of the full inventory</text>
+<text x="32" y="84" font-size="24" font-weight="700" text-anchor="start">18 passed   ·   0.0173% of the full inventory</text>
 <text x="32" y="125" font-size="13" font-weight="700" text-anchor="start">EXECUTED   /   30</text>
 <text x="480" y="125" font-size="13" font-weight="700" text-anchor="start">BLOCKED   /   103,834</text>
 <text x="32" y="155" font-size="15" font-weight="400" text-anchor="start">Passed</text>
-<text x="432" y="155" font-size="15" font-weight="600" text-anchor="end">9</text>
+<text x="432" y="155" font-size="15" font-weight="600" text-anchor="end">18</text>
 <rect x="32" y="163" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="32" y="163" rx="4" width="120.00" height="10" fill="#00856f"/>
+<rect x="32" y="163" rx="4" width="240.00" height="10" fill="#00856f"/>
 <text x="32" y="207" font-size="15" font-weight="400" text-anchor="start">Unsupported</text>
-<text x="432" y="207" font-size="15" font-weight="600" text-anchor="end">21</text>
+<text x="432" y="207" font-size="15" font-weight="600" text-anchor="end">12</text>
 <rect x="32" y="215" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="32" y="215" rx="4" width="280.00" height="10" fill="#cc811b"/>
+<rect x="32" y="215" rx="4" width="160.00" height="10" fill="#cc811b"/>
 <text x="32" y="259" font-size="15" font-weight="400" text-anchor="start">Failed</text>
 <text x="432" y="259" font-size="15" font-weight="600" text-anchor="end">0</text>
 <rect x="32" y="267" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
@@ -38,5 +38,5 @@
 <rect x="480" y="267" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
 <rect x="480" y="267" rx="4" width="3.25" height="10" fill="#5277bb"/>
 <text x="32" y="371" font-size="14" font-weight="400" text-anchor="start">Parse only   /   15 accepted   ·   2,548 over limit   ·   parser results do not count as passes</text>
-<text x="32" y="393" font-size="13" font-weight="400" text-anchor="start">Test262 61dc4de40b46   /   lemma 5b5084d2be55   /   Each column uses its own total.</text>
+<text x="32" y="393" font-size="13" font-weight="400" text-anchor="start">Test262 61dc4de40b46   /   lemma 487709ec11ca   /   Each column uses its own total.</text>
 </g></svg>
