@@ -32,6 +32,7 @@ private def readSource (path : String) : IO (List UInt8) :=
 
 private def render : Event → Option String
   | .log n => if n.isSafeInteger then some (toString n.truncInt ++ "\n") else none
+  | .string units => some (Strings.display units ++ "\n")
   | .boolean b => some (toString b ++ "\n")
 
 private def runFile (path : String) : IO UInt32 := do

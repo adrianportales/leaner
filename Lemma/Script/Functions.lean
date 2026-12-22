@@ -8,6 +8,7 @@ open Parser
 inductive Term where
   | number (span : Span) (n : Nat)
   | boolean (span : Span) (b : Bool)
+  | string (span : Span) (units : List UInt16)
   | ref (span : Span) (name : String)
   | group (span : Span) (inner : Term)
   | neg (span : Span) (inner : Term)
@@ -16,7 +17,7 @@ inductive Term where
   deriving Repr
 
 def Term.span : Term → Span
-  | .number s _ | .boolean s _ | .ref s _ | .group s _ | .neg s _
+  | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
   | .call s .. | .binary s .. => s
 
 structure Decl where
@@ -51,6 +52,7 @@ mutual
       let rest := ts.drop 1
       let (left, rest) ← match t.kind with
         | .number n => pure (Term.number t.span n, rest)
+        | .stringLiteral units _ => pure (.string t.span units, rest)
         | .boolean b => pure (.boolean t.span b, rest)
         | .bang => do
           let (arg, rest) ← term fuel 3 rest
@@ -139,7 +141,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
   | .ok p => return .arithmetic p
   | .error err =>
     if ts.any (fun t => match t.kind with
-      | .ident _ | .boolean _ | .functionKw | .returnKw | .bang => true
+      | .ident _ | .boolean _ | .stringLiteral .. | .functionKw | .returnKw | .bang => true
       | _ => false) then
       return .functions (← Functions.statements ts.length ts [] [])
     throw err

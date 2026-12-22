@@ -1,4 +1,4 @@
-import Lemma.Script.Characters
+import Lemma.Script.Strings
 
 namespace Lemma.Script
 
@@ -7,6 +7,7 @@ inductive Kind where
   | number (n : Nat)
   | functionKw | returnKw | bang
   | boolean (b : Bool)
+  | stringLiteral (units : List UInt16) (escaped : Bool)
   | ident (name : String)
   deriving Repr, DecidableEq
 
@@ -87,6 +88,33 @@ private def comment (block : Bool) (start : Nat) :
     if line && !block then return (c :: rest, pos, br)
     comment block start rest (pos + 1) (br || line)
 
+-- Each token has an exclusive byte end and a suffix to scan next.
+private def nextToken (fuel pos : Nat) (c : UInt8) (rest : List UInt8) (ch : Char)
+    (property : Bool) : Except Diagnostic (Kind × Nat × List UInt8) := do
+  if c == 34 || c == 39 then
+    let str ← Strings.literal c pos fuel (pos + 1) rest [] false
+    return (.stringLiteral str.units str.escaped, str.stop, str.rest)
+  if digit c then
+    let (tail, remaining) := rest.span word
+    let span := Span.mk pos (pos + 1 + tail.length)
+    if remaining.head? == some 46 then
+      throw ⟨.unsupported, span, "fractional literal"⟩
+    unless tail.all digit && tail.length < 9 && (c != 48 || tail.isEmpty) do
+      throw ⟨.unsupported, span, "expected a decimal integer of one to nine digits without leading zeros"⟩
+    let n := tail.foldl (fun n d => 10 * n + (d.toNat - 48)) (c.toNat - 48)
+    return (.number n, span.stop, remaining)
+  if c == 35 then
+    let id ← Characters.identifier fuel (pos + 1) rest [] false
+    if id.name.isEmpty then
+      throw ⟨.syntaxError, ⟨pos, pos + 1⟩, "expected a private identifier after '#'"⟩
+    throw ⟨.unsupported, ⟨pos, id.stop⟩, "private identifier"⟩
+  if c == 92 || Lemma.Source.Heap.Regex.Unicode.identifierStart ch.toNat then
+    let id ← Characters.identifier (fuel + 1) pos (c :: rest) [] false
+    let kind ← identifierKind ⟨pos, id.stop⟩ id.name id.escaped property
+    return (kind, id.stop, id.rest)
+  let kind ← punctuator ⟨pos, pos + 1⟩ c rest
+  return (kind, pos + 1, rest)
+
 -- Each step consumes at least one byte. The final token locates EOF even
 -- for truncated calls with trailing whitespace.
 private def scan : Nat → Nat → List UInt8 → List Token → Bool → Except Diagnostic (List Token)
@@ -108,30 +136,9 @@ private def scan : Nat → Nat → List UInt8 → List Token → Bool → Except
       let ch ← Characters.decode pos c rest
       if c == 10 || c == 13 || Characters.whiteSpace ch.toNat then
         scan fuel (pos + ch.utf8Size) (rest.drop (ch.utf8Size - 1)) acc (br || c == 10 || c == 13)
-      else if digit c then
-        let (tail, remaining) := rest.span word
-        let span := Span.mk pos (pos + 1 + tail.length)
-        if remaining.head? == some 46 then
-          throw ⟨.unsupported, span, "fractional literal"⟩
-        unless tail.all digit && tail.length < 9 && (c != 48 || tail.isEmpty) do
-          throw ⟨.unsupported, span, "expected a decimal integer of one to nine digits without leading zeros"⟩
-        let n := tail.foldl (fun n d => 10 * n + (d.toNat - 48)) (c.toNat - 48)
-        scan fuel span.stop remaining (⟨.number n, span, br⟩ :: acc) false
-      else if c == 35 then
-        let id ← Characters.identifier fuel (pos + 1) rest [] false
-        if id.name.isEmpty then
-          throw ⟨.syntaxError, ⟨pos, pos + 1⟩, "expected a private identifier after '#'"⟩
-        throw ⟨.unsupported, ⟨pos, id.stop⟩, "private identifier"⟩
-      else if c == 92 || Lemma.Source.Heap.Regex.Unicode.identifierStart ch.toNat then
-        let id ← Characters.identifier (fuel + 1) pos (c :: rest) [] false
-        let span := Span.mk pos id.stop
-        let property := acc.head?.any (·.kind == .dot)
-        let kind ← identifierKind span id.name id.escaped property
-        scan fuel id.stop id.rest (⟨kind, span, br⟩ :: acc) false
       else
-        let span := Span.mk pos (pos + 1)
-        let kind ← punctuator span c rest
-        scan fuel span.stop rest (⟨kind, span, br⟩ :: acc) false
+        let (kind, stop, tail) ← nextToken fuel pos c rest ch (acc.head?.any (·.kind == .dot))
+        scan fuel stop tail (⟨kind, ⟨pos, stop⟩, br⟩ :: acc) false
 
 def tokenize (bytes : List UInt8) : Except Diagnostic (List Token) :=
   if bytes.length > maxBytes then

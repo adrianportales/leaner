@@ -1,14 +1,15 @@
 import Lemma.Script.Eval
 import Lemma.Script.Functions
 import Lemma.Source.Env
+import Lemma.Source.Operators
 
 namespace Lemma.Script.Functions
 open Source
 
 inductive Kont where
   | neg
-  | right (op : Op) (rhs : Term)
-  | apply (op : Op) (lhs : Value)
+  | right (span : Span) (op : Op) (rhs : Term)
+  | apply (span : Span) (op : Op) (lhs : Value)
   | invoke (callee : Option Decl)
   | resume (caller : Env)
 
@@ -17,16 +18,14 @@ inductive Control where
   | eval (term : Term) (env : Env) (stack : List Kont) (logs : List Print)
   | value (v : Value) (env : Env) (stack : List Kont) (logs : List Print)
   | threw (fault : Fault)
-  | unsupported (span : Span)
+  | rejected (diagnostic : Diagnostic)
 
--- Only Numbers and Booleans can be produced by this grammar.
-private def numeric : Value → Option JS.Number
-  | .number n => some n
-  | .bool b => some (.ofNat (if b then 1 else 0))
-  | _ => none
+-- Nested f(x) = x + x can double a string on each call within the
+-- step budget. Check every computed value before passing it to a caller.
+def maxStringUnits := 16384
 
 def step (host : Host) (ds : List Decl) : Control → Option (List Event × Control)
-  | .ready [] | .threw _ | .unsupported _ => none
+  | .ready [] | .threw _ | .rejected _ => none
   | .ready (s :: logs) =>
     match host with
     | .missing => some ([], .threw .referenceError)
@@ -34,15 +33,17 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
   | .eval e env k logs =>
     match e with
     | .number _ n => some ([], .value (.number (.ofNat n)) env k logs)
+    | .string _ units => some ([], .value (.string units) env k logs)
     | .boolean _ b => some ([], .value (.bool b) env k logs)
     | .group _ arg => some ([], .eval arg env k logs)
     | .neg _ arg => some ([], .eval arg env (.neg :: k) logs)
-    | .binary _ op l r => some ([], .eval l env (.right op r :: k) logs)
+    | .binary span op l r => some ([], .eval l env (.right span op r :: k) logs)
     | .ref span name =>
       match env.read name with
       | .ok v => some ([], .value v env k logs)
       | .error err =>
-        if ds.any (·.name == name) then some ([], .unsupported span)
+        if ds.any (·.name == name) then
+          some ([], .rejected ⟨.unsupported, span, "function values require direct calls"⟩)
         else some ([], .threw err)
     | .call _ name arg =>
       -- Resolve first. A parameter shadows a declaration, but even a
@@ -56,11 +57,16 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
   | .value v env k logs =>
     match k with
     | .neg :: rest => some ([], .value (.bool (!v.truthy)) env rest logs)
-    | .right op r :: rest => some ([], .eval r env (.apply op v :: rest) logs)
-    | .apply op l :: rest =>
-      match numeric l, numeric v with
-      | some x, some y => some ([], .value (.number (applyOp op x y)) env rest logs)
-      | _, _ => some ([], .threw .typeError)
+    | .right span op r :: rest => some ([], .eval r env (.apply span op v :: rest) logs)
+    | .apply span op l :: rest =>
+      let fn : BinOp := match op with | .add => .add | .mul => .mul
+      match binary fn l v with
+      | .error err => some ([], .threw err)
+      | .ok (.string units) =>
+        if units.length > maxStringUnits then
+          some ([], .rejected ⟨.limit, span, "string exceeds 16384 code units"⟩)
+        else some ([], .value (.string units) env rest logs)
+      | .ok result => some ([], .value result env rest logs)
     | .invoke none :: _ => some ([], .threw .typeError)
     | .invoke (some d) :: rest =>
       let localEnv := Env.bind d.param true (some v) .empty
@@ -68,6 +74,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .resume caller :: rest => some ([], .value v caller rest logs)
     | [] =>
       match v with
+      | .string units => some ([.string units], .ready logs)
       | .bool b => some ([.boolean b], .ready logs)
       | .number n => some ([.log n], .ready logs)
       | _ => some ([], .threw .typeError)
@@ -80,7 +87,7 @@ def evaluate (host : Host) (fuel : Nat) (body : ScriptBody) : Except Diagnostic 
   match state with
   | .ready [] => .ok ⟨events, .normal⟩
   | .threw fault => .ok ⟨events, .threw fault⟩
-  | .unsupported span => .error ⟨.unsupported, span, "function values require direct calls"⟩
+  | .rejected d => .error d
   | _ => .ok ⟨events, .exhausted⟩
 
 end Lemma.Script.Functions

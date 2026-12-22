@@ -17,6 +17,7 @@ inductive Host where
 inductive Event where
   | log (value : JS.Number)
   | boolean (value : Bool)
+  | string (units : List UInt16)
   deriving Repr, DecidableEq
 
 inductive Frame where

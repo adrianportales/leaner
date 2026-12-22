@@ -15,9 +15,10 @@ lake build
 The script prints `7`. The binary runs without a separate JS engine or build tools.
 
 The [current grammar](docs/runtime.md) supports small decimal integers, addition,
-multiplication, grouping, Booleans, negation and direct calls to one-parameter
-functions. Try `lemma run examples/runtime/flip.js` for nested calls.
-The parser also accepts empty statements and blocks, comments and a leading hashbang. The CLI rejects unsupported syntax and unsafe output.
+multiplication, grouping, quoted strings, concatenation, Booleans, negation
+and direct calls to one-parameter functions. Try `lemma run examples/runtime/flip.js` for nested calls.
+The parser also accepts empty statements and blocks, comments and a leading
+hashbang. The CLI rejects unsupported syntax and unsafe output.
 The [Lean library](Lemma.lean) exposes the same parser and pure evaluator for
 reasoning about scripts. Other [language models](Lemma/Source/) cover operations
 that the file runner cannot yet parse.

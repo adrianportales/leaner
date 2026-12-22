@@ -47,6 +47,29 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script(String.raw`#\x21`, '', 1, /syntax error/);
   script(String.raw`\043!`, '', 1, /syntax error/);
   script(String.raw`#!\u0023!` + '\nconsole.log(1);', '1\n');
+  script('console.log("hello, 世界");console.log(\'👋\');', 'hello, 世界\n👋\n');
+  script(String.raw`console.log("A\x62\u0063\u{1f680}");`, 'Abc🚀\n');
+  script(String.raw`console.log("\"\'\\\0\b\f\n\r\t\v\q");`, '"\'\\\0\b\f\n\r\t\vq\n');
+  script(String.raw`console.log("\uD83D" + "\uDE80");console.log("\uD800!\uDC00");`, '🚀\n�!�\n');
+  script('console.log("x\u2028\u2029y");', 'x\u2028\u2029y\n');
+  for (const br of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
+    script('console.log("left\\' + br + 'right");', 'leftright\n');
+  }
+  script('function greet(x){return "hello " + x;} console.log(greet("there"));', 'hello there\n');
+  script('console.log(1+2+"!"+true);console.log("4" + 2*3);console.log("2.5"*2);', '3!true\n46\n5\n');
+  script('console.log(!"");console.log(!"false");', 'true\nfalse\n');
+  script('console.log("/* literal */ #! //");', '/* literal */ #! //\n');
+  script('console.log(1); console.log("incomplete);', '', 1, /syntax error/);
+  script('console.log("a\nb");', '', 1, /syntax error/);
+  for (const bad of ['\\u{}', '\\u{110000}', '\\u123', '\\x0Z', '\\x']) {
+    script('console.log("' + bad + '");', '', 1, /^hello\.js:1:14: syntax error/);
+  }
+  script(String.raw`console.log("\07");`, '', 2, /unsupported/);
+  script(Buffer.from([34, 0xff, 34]), '', 1, /^hello\.js:1:2: invalid UTF-8/);
+  const twice = n => 'function twice(x){return x+x;}console.log(' + 'twice('.repeat(n) +
+    '"x"' + ')'.repeat(n) + ');';
+  script(twice(14), 'x'.repeat(16384) + '\n');
+  script(twice(15), '', 3, /resource limit: string/);
   const invert = 'function invert(flag) { return !flag; }';
   script('console.log(invert(false));console.log(invert(invert(false)));' + invert, 'true\nfalse\n');
   script('function id(x){return x;} function f(x){return id(2)*x+!0;} console.log(f(3));', '7\n');

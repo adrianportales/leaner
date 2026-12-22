@@ -42,7 +42,7 @@ flowchart TD
    evaluates operands left to right using an explicit stack. It multiplies
    2 by 3 and adds 1 using the binary64 Number model. After 11 steps the
    machine has emitted one numeric log event and completed normally.
-5. The CLI checks that every logged value is a safe integer before writing
+5. The CLI checks that every logged Number is a safe integer before writing
    any lines. The event becomes the bytes `37 0a` in hexadecimal. A successful
    model run can still produce a value the CLI declines to print.
 

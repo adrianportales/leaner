@@ -22,7 +22,8 @@ Statement  ::= ";" | "{" "}" | "console" "." "log" "(" Sum ")" ";"
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom
-Atom       ::= Decimal | "(" Sum ")" | "true" | "false" | Name | Name "(" Sum ")"
+Atom       ::= Decimal | StringLiteral | "(" Sum ")" | "true" | "false"
+             | Name | Name "(" Sum ")"
 Name       ::= IdentifierStart IdentifierPart*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
@@ -49,6 +50,15 @@ expression must start on the same line as `return`. Only direct calls are
 supported. There are no closures, assignments or first-class function values.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
 
+[Strings](../Lemma/Script/Strings.lean) use single or double quotes.
+Escapes include `\n`, `\xHH`, `\uHHHH`, `\u{...}` and backslash line
+continuations. Legacy decimal and octal escapes are unsupported. With a
+string operand, `+` concatenates the primitive operands after conversion
+to text. Multiplication converts strings to Numbers. For example,
+`console.log("total " + "2.5" * 2);` prints `total 5`.
+Each computed string is limited to 16,384 UTF-16 code units to bound
+growth from repeated calls.
+
 The file limit is 4,096 bytes. One open handle supplies at most 4,097
 bytes so the host can detect oversize input. The [lexer](../Lemma/Script/Lex.lean)
 and [file parser](../Lemma/Script/Functions.lean) check through EOF before execution.
@@ -57,10 +67,10 @@ show one-based line and byte column. CRLF counts as one line break.
 
 | Status | Observation |
 | ---: | --- |
-| 0 | One decimal or Boolean line for each console call in source order. The empty script is silent. |
+| 0 | One LF after each decimal, Boolean or string argument in source order. The empty script is silent. |
 | 1 | Malformed input in the grammar, invalid UTF-8 at the scanned token or a modeled throw. |
 | 2 | Unsupported construct or output outside the safe integer range. |
-| 3 | Input or execution limit reached. |
+| 3 | Input, string or execution limit reached. |
 | 64 | Expected `lemma run FILE`. |
 | 66 | File or stream IO failed. |
 
@@ -74,7 +84,7 @@ Import `Lemma.Script.Run` to use `Lemma.Script.runFileBytes bytes host fuel`.
 It returns a diagnostic or a sequence of log events and a completion.
 For arithmetic scripts the [step function](../Lemma/Script/Eval.lean) resolves the console
 binding, evaluates the argument left to right and emits a Number event.
-The [extended machine](../Lemma/Script/Run.lean) also emits Boolean events.
+The [extended machine](../Lemma/Script/Run.lean) also emits Boolean and string events.
 The model provides two hosts. The executable uses `.console`. The
 `.missing` host throws a reference error on lookup. A depleted budget
 preserves the event prefix and reports `.exhausted`. The CLI supplies
@@ -83,7 +93,9 @@ machine uses `4n + g + 3` steps, including lookup and logging.
 
 All admitted literals fit exactly in binary64. The [Number operations](../Lemma/Runtime/Arithmetic.lean)
 round after each operation using [integer arithmetic](../Lemma/Runtime/Binary64.lean).
-The host prints lowercase Booleans and formats safe integer results, at most 9,007,199,254,740,991
+The host writes strings as UTF-8. It replaces unpaired surrogates with
+U+FFFD only when writing output. String events preserve the original code
+units. The host prints lowercase Booleans and formats safe integer results, at most 9,007,199,254,740,991
 in magnitude. It prepares all lines before writing them. An unsupported
 result leaves stdout empty. This host policy excludes general Number
 formatting, object coercion and user-replaceable console methods.

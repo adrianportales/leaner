@@ -39,3 +39,11 @@ example : file "function f(f){return f(missing);}console.log(f(false));" =
     some ⟨[], .threw .referenceError⟩ := by decide +kernel
 example : file "function f(f){return missing(f(true));}console.log(f(false));" =
     some ⟨[], .threw .referenceError⟩ := by decide +kernel
+
+-- Strings are code units in the language, including isolated surrogates.
+example : file "console.log('\\uD800');" =
+    some ⟨[.string [0xd800]], .normal⟩ := by decide +kernel
+example : file "console.log('a'+'🚀');" =
+    some ⟨[.string [97, 0xd83d, 0xde80]], .normal⟩ := by decide +kernel
+example : file "console.log('a\\\r\nb');" =
+    some ⟨[.string [97, 98]], .normal⟩ := by decide +kernel
