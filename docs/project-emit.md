@@ -366,8 +366,10 @@ request framing, 16 MiB per response document, 4 MiB of total raw writes,
 
 ```sh
 cargo test --locked --lib project::
-cargo test --locked --test project_emit
-node --test test/project-*.test.mjs test/typescript-baselines.test.mjs
+cargo test --locked --test project_emit --test project_manifest --test project_cli
+cargo build --locked
+node test/build-runtime.mjs
+LEANER_REQUIRE_LEAN=1 node --test test/project-*.test.mjs test/typescript-baselines.test.mjs
 ```
 
 The [disk reference](../test/project/reference.mjs) uses fresh temporary
@@ -378,3 +380,18 @@ status against separate compiler runs. The [upstream enum baseline
 review](../test/corpus/README.md#reconstruct-the-three-typescript-baselines-as-data)
 is an independent, static inspection of cached fixtures. The upstream
 runner has not been qualified or executed.
+
+The [manifest replay](../test/project-manifest.test.mjs) checks the
+[example](../examples/project/project.json) on both translation targets.
+Its [test oracle](../test/project/manifest.mjs) reconstructs each complete
+envelope from a separate W05 writer, the W06 adapter and a stock TypeScript
+disk emit. It derives the runtime request from TypeScript's JavaScript
+parser, walks the actual Lean source imports and compares the program
+with a reviewed digest for each target. It rejects edited records even
+when their internal payload digests have been recomputed. Review any
+change to those program digests against the generated code.
+
+Lean runs the two checked programs on four argument pairs and compares
+the binary64 results, including both signs of zero. This is regression
+evidence for the fixed fixture. The test shares W06's compiler and facts
+collector, and makes no claim of general translation correctness.

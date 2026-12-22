@@ -10,7 +10,7 @@ const units = text => Buffer.from(text, 'utf16le').swap16().toString('hex');
 
 // Independent W05 writer for the on-disk reference inputs. The Rust tests
 // independently drive the actual snapshot producer through the worker.
-export function snapshot({ files, roots, edges }, tools = compiler.tools) {
+export function snapshot({ files, roots, edges, probes = [] }, tools = compiler.tools, producer = hash('W06 test')) {
   const payload = {
     aliases: [], case: 'sensitive', configs: [],
     edges: edges.map(e => ({ from: e.from, specifier: units(e.specifier), to: e.to })),
@@ -19,11 +19,10 @@ export function snapshot({ files, roots, edges }, tools = compiler.tools) {
       bytes: Buffer.from(files[path]).toString('hex'), digest: hash(files[path]),
       encoding: files[path].startsWith('\ufeff') ? 'utf8-bom' : 'utf8', kind: 'module', path,
     })),
-    probes: [], profile: 'ts5.9.3-strict-es2022-esnext-bundler', roots, runtime: [], symlinks: 'reject', tools,
+    probes, profile: 'ts5.9.3-strict-es2022-esnext-bundler', roots, runtime: [], symlinks: 'reject', tools,
   };
   const bytes = JSON.stringify(payload);
   const digest = hash(bytes);
-  const producer = hash('W06 test');
   return Buffer.from(JSON.stringify({
     dependencies: [tools.adapter, tools.compiler, tools.host, ...tools.libraries.map(l => l.digest)],
     digest, family: 'ProjectSnapshot', length: String(bytes.length), major: '1', minor: '0',
