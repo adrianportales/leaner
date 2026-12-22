@@ -6,6 +6,8 @@
 use super::{CERT, HEAP, MAX_LITERAL_DIGITS, emit, operator};
 use crate::names::safe_name;
 
+mod branches;
+
 // Bounds on source certificates control kernel reduction and generated
 // term sizes. They impose no magnitude restriction on a BigInt input.
 const MAX_BYTES: usize = 1024;
@@ -69,7 +71,15 @@ fn lex(source: &str) -> Option<Vec<Token<'_>>> {
                 }
             }
             b'+' | b'-' if bytes.get(at) == Some(&c) => return None,
-            b'(' | b')' | b'{' | b'}' | b',' | b';' | b'=' | b'+' | b'-' | b'*' => {}
+            b'=' | b'!' | b'<' | b'>' if bytes.get(at) == Some(&b'=') => {
+                at += 1;
+                if matches!(c, b'=' | b'!') && bytes.get(at) == Some(&b'=') {
+                    at += 1;
+                }
+            }
+            b'&' | b'|' if bytes.get(at) == Some(&c) => at += 1,
+            b'(' | b')' | b'{' | b'}' | b',' | b';' | b'=' | b'+' | b'-' | b'*' | b'!' | b'?'
+            | b':' | b'<' | b'>' => {}
             _ => return None,
         }
         tokens.push(Token {
@@ -310,9 +320,65 @@ impl<'a> Reader<'a> {
     }
 }
 
+// Both profiles prove the same exact-arity entry and use positional
+// binders. An export called rfl shadows Lean's root equality proof.
+struct Signature {
+    name: String,
+    binders: String,
+    values: String,
+    call: String,
+    refl: &'static str,
+}
+
+impl Signature {
+    fn new(name: &str, arity: usize) -> Self {
+        let name = safe_name(name);
+        let inputs = (0..arity).map(|i| format!("ts_v{i}")).collect::<Vec<_>>();
+        let binders = if arity == 0 {
+            String::new()
+        } else {
+            format!("({} : Int) ", inputs.join(" "))
+        };
+        let args = inputs
+            .iter()
+            .map(|s| format!(".bigint {s}"))
+            .collect::<Vec<_>>();
+        let call = format!("(«{name}» [{}])", args.join(", "));
+        let refl = if name == "rfl" { "_root_.rfl" } else { "rfl" };
+        Self {
+            name,
+            binders,
+            values: inputs.join(", "),
+            call,
+            refl,
+        }
+    }
+
+    fn certificate(&self, source: &str, profile: &str, shape: &str, result: &str) -> String {
+        let proof = format!(
+            "{profile}.certify (fuel := 512) (by heap_refl) (by heap_refl) {} (by
+    intro input
+    heap_refl)",
+            self.refl
+        );
+        emit(
+            source,
+            &self.name,
+            &format!("{profile}.Correct"),
+            shape,
+            &proof,
+            result,
+        )
+    }
+}
+
 pub(super) fn propose(source: &str) -> Option<String> {
+    let tokens = lex(source)?;
+    // A standalone !x belongs to the exact Boolean profiles. Require
+    // an actual comparison or branch for the new BigInt selector.
+    let branching = tokens.iter().any(|t| branches::trigger(t.raw));
     let mut r = Reader {
-        tokens: lex(source)?.into_iter(),
+        tokens: tokens.into_iter(),
         bindings: Vec::new(),
         nodes: 0,
         type_error: false,
@@ -328,6 +394,9 @@ pub(super) fn propose(source: &str) -> Option<String> {
         .map(|s| format!("\"{s}\""))
         .collect::<Vec<_>>();
     r.require("{")?;
+    if branching {
+        return branches::propose(r, source, start, name, &params);
+    }
     let (locals, values) = r.locals()?;
     let (how, relation, method) = match r.tokens.next()?.raw {
         "return" => ("normal", "Returns", "returns"),
@@ -349,18 +418,14 @@ pub(super) fn propose(source: &str) -> Option<String> {
         params.join(", "),
         e.syntax
     );
-    let lean_name = safe_name(name);
-    let inputs = (0..arity).map(|i| format!("ts_v{i}")).collect::<Vec<_>>();
-    let binders = if arity == 0 {
-        String::new()
-    } else {
-        format!("({} : Int) ", inputs.join(" "))
-    };
-    let args = inputs
-        .iter()
-        .map(|s| format!(".bigint {s}"))
-        .collect::<Vec<_>>();
-    let call = format!("(«{lean_name}» [{}])", args.join(", "));
+    let signature = Signature::new(name, arity);
+    let Signature {
+        name,
+        binders,
+        values: inputs,
+        call,
+        refl,
+    } = &signature;
     let (method, goal) = if r.type_error {
         // Every operand is a BigInt. Even in a local initializer, unary
         // plus raises TypeError before a subsequent return or throw.
@@ -380,19 +445,9 @@ pub(super) fn propose(source: &str) -> Option<String> {
         )
     };
     let result = format!(
-        "{binders}:\n    {goal} :=\n  {lean_name}_correct.{method} [{}] rfl (by heap_refl)",
-        inputs.join(", ")
+        "{binders}:\n    {goal} :=\n  {name}_correct.{method} [{inputs}] {refl} (by heap_refl)"
     );
-    Some(emit(
-        source,
-        &lean_name,
-        "Arithmetic.Correct",
-        &shape,
-        "Arithmetic.certify (fuel := 512) (by heap_refl) (by heap_refl) rfl (by
-    intro input
-    heap_refl)",
-        &result,
-    ))
+    Some(signature.certificate(source, "Arithmetic", &shape, &result))
 }
 
 #[cfg(test)]

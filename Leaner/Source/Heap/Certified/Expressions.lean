@@ -39,12 +39,15 @@ structure Formula where
   length : Nat
   deriving DecidableEq, Repr
 
-private inductive Kind where
+/-- Token vocabulary shared by the straight-line and branching grammars.
+Long operators are maximal tokens, never assembled across trivia. -/
+inductive Kind where
   | word (s : String)
   | number (n : Nat)
   | punct (c : Char)
+  | op (symbol : String)
 
-private structure Token where
+structure Token where
   kind : Kind
   offset : Nat
   newline : Bool
@@ -60,7 +63,7 @@ private def part (c : Char) : Bool := first c || c.isDigit
 
 /-- All words passed to this check are maximal IdentifierName tokens.
 The strict module restrictions apply also to the exported function. -/
-private def permitted (name : String) : Bool :=
+def permitted (name : String) : Bool :=
   !["arguments", "await", "break", "case", "catch", "class", "const", "continue",
     "debugger", "default", "delete", "do", "else", "enum", "eval", "export", "extends",
     "false", "finally", "for", "function", "if", "implements", "import", "in",
@@ -101,7 +104,7 @@ private def numeral : List Char → Option Nat
 /-- Preserve line terminators, including those inside block comments,
 for the restricted return and throw productions. Consume the longest
 word or literal and reject the distinct update operators ++ and --. -/
-private def lex : Nat → List Char → Nat → Bool → Option (List Token)
+def lex : Nat → List Char → Nat → Bool → Option (List Token)
   | _, [], _, _ => some []
   | 0, _ :: _, _, _ => none
   | fuel + 1, '/' :: '/' :: rest, pos, newline =>
@@ -122,7 +125,17 @@ private def lex : Nat → List Char → Nat → Bool → Option (List Token)
         let (word, tail) := rest.span part
         let value ← numeral (c :: word)
         return (Kind.number value, word.length + 1, tail)
-      guard (['(', ')', '{', '}', ',', ';', '=', '+', '-', '*'].contains c)
+      match c, rest with
+      | '=', '=' :: '=' :: tail => return (.op "===", 3, tail)
+      | '!', '=' :: '=' :: tail => return (.op "!==", 3, tail)
+      | '=', '=' :: tail => return (.op "==", 2, tail)
+      | '!', '=' :: tail => return (.op "!=", 2, tail)
+      | '<', '=' :: tail => return (.op "<=", 2, tail)
+      | '>', '=' :: tail => return (.op ">=", 2, tail)
+      | '&', '&' :: tail => return (.op "&&", 2, tail)
+      | '|', '|' :: tail => return (.op "||", 2, tail)
+      | _, _ => pure ()
+      guard (['(', ')', '{', '}', ',', ';', '=', '+', '-', '*', '!', '<', '>', '?', ':'].contains c)
       guard ((c != '+' && c != '-') || rest.head? != some c)
       return (Kind.punct c, 1, rest))
     return ⟨kind, pos, newline⟩ :: (← lex fuel tail (pos + width) false)
@@ -172,7 +185,7 @@ end
 private def readExpr (names : List String) (ts : List Token) : Option (Expr × List Token) :=
   expression names (ts.length * 2 + 2) 0 ts
 
-private def params : Nat → List String → List Token → Option (List String × List Token)
+def params : Nat → List String → List Token → Option (List String × List Token)
   | _, acc, ⟨.punct ')', _, _⟩ :: rest => some (acc.reverse, rest)
   | fuel + 1, acc, ⟨.word name, _, _⟩ :: rest => do
     guard (permitted name && !acc.contains name)
