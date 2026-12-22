@@ -136,29 +136,32 @@ impl HelperPackage {
         })
     }
 
-    /// Only emitted static requests select this profile. Record each
-    /// possible intervening scope once, including nested output directories.
+    /// Only emitted static requests select this profile. Every reachable
+    /// project module needs the root's ES module scope, even a leaf that
+    /// imports nothing. Only actual helper importers search for tslib.
     pub(super) fn requested_by<'a>(
         mut self,
+        modules: impl Iterator<Item = &'a str>,
         requests: impl Iterator<Item = (&'a str, &'a str)>,
     ) -> Option<Self> {
-        let mut requested = false;
-        for (importer, specifier) in requests {
-            if specifier != "tslib" {
-                continue;
+        let mut importers = requests
+            .filter_map(|(path, spec)| (spec == "tslib").then_some(path))
+            .peekable();
+        importers.peek()?;
+        let scopes = modules.map(|path| (path, "package.json"));
+        let searches = importers.map(|path| (path, "node_modules/tslib"));
+        for (mut path, name) in scopes.chain(searches) {
+            if path == self.target {
+                continue; // The helper has its own captured scope and exports.
             }
-            requested = true;
-            if importer == self.target {
-                continue; // A self-reference resolves through the same exports table.
-            }
-            let mut path = importer;
             while let Some((dir, _)) = path.rsplit_once('/') {
-                self.absent.insert(format!("{dir}/package.json"));
-                self.absent.insert(format!("{dir}/node_modules/tslib"));
+                if !self.absent.insert(format!("{dir}/{name}")) {
+                    break; // All parents for this kind of lookup are recorded.
+                }
                 path = dir;
             }
         }
-        requested.then_some(self)
+        Some(self)
     }
 
     pub(super) fn mapping(&self) -> ImportMapping<'_> {
@@ -213,10 +216,23 @@ mod tests {
             absent: BTreeSet::new(),
         };
         let unused = ("dist/other/app.js", "./dep.js");
-        assert!(package.clone().requested_by([unused].into_iter()).is_none());
+        let modules = [
+            "dist/main.js",
+            "dist/lib/app.js",
+            "dist/other/app.js",
+            "dist/other/inner/leaf.js",
+            "node_modules/tslib/runtime.js",
+        ];
+        assert!(
+            package
+                .clone()
+                .requested_by(modules.into_iter(), [unused].into_iter())
+                .is_none()
+        );
         let nested = ("dist/lib/app.js", "tslib");
         let bound = package
             .requested_by(
+                modules.into_iter(),
                 [
                     nested,
                     unused,
@@ -233,6 +249,8 @@ mod tests {
                 "dist/lib/node_modules/tslib",
                 "dist/lib/package.json",
                 "dist/node_modules/tslib",
+                "dist/other/inner/package.json",
+                "dist/other/package.json",
                 "dist/package.json",
             ]
         );
