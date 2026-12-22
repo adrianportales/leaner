@@ -57,6 +57,11 @@ impl ProjectBuild {
             pkg.requested_by(
                 translation
                     .executable
+                    .modules
+                    .iter()
+                    .map(|m| m.path.as_str()),
+                translation
+                    .executable
                     .requests
                     .iter()
                     .map(|r| (r.importer.as_str(), r.specifier.as_str())),

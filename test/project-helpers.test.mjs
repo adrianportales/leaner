@@ -71,11 +71,39 @@ test('user-written bare imports and undeclared helper lookups remain outside the
 
 // Run only these fixed, local fixtures. The helper bodies exercise loading
 // and module initialization. They do not model the published tslib package.
-test('changing just the captured helper changes initialization in Node and the linked Lean heap', t => {
+function helperDirectory(t) {
   const root = mkdtempSync(join(tmpdir(), 'leaner-helpers-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const name of ['dist', 'node_modules/tslib', 'out']) mkdirSync(join(root, name), { recursive: true });
   const write = (path, content) => writeFileSync(join(root, path), content);
+
+  function project(operation, args = [], expected = 0) {
+    const flags = operation === 'inventory' ? [] : ['--heap', '-o', 'out'];
+    const result = spawnSync(cli, ['--json', '--project', operation, 'project.json', ...flags, ...args], {
+      cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stderr || result.stdout.slice(0, 1000));
+    if (result.stderr) assert.equal(result.stdout, '');
+    return JSON.parse(result.stderr || result.stdout);
+  }
+
+  function observeNode(observed) {
+    const node = spawnSync(process.execPath, ['--input-type=module', '-e',
+      'try { const mod = await import("./dist/main.js"); console.log("return", String(mod.mark())) }' +
+      ' catch (e) { if (e instanceof SyntaxError) console.log("SyntaxError");' +
+      ' else if (typeof e === "bigint") console.log("throw", String(e)); else throw e; }'],
+    { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    assert.ifError(node.error);
+    assert.equal(node.status, 0, node.stderr);
+    assert.equal(node.stdout.trim(), observed);
+  }
+
+  return { root, write, project, observeNode };
+}
+
+test('changing just the captured helper changes initialization in Node and the linked Lean heap', t => {
+  const { root, write, project, observeNode } = helperDirectory(t);
   const item = fixture(decorated + '\nexport function mark() { return 7n; }\n');
   const runtime = 'node_modules/tslib/runtime.js';
   const legacy = 'node_modules/tslib/legacy.cjs';
@@ -92,27 +120,6 @@ test('changing just the captured helper changes initialization in Node and the l
   assert.deepEqual(disk.diagnostics, []);
   const emitted = Buffer.from(disk.outputs.find(o => o.path === 'dist/main.js').bytes, 'hex');
   write('dist/main.js', emitted);
-
-  function project(operation, args = [], expected = 0) {
-    const flags = operation === 'inventory' ? [] : ['--heap', '-o', 'out'];
-    const result = spawnSync(cli, ['--json', '--project', operation, 'project.json', ...flags, ...args], {
-      cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true,
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, expected, result.stderr || result.stdout.slice(0, 1000));
-    if (result.stderr) assert.equal(result.stdout, '');
-    return JSON.parse(result.stderr || result.stdout);
-  }
-
-  function observeNode(observed) {
-    const node = spawnSync(process.execPath, ['--input-type=module', '-e',
-      'try { const mod = await import("./dist/main.js"); console.log("return", String(mod.mark())) }' +
-      ' catch (e) { if (typeof e !== "bigint") throw e; console.log("throw", String(e)) }'],
-    { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
-    assert.ifError(node.error);
-    assert.equal(node.status, 0, node.stderr);
-    assert.equal(node.stdout.trim(), observed);
-  }
 
   const blocked = project('inventory', [], 1);
   assert.equal(blocked.status, 'blocked');
@@ -176,4 +183,46 @@ test('changing just the captured helper changes initialization in Node and the l
   write(legacy, 'throw new Error("inactive condition");');
   assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
   assert.deepEqual(readFileSync(path), bytes);
+});
+
+test('a nested package can change the module format of a leaf with no helper import', t => {
+  const { root, write, project, observeNode } = helperDirectory(t);
+  const item = fixture(decorated + '\nexport { mark } from "./nested/leaf.js";\n');
+  item.files['nested/leaf.ts'] = 'export function mark() { return 7n; }\n';
+  item.edges.push({ from: 'main.ts', specifier: './nested/leaf.js', to: 'nested/leaf.ts' });
+  item.probes = ['nested/node_modules', 'nested/package.json'].map(path => ({ path, state: 'missing' }));
+  const { facts, bundle } = run(item);
+  assert.deepEqual(facts.diagnostics, []);
+  assert.deepEqual(bundle.blockers, []);
+  const runtime = 'node_modules/tslib/runtime.js';
+  item.files[runtime] = 'export function __esDecorate() {} export function __runInitializers() { return 0; }';
+  mkdirSync(join(root, 'nested'));
+  mkdirSync(join(root, 'dist/nested'));
+  for (const [path, bytes] of Object.entries(item.files)) write(path, bytes);
+  for (const output of bundle.outputs.filter(o => o.path.endsWith('.js'))) {
+    write(output.path, Buffer.from(output.bytes, 'hex'));
+  }
+  write('project.json', JSON.stringify({
+    schema: 'LeanerProject/1.0', entry: 'main.ts', mode: item.mode, roots: item.roots, edges: item.edges,
+    files: Object.keys(item.files).map(path => ({ path, kind: item.kinds[path] ?? 'module' })),
+    probes: item.probes.map(({ path }) => ({ path, kind: 'package' })),
+  }));
+
+  const { digest } = project('translate');
+  const check = ['--expect', digest, '--deployed', '.'];
+  // A helper search never starts at this leaf. Only its package scope matters.
+  mkdirSync(join(root, 'dist/nested/node_modules/tslib'), { recursive: true });
+  observeNode('return 7');
+  assert.equal(project('freshness', check).deployment, 'matched');
+  write('dist/nested/package.json', '{"type":"commonjs"}');
+  observeNode('SyntaxError');
+  assert.equal(project('freshness', ['--expect', digest]).status, 'fresh');
+  assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
+  rmSync(join(root, 'dist/nested/package.json'));
+  observeNode('return 7');
+  assert.equal(project('freshness', check).deployment, 'matched');
+  const bytes = readFileSync(join(root, 'out', digest + '.json'));
+  assert.equal(hash(bytes), digest);
+  assert.deepEqual(JSON.parse(bytes).payload.loadPlan.payload.policy.helper.absent,
+    ['dist/nested/package.json', 'dist/node_modules/tslib', 'dist/package.json']);
 });

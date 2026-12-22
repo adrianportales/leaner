@@ -286,12 +286,15 @@ exports. The manifest records the root file's SHA-256 as
 
 With `--deployed`, provide both package files and the executable files
 at the recorded paths. The paths in `policy.helper.absent` must stay absent.
-For an import from `dist/main.js`, neither `dist/package.json` nor
-`dist/node_modules/tslib` may exist. For an import from
-`dist/lib/util.js`, the same rule also applies under `dist/lib/`.
-A nearer package or a package self-reference can redirect a load while
-leaving the original JavaScript unchanged. The check rejects even an
-empty package directory. It never opens the intervening package's code.
+For a helper import from `dist/main.js`, neither `dist/package.json` nor
+`dist/node_modules/tslib` may exist. Both can redirect a load while
+leaving the original JavaScript unchanged. If the entry also imports
+`dist/lib/util.js`, the check excludes `dist/lib/package.json` even when
+the latter module has no imports. A nested scope could otherwise switch
+that file to CommonJS. Only a helper import from inside `dist/lib/`
+requires `dist/lib/node_modules/tslib` to be absent. The check rejects
+even an empty package directory at a required absence. It never opens
+the intervening package's code.
 If no reachable code requests the helper, these deployment requirements
 do not apply. Source freshness still covers the captured inputs.
 

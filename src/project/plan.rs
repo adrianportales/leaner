@@ -196,6 +196,7 @@ pub(super) fn inventory_with_parser(
     }
     plan.helper = helper.cloned().and_then(|pkg| {
         pkg.requested_by(
+            plan.modules.iter().map(|m| m.path.as_str()),
             plan.requests
                 .iter()
                 .filter(|r| r.kind != LoadKind::Dynamic)
