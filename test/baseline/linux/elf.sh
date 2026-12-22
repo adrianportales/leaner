@@ -21,7 +21,7 @@ mkdir trial
 cd trial
 for source in src-a src-b; do
   mkdir "$source"
-  cp -R "$root"/src "$root"/Leaner "$root"/Cargo.lock "$root"/Cargo.toml "$source"
+  cp -R "$root"/src "$root"/Leaner "$root"/Cargo.lock "$root"/Cargo.toml "$root"/lean-toolchain "$source"
 done
 for run in aa aa2 ab ba; do
   case "$run" in
@@ -56,22 +56,63 @@ for run in aa aa2 ab ba; do
   done
 done
 
+# The release linker can number LLVM symbols differently on relocation.
+# Check their names, addresses, sizes, bindings and visibility before
+# comparing copies without the static symbol and string tables. Keep the
+# original files intact for all identity and publication checks.
+for run in aa ba; do
+  readelf -Ws "$run/release" > "$run/symbols"
+  readelf -p .strtab "$run/release" > "$run/names"
+  sed -E -e 's/^ *[0-9]+: +//' -e 's/\.llvm\.[0-9]+$/.llvm.N/' "$run/symbols" > "$run/records"
+  sort "$run/records" > "$run/symbols.sorted"
+  sed -E -e 's/^ *\[ *[0-9a-f]+\] +//' -e 's/\.llvm\.[0-9]+$/.llvm.N/' "$run/names" > "$run/records"
+  sort "$run/records" > "$run/names.sorted"
+  objcopy --strip-all "$run/release" "$run/release-image"
+done
+cmp aa/symbols.sorted ba/symbols.sorted
+cmp aa/names.sorted ba/names.sorted
+sha256sum aa/symbols.sorted aa/names.sorted
+
 for profile in debug release; do
   cmp "aa/$profile" "aa2/$profile"
   cmp "aa/$profile" "ab/$profile"
   echo "$profile source move, zero-based offsets"
-  readelf -SW "aa/$profile" > sections
-  readelf -SW "ba/$profile" > moved
+  sample=$profile
+  if [ "$profile" = release ]; then sample=release-image; fi
+  readelf -SW "aa/$sample" > sections
+  readelf -SW "ba/$sample" > moved
   cmp sections moved
   code=0
-  cmp -l "aa/$profile" "ba/$profile" > changes || code=$?
+  cmp -l "aa/$sample" "ba/$sample" > changes || code=$?
   test "$code" = 1
   # cmp uses one-based decimal positions. readelf gives hexadecimal file offsets.
-  awk '
-    NR == FNR {
+  # Every changed read-only byte must be the final a -> b in a full
+  # source path. The linker may retain multiple copies, including spans
+  # in source locations and default package lookup paths.
+  grep -aobF "$PWD/src-a" "aa/$sample" > paths
+  awk -v source="$PWD/src-a" '
+    # Numeric conversion of "0x..." varies between awk versions.
+    function hex(text,    i, n, digit) {
+      for (i = 1; i <= length(text); i++) {
+        digit = index("0123456789abcdef", tolower(substr(text, i, 1)))
+        if (!digit) exit 1
+        n = 16 * n + digit - 1
+      }
+      return n
+    }
+    FILENAME == ARGV[1] {
       if (sub(/^ *\[ *[0-9]+\] +/, "") && $2 != "NOBITS" && $1 ~ /^\./) {
-        start[$1] = ("0x" $4) + 0
-        end[$1] = start[$1] + ("0x" $5)
+        start[$1] = hex($4)
+        end[$1] = start[$1] + hex($5)
+      }
+      next
+    }
+    FILENAME == ARGV[2] {
+      begin = $1 + 0
+      offset = begin + length(source) - 1
+      if (begin >= start[".rodata"] && offset < end[".rodata"]) {
+        required[offset] = 1
+        paths++
       }
       next
     }
@@ -80,7 +121,7 @@ for profile in debug release; do
       for (s in start) {
         if (offset >= start[s] && offset < end[s]) {
           if (!count[s]++) printf "%s first difference 0x%x\n", s, offset
-          if (s == ".rodata" && ($2 != "141" || $3 != "142")) exit 1
+          if (s == ".rodata" && (!(offset in required) || $2 != "141" || $3 != "142")) exit 1
           next
         }
       }
@@ -91,10 +132,10 @@ for profile in debug release; do
         print s, count[s]
         if (s != ".rodata" && s != ".note.gnu.build-id" && s !~ /^\.debug_(info|str)$/) exit 1
       }
-      if (count[".rodata"] != 1) exit 1
+      if (!paths || count[".rodata"] != paths) exit 1
     }
-  ' sections changes
-  grep -aobF "$PWD/src-a" "aa/$profile"
+  ' sections paths changes
+  cat paths
 done
 
 # Diagnose DWARF separately. Never modify either executable or its raw digest.
@@ -111,3 +152,6 @@ done
 cmp aa/sorted ba/sorted
 cmp aa/info ba/info
 sha256sum aa/sorted aa/info
+
+# The producer changes on relocation. The checked program and load plan must match.
+node "$root/test/baseline/linux/project.mjs"

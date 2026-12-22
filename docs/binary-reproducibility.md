@@ -54,7 +54,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 foreach ($src in 'src-a', 'src-b') {
   $dir = New-Item -ItemType Directory -Path "target\$src"
-  Copy-Item -Path src,Leaner,Cargo.lock,Cargo.toml -Destination $dir -Recurse
+  Copy-Item -Path src,Leaner,Cargo.lock,Cargo.toml,lean-toolchain -Destination $dir -Recurse
 }
 $runs = 'aa', 'ac', 'bb', 'ad', 'ae', 'bf'
 foreach ($id in $runs) {

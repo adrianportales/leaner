@@ -579,9 +579,10 @@ request framing, 16 MiB per response document, 4 MiB of total raw writes,
 ```sh
 cargo test --locked --lib project::
 cargo test --locked --test project_emit --test project_manifest --test project_cli
+cargo test --locked --test deployment --test project_helpers --test project_certificate
 cargo build --locked
 node test/build-runtime.mjs
-LEANER_REQUIRE_LEAN=1 node --test test/project-*.test.mjs test/typescript-baselines.test.mjs
+LEANER_REQUIRE_LEAN=1 node --test test/project-*.test.mjs test/typescript-baselines.test.mjs test/typescript-controls.test.mjs
 ```
 
 The [disk reference](../test/project/reference.mjs) uses fresh temporary
@@ -595,6 +596,17 @@ is an independent, static inspection of cached fixtures. A separate
 matches the reconstructed references with the pinned compiler, then
 compares five strict W06 captures against an independent CompilerHost.
 The upstream runner has not been qualified or executed.
+
+The [freshness tests](../test/project-freshness.test.mjs) follow both
+an inlined enum and a function reached through a re-export.
+In the latter project a change to the leaf function alters just one
+of 12 compiler writes. Checking the old digest detects the source edit.
+Checking the new digest with `--deployed` detects a stale copy of the
+leaf even when the entry and all declarations still match. An erased
+type assertion changes only the two maps. It requires new source
+evidence while preserving the original load graph and Lean code.
+After a failed build and rollback, a fresh directory must produce the
+same manifest bytes as the restored project.
 
 The [manifest replay](../test/project-manifest.test.mjs) checks the
 [example](../examples/project/project.json) on both translation targets.
