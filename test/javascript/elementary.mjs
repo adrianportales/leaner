@@ -1,8 +1,8 @@
 // Deterministic differential check against Node 22.16.0. Run in Bash at the repository root.
 // mkdir -p target
-// lake build Leaner.Source.Elementary
+// lake build Lemma.Source.Elementary
 // lake env lean -c target/elementary.c test/javascript/elementary.lean
-// ir=.lake/build/ir/Leaner
+// ir=.lake/build/ir/Lemma
 // leanc -O1 -o target/elementary "$ir"/Runtime/{Binary64,Arithmetic,Bitwise,Number}.c "$ir"/Source/{Power,Elementary}.c target/elementary.c
 // node test/javascript/elementary.mjs --inputs >target/elementary.in
 // target/elementary <target/elementary.in >target/elementary.out

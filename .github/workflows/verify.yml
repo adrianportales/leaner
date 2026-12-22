@@ -1,19 +1,11 @@
-name: Verify translations and proofs
+name: lemma runtime
 on: [push, pull_request]
-
 permissions:
   contents: read
-
 jobs:
-  verify:
+  test262:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        worker: [first, second]
-    env:
-      LEANER_REQUIRE_LEAN: '1'
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,37 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
       - uses: leanprover/lean-action@v1
-      - run: npm ci --ignore-scripts
-      - run: npm run baseline
-      - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: baseline-${{ matrix.worker }}
-          path: target/baseline/*.json
-          if-no-files-found: error
-      - if: matrix.worker == 'first'
-        run: npm run verify
-
-  compare:
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: baseline-*
-          path: reports
-      - run: npm run baseline:compare -- reports/baseline-first/*.json reports/baseline-second/*.json
+          auto-config: false
+          build: false
+      - run: make test

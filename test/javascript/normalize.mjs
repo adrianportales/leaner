@@ -1,8 +1,8 @@
 // Optional exhaustive check with Node 22.16.0. Run in Bash from the repository root.
 // mkdir -p target
-// lake build Leaner.Source.Normalize
+// lake build Lemma.Source.Normalize
 // lake env lean -c target/normalize.c test/javascript/normalize.lean
-// ir=.lake/build/ir/Leaner
+// ir=.lake/build/ir/Lemma
 // leanc -O1 -o target/normalize "$ir"/Runtime/{Binary64,Arithmetic,Bitwise,Number}.c "$ir"/Source/{Value,Normalize}.c target/normalize.c
 // node test/javascript/normalize.mjs --inputs [NormalizationTest.txt] >target/normalize.in
 // target/normalize <target/normalize.in >target/normalize.bin

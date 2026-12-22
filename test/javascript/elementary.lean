@@ -1,6 +1,6 @@
-import Leaner.Source.Elementary
+import Lemma.Source.Elementary
 
-open JS.Number Leaner.Source.Elementary
+open JS.Number Lemma.Source.Elementary
 
 -- Extreme inputs, near-zero cancellation and range reduction.
 example : log2 (ofBits 1) = ofInt (-1074) := by decide +kernel

@@ -1,6 +1,0 @@
-{
-  "schema": "LeanerProject/1.0",
-  "entry": "unary.ts",
-  "roots": ["unary.ts"],
-  "files": [{ "path": "unary.ts", "kind": "module" }]
-}

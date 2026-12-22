@@ -13,7 +13,7 @@ const lean = process.env.LEAN || 'lean';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 test('generate and independently replay the exact hello.js claim', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'leaner-proof-'));
+  const dir = mkdtempSync(join(tmpdir(), 'lemma-proof-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const env = { ...process.env, LEAN_PATH: [dir, join(root, '.lake/build/lib/lean')].join(delimiter) };
   function check(args, status = 0) {
@@ -45,11 +45,11 @@ test('generate and independently replay the exact hello.js claim', t => {
   build(generated);
   const log = review();
   assert.match(log, /Checked HelloProof\.result/);
-  assert.match(log, /Checked Leaner\.Script\.Executes\.exact_trace/);
-  assert.match(log, /Checked Leaner\.Script\.executes_iff/);
-  assert.match(log, /Checked Leaner\.Script\.Expr\.steps_eq/);
-  assert.match(log, /Checked Leaner\.Script\.enough_steps/);
-  assert.match(log, /Checked Leaner\.Script\.parsed_trace/);
+  assert.match(log, /Checked Lemma\.Script\.Executes\.exact_trace/);
+  assert.match(log, /Checked Lemma\.Script\.executes_iff/);
+  assert.match(log, /Checked Lemma\.Script\.Expr\.steps_eq/);
+  assert.match(log, /Checked Lemma\.Script\.enough_steps/);
+  assert.match(log, /Checked Lemma\.Script\.parsed_trace/);
   t.diagnostic('Declaration SHA-256 ' + hash(generated));
   for (const line of log.trim().split(/\r?\n/)) t.diagnostic(line);
 
@@ -74,8 +74,8 @@ test('generate and independently replay the exact hello.js claim', t => {
   assert.match(review(1), /Unexpected statement/);
   build(generated.replace('fuel := defaultFuel', 'fuel := 11'));
   assert.match(review(1), /Unexpected proof/);
-  build('import Leaner.Script.Proofs\n');
+  build('import Lemma.Script.Proofs\n');
   assert.match(review(1), /Missing theorem HelloProof.result/);
-  build('import Leaner.Script.Proofs\ntheorem HelloProof.result : True := trivial\n');
+  build('import Lemma.Script.Proofs\ntheorem HelloProof.result : True := trivial\n');
   assert.match(review(1), /Unexpected statement/);
 });

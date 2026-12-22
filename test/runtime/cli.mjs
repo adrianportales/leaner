@@ -15,9 +15,9 @@ test('the script fixture has the reviewed UTF-8 bytes including one LF', () => {
 });
 
 test('the standalone executable reads scripts with an empty environment', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'leaner-runtime-'));
+  const dir = mkdtempSync(join(tmpdir(), 'lemma-runtime-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const name = process.platform === 'win32' ? 'leaner.exe' : 'leaner';
+  const name = process.platform === 'win32' ? 'lemma.exe' : 'lemma';
   const bin = join(dir, name);
   copyFileSync(join(root, '.lake/build/bin', name), bin);
 
@@ -37,6 +37,12 @@ test('the standalone executable reads scripts with an empty environment', t => {
   }
 
   script(hello, '7\n');
+  script('#!lemma\n/* intro */ console.log(1 /* + 8 */ + 2); // tail', '3\n');
+  for (const end of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
+    script('#!lemma' + end + 'console.log(4);// ignored' + end + 'console.log(5);', '4\n5\n');
+    script('// comment' + end + '#!', '', 1, /^hello\.js:2:1: syntax error/);
+  }
+  script('console.log(3); /*', '', 1, /unterminated block comment/);
   script('console.log((1 + 2) * 3);', '9\n');
   script('console.log(3 * 4);\nconsole.log(5 + 6);\n', '12\n11\n');
   script(' console\t. log (0);\r\nconsole.log(17*2+3*4);', '0\n46\n');
@@ -73,5 +79,5 @@ test('the standalone executable reads scripts with an empty environment', t => {
     script(source, expected);
   }
   run(['run', 'missing.js'], 66, '', /^missing\.js: /);
-  run([], 64, '', 'usage: leaner run FILE\n');
+  run([], 64, '', 'usage: lemma run FILE\n');
 });

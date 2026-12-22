@@ -1,10 +1,11 @@
-import Leaner.Script.Eval
+import Lemma.Script.Eval
 
 /- Standalone file host. Keep parsing, execution and observation pure. -/
-open Leaner.Script
+open Lemma.Script
 
 private def position : List UInt8 → Nat → Nat → Nat × Nat
   | [], line, col => (line, col)
+  | 226 :: 128 :: 168 :: cs, line, _ | 226 :: 128 :: 169 :: cs, line, _ => position cs (line + 1) 1
   | 13 :: 10 :: cs, line, _ => position cs (line + 1) 1
   | 13 :: cs, line, _ | 10 :: cs, line, _ => position cs (line + 1) 1
   | _ :: cs, line, col => position cs line (col + 1)
@@ -57,5 +58,5 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"{path}: {e}"
       return (66 : UInt32)
   | _ =>
-    IO.eprintln "usage: leaner run FILE"
+    IO.eprintln "usage: lemma run FILE"
     return 64

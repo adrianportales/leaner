@@ -4,7 +4,7 @@ import Lean.Util.CollectAxioms
 import Lean.Util.NumObjs
 
 namespace Review
-open Lean Leaner.Script
+open Lean Lemma.Script
 
 -- An independent statement template. Compare kernel expressions before
 -- reducing any script evaluation. Even an extra trailing LF matters.
@@ -25,14 +25,14 @@ run_cmd do
       thm.value.getAppArgs[3]!.isConstOf ``defaultFuel do
     throwError "Unexpected proof of HelloProof.result"
   for (name, required) in [
-      (thm.name, [``run_sound, ``evaluate_sound, ``Leaner.Source.Machine.run_sound,
-        ``Leaner.Script.parse, ``tokenize, ``Leaner.Script.step, ``defaultFuel,
+      (thm.name, [``run_sound, ``evaluate_sound, ``Lemma.Source.Machine.run_sound,
+        ``Lemma.Script.parse, ``tokenize, ``Lemma.Script.step, ``defaultFuel,
         ``JS.Number.add, ``JS.Number.mul]),
-      (``Leaner.Script.Expr.steps_eq, [``Leaner.Script.Expr.steps]),
-      (``enough_steps, [``program_run, ``Leaner.Script.Expr.run]),
+      (``Lemma.Script.Expr.steps_eq, [``Lemma.Script.Expr.steps]),
+      (``enough_steps, [``program_run, ``Lemma.Script.Expr.run]),
       (``parsed_trace, [``program_run, ``Executes.exact_trace]),
-      (``Executes.exact_trace, [``Leaner.Source.Machine.Executes.unique]),
-      (``executes_iff, [``run_sound, ``Executes.replay, ``Leaner.Source.Machine.Executes.replay])] do
+      (``Executes.exact_trace, [``Lemma.Source.Machine.Executes.unique]),
+      (``executes_iff, [``run_sound, ``Executes.replay, ``Lemma.Source.Machine.Executes.replay])] do
     let some (.thmInfo root) := env.checked.get.find? name
       | throwError "Missing theorem {name}"
     let deps := ((CollectAxioms.collect name).run env).run {} |>.2

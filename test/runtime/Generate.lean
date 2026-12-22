@@ -1,8 +1,8 @@
-import Leaner.Script.Syntax
+import Lemma.Script.Syntax
 
 /- Emit data as numeric literals only. The expectation is supplied by
 the caller. This tool has no dependency on the parser or evaluator. -/
-open Leaner.Script
+open Lemma.Script
 
 def main (args : List String) : IO UInt32 := do
   let [source, expected] := args | do
@@ -19,7 +19,7 @@ def main (args : List String) : IO UInt32 := do
   if line != toString n ++ "\n" || n ≥ 2^53 then
     IO.eprintln "expected one safe integer followed by LF"
     return 1
-  IO.println "import Leaner.Script.Proofs\n\nopen Leaner.Script\n"
+  IO.println "import Lemma.Script.Proofs\n\nopen Lemma.Script\n"
   IO.println "theorem HelloProof.result :"
   IO.println s!"    Executes {bytes.data.toList.map UInt8.toNat} .console [.log (.ofNat {n})] :="
   IO.println "  run_sound (fuel := defaultFuel) (by decide +kernel)"

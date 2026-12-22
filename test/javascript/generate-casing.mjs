@@ -114,7 +114,7 @@ function generate(name, table) {
     index.join(',\n') + '\n  ], #[\n' + blocks.join(',\n') + '\n  ]⟩';
 }
 
-const file = new URL('../../Leaner/Source/Casing.lean', import.meta.url);
+const file = new URL('../../Lemma/Source/Casing.lean', import.meta.url);
 const original = readFileSync(file, 'utf8');
 const begin = '-- BEGIN generated Unicode 16.0.0 tables\n';
 const end = '\n-- END generated tables';

@@ -1,6 +1,6 @@
-import Leaner.Script.Proofs
+import Lemma.Script.Proofs
 
-open Leaner.Script
+open Lemma.Script
 private def program := "console.log(1 + 2 * 3);\n".toUTF8.data.toList
 
 example : (run program .console 10).toOption = some ⟨[], .exhausted⟩ := by decide +kernel

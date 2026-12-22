@@ -3,7 +3,7 @@ node_modules/
 .tools/
 .worktrees/
 
-# Cargo, TypeScript and package outputs
+# Local test and package outputs
 target/
 dist/
 *.tsbuildinfo
@@ -16,6 +16,5 @@ dist/
 
 # Test coverage
 coverage/
-!specs/coverage/
 *.profraw
 *.profdata
