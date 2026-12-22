@@ -2,6 +2,7 @@ import Leaner.Source.Heap.Code
 import Leaner.Source.Heap.Cells
 import Leaner.Source.Heap.Object
 import Leaner.Source.Heap.Bytes
+import Leaner.Source.Heap.Json
 import Leaner.Source.Heap.Collection
 import Leaner.Source.Heap.Regexp.Model
 
@@ -301,6 +302,8 @@ inductive Slot where
   | revoker (proxy : Option Nat)
   | box (primitive : Val)
   | date (time : JS.Number)
+  /-- Only a branded, frozen raw JSON object may emit the original text. -/
+  | rawJSON (token : Json.Raw)
   | error (name : String)
   | buffer (b : Bytes.Buffer)
   | typed (buffer : Nat) (view : Bytes.TypedView)

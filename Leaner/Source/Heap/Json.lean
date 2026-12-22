@@ -2,22 +2,31 @@ import Leaner.Source.Heap.Base
 import Leaner.Source.Json
 
 /-!
-ECMA-262 2025 §25.5. A JSON tree between the primitive and heap layers.
+ECMA-262 2026 §25.5. A JSON tree between the primitive and heap layers.
 Parse UTF-16 code units directly. The caller supplies the result of
 ToString and materializes fresh objects with ordinary own data properties.
 No evaluation of source text, reviver, replacer or user hooks occurs here.
 -/
 namespace Leaner.Source.Heap.Json
 
-inductive Tree where
-  | prim (value : Value)
-  | array (items : List Tree)
-  | object (fields : List (Units × Tree))
+/-- The same container structure is used for plain data, parsed leaves
+paired with their exact spelling, and validated raw serialization tokens. -/
+inductive TreeOf (α : Type) where
+  | prim (value : α)
+  | array (items : List (TreeOf α))
+  | object (fields : List (Units × TreeOf α))
   deriving Repr, BEq
+
+/-- Keep the plain tree and its constructor argument types independent
+of any expected type supplied by the caller. -/
+abbrev Tree := TreeOf Value
+@[match_pattern] abbrev Tree.prim (value : Value) : Tree := TreeOf.prim value
+@[match_pattern] abbrev Tree.array (items : List Tree) : Tree := TreeOf.array items
+@[match_pattern] abbrev Tree.object (fields : List (Units × Tree)) : Tree := TreeOf.object fields
 
 -- Nested trees support decidable equality for concrete kernel proofs.
 mutual
-  private def equalTree : (x y : Tree) → Decidable (x = y)
+  private def equalTree {α} [DecidableEq α] : (x y : TreeOf α) → Decidable (x = y)
     | .prim x, .prim y => decidable_of_iff (x = y) (by simp)
     | .array xs, .array ys =>
       letI := equalItems xs ys
@@ -29,7 +38,7 @@ mutual
     | .array _, .object _ | .object _, .prim _ | .object _, .array _ =>
       isFalse (by intro h; cases h)
 
-  private def equalItems : (xs ys : List Tree) → Decidable (xs = ys)
+  private def equalItems {α} [DecidableEq α] : (xs ys : List (TreeOf α)) → Decidable (xs = ys)
     | [], [] => isTrue rfl
     | x :: xs, y :: ys =>
       letI := equalTree x y
@@ -37,7 +46,7 @@ mutual
       decidable_of_iff (x = y ∧ xs = ys) (by simp)
     | [], _ :: _ | _ :: _, [] => isFalse (by intro h; cases h)
 
-  private def equalFields : (xs ys : List (Units × Tree)) → Decidable (xs = ys)
+  private def equalFields {α} [DecidableEq α] : (xs ys : List (Units × TreeOf α)) → Decidable (xs = ys)
     | [], [] => isTrue rfl
     | (k, x) :: xs, (l, y) :: ys =>
       letI := equalTree x y
@@ -46,7 +55,7 @@ mutual
     | [], _ :: _ | _ :: _, [] => isFalse (by intro h; cases h)
 end
 
-instance : DecidableEq Tree := equalTree
+instance {α} [DecidableEq α] : DecidableEq (TreeOf α) := equalTree
 
 private def put {α} : List (Units × α) → Units × α → List (Units × α)
   | [], p => [p]
@@ -108,26 +117,30 @@ private def escape : UInt16 → Option UInt16
   | 116 => some 9
   | _ => none
 
+/-- Only primitive tokens need a source payload. Duplicate fields are
+resolved as a unit, preserving the winning token even for equal values. -/
+abbrev Parsed := TreeOf (Value × Units)
+
 private inductive Token where
-  | atom (v : Value)
+  | atom (v : Value) (source : Units)
   | punct (c : UInt16)
 
 -- Partially built containers are held in reverse insertion order.
 private inductive Frame where
-  | array (items : List Tree)
-  | object (fields : List (Units × Tree)) (name : Units)
+  | array (items : List Parsed)
+  | object (fields : List (Units × Parsed)) (name : Units)
 
 private inductive Phase where
   | value
   | firstItem
-  | key (fields : List (Units × Tree))
-  | colon (fields : List (Units × Tree)) (name : Units)
-  | after (v : Tree)
+  | key (fields : List (Units × Parsed))
+  | colon (fields : List (Units × Parsed)) (name : Units)
+  | after (v : Parsed)
 
 private abbrev State := Phase × List Frame
 
 private def start (stack : List Frame) : Token → Option State
-  | .atom v => some (.after (.prim v), stack)
+  | .atom v source => some (.after (.prim (v, source)), stack)
   | .punct 91 => some (.firstItem, stack)
   | .punct 123 => some (.key [], stack)
   | _ => none
@@ -139,7 +152,7 @@ private def step : State → Token → Option State
   | (.firstItem, stack), .punct 93 => some (.after (.array []), stack)
   | (.firstItem, stack), t => start (.array [] :: stack) t
   | (.key [], stack), .punct 125 => some (.after (.object []), stack)
-  | (.key fields, stack), .atom (.string name) => some (.colon fields name, stack)
+  | (.key fields, stack), .atom (.string name) _ => some (.colon fields name, stack)
   | (.colon fields name, stack), .punct 58 => some (.value, .object fields name :: stack)
   | (.after v, .array items :: stack), .punct 44 =>
     some (.value, .array (v :: items) :: stack)
@@ -153,7 +166,8 @@ private def step : State → Token → Option State
 
 private def flush (state : State) (rev : Units) : Option State := do
   if rev.isEmpty then return state
-  step state (.atom (← literal rev.reverse))
+  let source := rev.reverse
+  step state (.atom (← literal source) source)
 
 def whitespace (c : UInt16) : Bool := c == 9 || c == 10 || c == 13 || c == 32
 
@@ -163,36 +177,88 @@ private def punctuation : UInt16 → Bool
 
 private inductive Lex where
   | plain (rev : Units)
-  | quoted (rev : Units)
+  | quoted (rev raw : Units)
 
 /-- Each transition consumes at least one input unit. The explicit
 container stack allows nesting without a separately chosen depth limit.
 String escapes produce exactly one unit, even for lone surrogates. -/
-private def scan : Units → State → Lex → Option Tree
+private def scan : Units → State → Lex → Option Parsed
   | [], state, .plain rev => do
     let (.after t, []) ← flush state rev | none
     return t
-  | [], _, .quoted _ => none
+  | [], _, .quoted _ _ => none
   | c :: tail, state, .plain rev => do
     if whitespace c then scan tail (← flush state rev) (.plain [])
-    else if c = 34 then scan tail (← flush state rev) (.quoted [])
+    else if c = 34 then scan tail (← flush state rev) (.quoted [] [34])
     else if punctuation c then
       scan tail (← step (← flush state rev) (.punct c)) (.plain [])
     else scan tail state (.plain (c :: rev))
-  | c :: tail, state, .quoted rev => do
-    if c = 34 then scan tail (← step state (.atom (.string rev.reverse))) (.plain [])
+  | c :: tail, state, .quoted rev raw => do
+    if c = 34 then
+      let t := Token.atom (.string rev.reverse) (34 :: raw).reverse
+      scan tail (← step state t) (.plain [])
     else if c = 92 then
       match tail with
-      | 117 :: a :: b :: c :: d :: xs => scan xs state (.quoted ((← unicode a b c d) :: rev))
-      | x :: xs => scan xs state (.quoted ((← escape x) :: rev))
+      | 117 :: a :: b :: c :: d :: xs =>
+        let unit ← unicode a b c d
+        scan xs state (.quoted (unit :: rev) (d :: c :: b :: a :: 117 :: 92 :: raw))
+      | x :: xs => scan xs state (.quoted ((← escape x) :: rev) (x :: 92 :: raw))
       | [] => none
     else if c < 32 then none
-    else scan tail state (.quoted (c :: rev))
+    else scan tail state (.quoted (c :: rev) (c :: raw))
 
-def parse (s : Units) : Except Fault Tree :=
+def parseWithSource (s : Units) : Except Fault Parsed :=
   match scan s (.value, []) (.plain []) with
   | none => .error .syntaxError
   | some t => .ok t
+
+mutual
+  private def erase : Parsed → Tree
+    | .prim (v, _) => .prim v
+    | .array items => .array (eraseItems items)
+    | .object fields => .object (eraseFields fields)
+
+  private def eraseItems : List Parsed → List Tree
+    | [] => []
+    | x :: xs => erase x :: eraseItems xs
+
+  private def eraseFields : List (Units × Parsed) → List (Units × Tree)
+    | [] => []
+    | (k, x) :: xs => (k, erase x) :: eraseFields xs
+end
+
+def parse (s : Units) : Except Fault Tree := erase <$> parseWithSource s
+
+-- §25.5.3 rules out leading and trailing whitespace and containers
+-- before parsing. Full token validation still uses ParseJSON.
+private def boundary (c : UInt16) : Bool := c == 34 || decimal c || (97 ≤ c && c ≤ 122)
+
+def validRaw (text : Units) : Bool :=
+  text.head?.any (fun c => c == 45 || boundary c) && text.getLast?.any boundary &&
+    match parseWithSource text with
+    | .ok (.prim _) => true
+    | _ => false
+
+/-- The raw brand carries the checked UTF-16 text. A caller cannot
+introduce arbitrary output tokens by constructing a serialization tree. -/
+structure Raw where
+  text : Units
+  valid : validRaw text = true
+
+def parseRaw (text : Units) : Except Fault Raw :=
+  if h : validRaw text then .ok ⟨text, h⟩ else .error .syntaxError
+
+theorem Raw.parses (r : Raw) : ∃ v, parse r.text = .ok (.prim v) := by
+  have h := r.valid
+  unfold validRaw at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨_, h⟩ := h
+  unfold parse
+  split at h
+  · rename_i p eq
+    rw [eq]
+    exact ⟨p.1, rfl⟩
+  · contradiction
 
 /-- Primitive space arguments are clipped to ten UTF-16 units. A gap
 may contain arbitrary text, including a truncated surrogate pair. -/
@@ -249,39 +315,57 @@ private def member (space : Units) (p : Units × Printed) : Printed := do
   return some (fun tail => key ++ write tail)
 
 mutual
-  private def printTree (preserve : Bool) (space indent : Units) : Tree → Printed
-    | .prim v => primitive v
+  private def printTree {α} (leaf : α → Printed) (preserve : Bool) (space indent : Units) :
+      TreeOf α → Printed
+    | .prim v => leaf v
     | .array items => do
-      let tokens ← (printItems preserve space (indent ++ space) items).mapM arrayItem
+      let tokens ← (printItems leaf preserve space (indent ++ space) items).mapM arrayItem
       return some (container 91 93 space indent tokens)
     | .object fields => do
-      let entries := printFields preserve space (indent ++ space) fields
+      let entries := printFields leaf preserve space (indent ++ space) fields
       let ordered := if preserve then entries else
         (visibleFields entries).foldr (fun p acc => insertField (rank p.1) p acc) []
       let tokens ← ordered.mapM (member space)
       return some (container 123 125 space indent (tokens.filterMap id))
 
-  private def printItems (preserve : Bool) (space indent : Units) : List Tree → List Printed
+  private def printItems {α} (leaf : α → Printed) (preserve : Bool) (space indent : Units) :
+      List (TreeOf α) → List Printed
     | [] => []
-    | t :: ts => printTree preserve space indent t :: printItems preserve space indent ts
+    | t :: ts => printTree leaf preserve space indent t :: printItems leaf preserve space indent ts
 
-  private def printFields (preserve : Bool) (space indent : Units) : List (Units × Tree) → List (Units × Printed)
+  private def printFields {α} (leaf : α → Printed) (preserve : Bool) (space indent : Units) :
+      List (Units × TreeOf α) → List (Units × Printed)
     | [] => []
-    | (k, t) :: ts => (k, printTree preserve space indent t) :: printFields preserve space indent ts
+    | (k, t) :: ts => (k, printTree leaf preserve space indent t) :: printFields leaf preserve space indent ts
 end
 
 /-- Serialize a finite data tree. Undefined at the root stays undefined,
 in arrays it becomes null, and object properties containing it are omitted.
 Live BigInts throw, even inside a nested container. -/
 def render (tree : Tree) (space : Value := .undefined) : Except Fault Value := do
-  let some write ← printTree false (gap space) [] tree | return .undefined
+  let some write ← printTree primitive false (gap space) [] tree | return .undefined
   return .string (write [])
 
 /-- Serialize fields already visited in their observable order, including
 the custom order of a property list or an ownKeys trap. -/
 def renderOrdered (tree : Tree) (space : Value) : Except Fault Value := do
-  let some write ← printTree true (gap space) [] tree | return .undefined
+  let some write ← printTree primitive true (gap space) [] tree | return .undefined
   return .string (write [])
+
+private def preparedLeaf : Value ⊕ Raw → Printed
+  | .inl v => primitive v
+  | .inr r => .ok (some (fun tail => r.text ++ tail))
+
+/-- Raw text is inserted verbatim following toJSON and the replacer.
+Ordinary strings and keys still use the normal JSON escaping rules. -/
+def renderPrepared (tree : TreeOf (Value ⊕ Raw)) (space : Value) : Except Fault Value := do
+  let some write ← printTree preparedLeaf true (gap space) [] tree | return .undefined
+  return .string (write [])
+
+theorem render_raw (r : Raw) (space : Value) :
+    renderPrepared (.prim (.inr r)) space = .ok (.string r.text) := by
+  change Except.ok (ε := Fault) (Value.string (r.text ++ [])) = _
+  rw [List.append_nil]
 
 private theorem lookup_put {α} (fields : List (Units × α)) (k key : Units) (v : α) :
     (put fields (k, v)).lookup key = ((k, v) :: fields).lookup key := by
@@ -330,7 +414,7 @@ theorem visibleFields_keys {α} (fields : List (Units × α)) (key : Units) (v :
   simp only [visibleFields, List.foldl_append, List.foldl_cons, List.foldl_nil, keys_put]
 
 theorem parse_fault (s : Units) (e : Fault) (h : parse s = .error e) : e = .syntaxError := by
-  unfold parse at h
+  unfold parse parseWithSource at h
   split at h
   · exact (Except.error.inj h).symm
   · contradiction
@@ -342,31 +426,39 @@ theorem leading_whitespace (before s : Units) (h : ∀ c ∈ before, whitespace 
   | cons c cs ih =>
     simp only [List.mem_cons, forall_eq_or_imp] at h
     rw [← ih h.2]
-    unfold parse
+    unfold parse parseWithSource
     rw [List.cons_append, scan.eq_def]
     simp only [h.1, ↓reduceIte]
     rfl
 
-private theorem raw_chars (s rev : Units) (h : ∀ c ∈ s, ¬ c < 32 ∧ c ≠ 34 ∧ c ≠ 92) :
-    scan (s ++ [34]) (.value, []) (.quoted rev) =
-      some (.prim (.string (rev.reverse ++ s))) := by
-  induction s generalizing rev with
+private theorem raw_chars (s rev raw : Units) (h : ∀ c ∈ s, ¬ c < 32 ∧ c ≠ 34 ∧ c ≠ 92) :
+    scan (s ++ [34]) (.value, []) (.quoted rev raw) =
+      some (.prim (.string (rev.reverse ++ s), (34 :: (s.reverse ++ raw)).reverse)) := by
+  induction s generalizing rev raw with
   | nil => rw [List.append_nil]; rfl
   | cons c cs ih =>
     simp only [List.mem_cons, forall_eq_or_imp] at h
     rw [List.cons_append, scan.eq_def]
     simp only [h.1.1, h.1.2.1, h.1.2.2, ↓reduceIte]
-    simpa using ih (c :: rev) h.2
+    simpa using ih (c :: rev) (c :: raw) h.2
+
+theorem parse_raw_string_with_source (s : Units)
+    (h : ∀ c ∈ s, ¬ c < 32 ∧ c ≠ 34 ∧ c ≠ 92) :
+    parseWithSource (34 :: (s ++ [34])) =
+      .ok (.prim (.string s, 34 :: (s ++ [34]))) := by
+  unfold parseWithSource
+  change (match scan (s ++ [34]) (.value, []) (.quoted [] [34]) with
+    | none => Except.error (α := Parsed) Fault.syntaxError
+    | some t => Except.ok t) = _
+  rw [raw_chars s [] [34] h]
+  simp
 
 /-- Literal strings preserve every unit that needs no escape, including
 unpaired surrogates and U+2028/U+2029. -/
 theorem parse_raw_string (s : Units) (h : ∀ c ∈ s, ¬ c < 32 ∧ c ≠ 34 ∧ c ≠ 92) :
     parse (34 :: (s ++ [34])) = .ok (.prim (.string s)) := by
   unfold parse
-  change (match scan (s ++ [34]) (.value, []) (.quoted []) with
-    | none => Except.error (α := Tree) Fault.syntaxError
-    | some t => Except.ok t) = _
-  rw [raw_chars s [] h]
+  rw [parse_raw_string_with_source s h]
   rfl
 
 theorem gap_length (space : Value) : (gap space).length ≤ 10 := by
@@ -391,6 +483,16 @@ theorem render_primitive (v space : Value) :
     rfl
   | bool b => cases b <;> rfl
   | _ => rfl
+
+example : (parseWithSource (utf16 " {\"x\":1,\"\\u0078\":1.0,\"e\":\"\\u0041\\n\"} ")).toOption =
+    some (.object [([120], .prim (.number (.ofNat 1), utf16 "1.0")),
+      ([101], .prim (.string [65, 10], utf16 "\"\\u0041\\n\""))]) := by decide +kernel
+
+example : (["", " 0", "1\\t", "1\n", "{}", "[]", "null true", "-01", "1e", "true "].all
+    (fun s => !validRaw (utf16 s))) = true := by decide +kernel
+
+example : (["-0", "1e999", "1.200E-1", "\"\\ud800\"", "null", "true"].all
+    (fun s => validRaw (utf16 s))) = true := by decide +kernel
 
 example : (parse (utf16 " \r[null,true,false,-0,1.25e+2,1e999,-1e-999]\t")).toOption =
     some (.array [.prim .null, .prim (.bool true), .prim (.bool false),
