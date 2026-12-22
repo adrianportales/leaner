@@ -33,14 +33,17 @@ generated Lean in `payload.lean.code` of `$out/$digest.json`.
 | `inventory` | A `ProjectInventory/1.0` JSON report on stdout. Exit 0 for a closed static inventory. Exit 1 with status `blocked` and the available compiler and loader diagnostics if closure or compiler admission fails. |
 | `translate` | The exact `ArtifactManifest` bytes on stdout. With `-o DIR`, publish to an existing directory and print a `ProjectReceipt/1.0` containing the generation digest and status `published`. |
 | `freshness` | Rebuild from live inputs, compare with `--expect` and verify every byte of that generation in `-o DIR`. Exit 0 with a `fresh` receipt on success. A different digest, missing generation or changed bytes gives exit 1. No generation is written. |
+| `elaborate` | Check a fresh publication with Lean. Return a [proof report](#elaborate-or-certify-a-published-translation) with elaboration status. |
+| `certify` | Require a checked byte theorem for one import-free unary export. Unsupported claims and rejected proofs give exit 1. |
 
 The inventory keeps compiler writes, resolution edges and helper origins
 under `compiler`. Read `loadPlan.requests` for the actual executable graph.
 Compiler strings use the [W06 encoding](#transport-and-trust).
 Static closure still permits a later translation failure. Add `--heap`
-or `--namespace NAME` consistently to translation and freshness. The
-default target uses the local JavaScript machine. Neither target invokes
-Lean here. Project mode rejects single-file check and certificate flags.
+or `--namespace NAME` consistently to translation and subsequent checks.
+The default target uses the local JavaScript machine. Only `elaborate`
+and `certify` invoke Lean. Project mode rejects the single-file check
+and certificate flags.
 
 Use one UTF-8 `LeanerProject/1.0` JSON object. Use the inventory's parent
 directory as the project root and [W05 logical paths](snapshot.md) within
@@ -105,6 +108,77 @@ maps do not participate. A source map comment inside JavaScript is part
 of the compared bytes. This covers the recorded static module graph on a
 stable filesystem. It does not attest a server's URL mapping, headers,
 bundling, bootstrap code or behavior after the check.
+
+### Elaborate or certify a published translation
+
+Both operations rebuild a translation for a specific `--expect` digest.
+They check the publication and any requested deployment before and after
+running Lean. Keep the inventory, sources, tools and directories stable.
+Success prints a separate `ProjectProofReport/1.0` JSON object. Neither
+operation modifies the publication or reads proof text from it. Read
+`elaboration`, `certification` and `deployment` separately.
+
+Try the [one-export fixture](../examples/project/unary.ts) with the same
+binary used to publish it. Lean 4.19.0 must be available as `lean` or via
+the trusted `LEAN` executable. Use a new output directory or one reserved
+for these immutable generations.
+
+```sh
+plan=examples/project/unary.json
+out=target/project-unary
+mkdir -p "$out"
+target/debug/leaner --project translate "$plan" -o "$out" > target/unary-receipt.json
+digest=$(node -p 'require("./target/unary-receipt.json").digest')
+target/debug/leaner --project elaborate "$plan" -o "$out" --expect "$digest" \
+  > target/unary-elaboration.json
+target/debug/leaner --project certify "$plan" -o "$out" --expect "$digest" \
+  > target/unary-proof.json
+```
+
+Add `--deployed DIR` to either check to require the deployed JavaScript.
+The report names the manifest SHA-256 and target. Its `lean` record gives
+the exact checked text, SHA-256, bundled import digests, toolchain, Lean
+Git revision and time budget in seconds. Each check rebuilds the required
+bundled sources in a private directory. The Lean time limit is 360 seconds
+for the local machine and 480 seconds for the heap. A timeout returns
+exit 2 without a proof report. Elaboration checks the linked
+definitions. It accepts either translation target and leaves
+`certification` at `notRequested` with a null `claim`.
+
+Certification adds a [byte theorem](../Leaner/Source/Local/MappedUnary.lean)
+to the exact linked code for the local machine. It requires a single
+reachable JavaScript module with **no emitted requests**. A self import
+is outside this scope. A type-only dependency erased from the emit is allowed. The
+supported file has at most 512 bytes, one strict named function export,
+one simple parameter, one supported [unary query](../Leaner/Source/Local/Unary.lean)
+and the exact final `//# sourceMappingURL=<stem>.js.map` line. The stem
+allows ASCII letters, digits, dot, hyphen and underscore. The checker
+consumes the newline before the comment and all its bytes. It assigns
+no meaning to the map contents.
+
+For the example, `Generated.negate_project_correct.call` relates the
+module's initialization, export resolution and normal result to the
+linked function's return for every single modeled primitive argument.
+The model covers undefined, null, booleans, numbers, BigInts and UTF-16
+strings. It assumes strict module semantics and unmodified, unshadowed
+intrinsics when used. It excludes objects, symbols, the heap and imported
+code. The proof checks the emitted JavaScript. TypeScript checking,
+erasure, real engines and deployment behavior remain outside the theorem.
+
+The CLI checks that the theorem's type mentions the export and
+`MappedUnary.Correct`, and audits its transitive axioms against
+`propext` and `Quot.sound`. It requires fresh compiled modules, the
+expected audit marker for certificates and the pinned Lean revision.
+These checks assume a trusted executable and tool installation. A report
+is a local record, without a signature or release assurance. Rebuild and
+recheck the request to validate it. Never run Lean text from an untrusted
+report.
+
+From Rust, `artifact.lean()` returns the linked code.
+`ProjectCompiler::certificate_candidate` returns a fresh translation,
+the executable identity, export, theorem name and proposed proof text.
+That API stops before running Lean. The translation manifest continues
+to describe translation alone, even after a successful CLI proof.
 
 ## Run a capture
 
