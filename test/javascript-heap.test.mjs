@@ -162,6 +162,11 @@ compare('heap array mutation, iteration and destructuring match Node', [
   "let a=0;const target={};({x:target[++a],...target.rest}={x:2,y:3});return JSON.stringify(target)",
 ]);
 
+compare('heap locale methods capture the date before reading locales and respect the hour cycle', [
+  "const d=new Date(0);const locales={0:'en-US',get length(){d.setTime(NaN);return 1}};return d.toLocaleDateString(locales,{timeZone:'UTC'})+':'+d.getTime()",
+  "return new Date(0).toLocaleTimeString('en-US-u-hc-h23',{timeZone:'UTC'})",
+]);
+
 compare('heap JSON traversal, descriptors and reflection match Node', [
   "return JSON.stringify(JSON.parse('{\"a\":1,\"__proto__\":4,\"a\":2,\"01\":false,\"2\":true}'))",
   "let x={};x.self=x;return JSON.stringify(x)",

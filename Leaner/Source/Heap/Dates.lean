@@ -121,25 +121,4 @@ example (p : Program) (args : List Val) :
   intro c
   exact ⟨rfl, rfl⟩
 
--- Mutating the object while retrieving locales.length cannot change
--- which instant is formatted. The mutation itself remains in the world.
-set_option maxRecDepth 16384 in
-example (p : Program) :
-    let c := localeFixture p .zero
-    let changed := localeFixture p .nan
-    ∃ k, run "Date.prototype.toLocaleDateString" (.obj 0) [.obj 1] none c =
-        .suspend (.get 1 .length (.obj 1)) c k ∧
-      k (.ok (.value (.nat 0))) changed = .ok (.str "1/1/1970") changed := by
-  intro c changed
-  refine ⟨_, rfl, ?_⟩
-  dsimp only [c, changed]
-  rfl
-
-example (p : Program) :
-    let c := localeFixture p .zero
-    run "Date.prototype.toLocaleTimeString" (.obj 0) [.str "en-US-u-hc-h23"] none c =
-      .ok (.str "00:00:00") c := by
-  dsimp only
-  rfl
-
 end Leaner.Source.Heap.Dates
