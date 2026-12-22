@@ -6,6 +6,9 @@ remain available for interpreting earlier evidence.
 
 ## R0 · Run a JavaScript file
 
+See the [runner guide](../docs/runtime.md) and
+[local verification record](../docs/superpowers/plans/2026-12-22-runtime.md).
+
 ### R0.1 · Freeze the observable behavior
 
 **Owner** — Runtime maintainer. Check in a UTF-8 fixture containing exactly
