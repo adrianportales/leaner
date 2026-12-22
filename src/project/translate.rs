@@ -1,11 +1,9 @@
-//! Consume exactly the checked JavaScript writes from a captured project.
+//! Link checked JavaScript writes and explicitly captured helper modules.
 //! Compiler edges can include erased types or omit injected helper requests.
-use super::{OutputKind, ProjectBuild, ProjectSnapshot};
+use super::{HelperPackage, OutputKind, ProjectBuild, ProjectSnapshot};
 use crate::evidence::codec::hash;
-use crate::{
-    CompileOptions, Diagnostic, JavaScriptBundle, Rejection, compile_javascript_heap_modules,
-    compile_javascript_modules, diagnostics,
-};
+use crate::javascript::link::compile_with_parser;
+use crate::{CompileOptions, Diagnostic, JavaScriptBundle, Rejection, check, diagnostics};
 use serde::Serialize;
 
 /// Rebuild and compare the complete record for freshness. A changed source
@@ -26,18 +24,19 @@ pub(super) struct JavaScriptInputs<'a> {
     pub entry: Option<&'a str>,
     pub files: Vec<(&'a str, &'a str)>,
     pub blockers: Vec<Diagnostic>,
+    pub helper: Option<HelperPackage>,
 }
 
 impl ProjectBuild {
     /// Translate the entry and reachable JavaScript writes in a checked build.
     /// The caller supplies the same snapshot used for ProjectCompiler::check.
-    /// No source files, source maps, or declarations are loaded as code.
+    /// TypeScript, source maps and declarations are never loaded as code.
     pub fn translate_javascript(
         &self,
         snapshot: &ProjectSnapshot,
         options: &CompileOptions,
     ) -> Result<LinkedProject, Vec<Diagnostic>> {
-        self.translate_with(snapshot, options, compile_javascript_modules)
+        self.translate_with(snapshot, options, false)
     }
 
     /// Translate checked JavaScript writes into the reference-aware Lean
@@ -47,24 +46,27 @@ impl ProjectBuild {
         snapshot: &ProjectSnapshot,
         options: &CompileOptions,
     ) -> Result<LinkedProject, Vec<Diagnostic>> {
-        self.translate_with(snapshot, options, compile_javascript_heap_modules)
+        self.translate_with(snapshot, options, true)
     }
 
     fn translate_with(
         &self,
         snapshot: &ProjectSnapshot,
         options: &CompileOptions,
-        compile: impl FnOnce(
-            &str,
-            &[(&str, &str)],
-            &CompileOptions,
-        ) -> Result<JavaScriptBundle, Vec<Diagnostic>>,
+        heap: bool,
     ) -> Result<LinkedProject, Vec<Diagnostic>> {
         let inputs = self.javascript_inputs(snapshot)?;
         let Some(start) = inputs.entry.filter(|_| inputs.blockers.is_empty()) else {
             return Err(inputs.blockers);
         };
-        let executable = compile(start, &inputs.files, options)?;
+        let executable = compile_with_parser(
+            start,
+            &inputs.files,
+            options,
+            heap,
+            inputs.helper.as_ref().map(HelperPackage::mapping),
+            |source| check::javascript_goal(source, false, heap),
+        )?;
         Ok(LinkedProject {
             snapshot: snapshot.request_digest().into(),
             request: self.request.clone(),
@@ -77,10 +79,10 @@ impl ProjectBuild {
 
     // Capture blockers are data for inventory and fatal for translation.
     // Corrupt records must never reach either path.
-    pub(super) fn javascript_inputs(
-        &self,
-        snapshot: &ProjectSnapshot,
-    ) -> Result<JavaScriptInputs<'_>, Vec<Diagnostic>> {
+    pub(super) fn javascript_inputs<'a>(
+        &'a self,
+        snapshot: &'a ProjectSnapshot,
+    ) -> Result<JavaScriptInputs<'a>, Vec<Diagnostic>> {
         let entry = &snapshot.payload().entry;
         let problem =
             |message| diagnostics(entry, "", vec![Rejection::at_start("JS_PROJECT", message)]);
@@ -109,7 +111,12 @@ impl ProjectBuild {
         if start.is_none() {
             blockers.extend(problem("Entry has no JavaScript write.".into()));
         }
+        let helper = HelperPackage::select(snapshot, self.facts.mode);
+        if let Some(file) = helper.as_ref().and_then(|pkg| pkg.implementation(snapshot)) {
+            files.push(file);
+        }
         Ok(JavaScriptInputs {
+            helper,
             entry: start,
             files,
             blockers,

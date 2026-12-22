@@ -52,6 +52,7 @@ export function loadCompiler(packageDir, adapterDigest) {
 
 function compilerOptions(ts, mode) {
   const overrides = {
+    importHelpers: { importHelpers: true },
     standard: {}, preserve: { preserveConstEnums: true }, deny: { noEmitOnError: true },
     noEmit: { noEmit: true }, declarations: { emitDeclarationOnly: true },
     unchecked: { noCheck: true }, bom: { emitBOM: true }, verbatim: { verbatimModuleSyntax: true },
@@ -178,8 +179,19 @@ export function createProject({ ts, tools, libraries }, payload, mode) {
       const from = projectPath(containingFile);
       return literals.map(literal => {
         const spec = literal.text;
-        check(spec.length <= 4096 && /^\.{1,2}\/[A-Za-z0-9._/-]+\.js$/.test(spec) &&
-          !spec.split('/').includes('node_modules'), 'expected a local relative .js specifier');
+        // TS 5.9.3 asks about a synthetic "tslib" import even when the
+        // final output needs no helpers. Source-written bare requests
+        // remain outside this profile, including a literal "tslib".
+        const helper = opts.importHelpers && spec === 'tslib' &&
+          literal.pos === -1 && literal.end === -1 && ts.isImportDeclaration(literal.parent);
+        if (helper) {
+          check(files.get('package.json')?.kind === 'package' &&
+            files.get('node_modules/tslib/package.json')?.kind === 'package',
+            'expected captured project and tslib package metadata');
+        } else {
+          check(spec.length <= 4096 && /^\.{1,2}\/[A-Za-z0-9._/-]+\.js$/.test(spec) &&
+            !spec.split('/').includes('node_modules'), 'expected a local relative .js specifier');
+        }
         // Normalize relative to the logical ID. An absolute normalization
         // would allow ../project/dep.js to leave and re-enter the root.
         check(!posix.join(posix.dirname(from), spec).startsWith('../'), 'path outside project');
@@ -192,7 +204,10 @@ export function createProject({ ts, tools, libraries }, payload, mode) {
           check(['module', 'declaration'].includes(files.get(to)?.kind) && to.endsWith('.ts'),
             'unsupported dependency kind');
         }
-        edges.push({ from, specifier: units(spec), to, ...requestKind(ts, literal), probes: probes.slice(start) });
+        if (helper) check(to === 'node_modules/tslib/index.d.ts',
+          'expected the captured tslib declaration');
+        const kind = helper ? { kind: 'helper', typeOnly: false } : requestKind(ts, literal);
+        edges.push({ from, specifier: units(spec), to, ...kind, probes: probes.slice(start) });
         return result;
       });
     },
