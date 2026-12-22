@@ -45,3 +45,7 @@ roots = [
   "Access", "Same", "Strict", "SafeInteger", "Revenue", "Grant", "Negate", "FormulaExample",
   "Pricing", "Safe", "SafeDivide", "Budget", "Factorial", "Positive", "PositiveProof", "JavaScriptProofs"
 ]
+
+[[lean_exe]]
+name = "leaner"
+root = "Main"
