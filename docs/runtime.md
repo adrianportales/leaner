@@ -23,16 +23,23 @@ Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom
 Atom       ::= Decimal | "(" Sum ")" | "true" | "false" | Name | Name "(" Sum ")"
-Name       ::= [A-Za-z_$] [A-Za-z0-9_$]*
+Name       ::= IdentifierStart IdentifierPart*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
 
-The lexer accepts ASCII space, tab, vertical tab,
-form feed, CR, LF, U+2028 and U+2029 between tokens. Line and block comments
-are supported, as is a hashbang at byte zero. A decimal literal has value 0 to
-999,999,999. Names are case sensitive. The [lexer](../Lemma/Script/Lex.lean)
-excludes reserved words and some built-ins. The parser reserves
-`console` and `log` for the host. Semicolons are explicit.
+The [lexer](../Lemma/Script/Lex.lean) accepts ECMAScript whitespace, CR,
+LF, U+2028 and U+2029. Line and block comments are supported. A hashbang
+requires literal `#!` at byte zero. A preceding UTF-8 BOM counts as whitespace
+and prevents the hashbang. Decimal literals range from 0 to 999,999,999.
+
+[Identifier scanning](../Lemma/Script/Characters.lean) uses the Unicode 16
+`ID_Start` and `ID_Continue` tables plus the ECMAScript additions for dollar,
+underscore and noninitial join controls. A code point can be written
+literally or with a `\uXXXX` or `\u{...}` escape. For example, `π` and
+`\u03C0` name the same binding. Names are case sensitive and retain their
+original normalization. The lexer excludes reserved words and some built-ins.
+The parser reserves `console` and `log` for the host. Private identifiers
+are unsupported. Semicolons are explicit.
 
 [flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
 Top-level functions are available throughout the script, with the last

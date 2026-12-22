@@ -37,6 +37,7 @@ mutual
     | fuel + 1, prec, ts => do
       let t := peek ts
       match t.kind with
+      | .ident _ => throw ⟨.unsupported, t.span, "identifier outside arithmetic grammar"⟩
       | .plus => throw ⟨.unsupported, t.span, "unary plus"⟩
       | .number n => operators fuel prec (.literal t.span n) (ts.drop 1)
       | .lparen =>

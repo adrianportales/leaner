@@ -1,4 +1,4 @@
-import Lemma.Script.Syntax
+import Lemma.Script.Characters
 
 namespace Lemma.Script
 
@@ -20,17 +20,14 @@ private def digit (c : UInt8) : Bool := 48 ≤ c && c ≤ 57
 private def word (c : UInt8) : Bool :=
   digit c || (65 ≤ c && c ≤ 90) || (97 ≤ c && c ≤ 122) || c == 95 || c == 36
 
-private def identifierOrNumber (s : Span) (first : UInt8) (tail : List UInt8) :
+private def identifierKind (s : Span) (name : String) (escaped property : Bool) :
     Except Diagnostic Kind := do
-  let bytes := first :: tail
-  if digit first then
-    unless bytes.all digit && bytes.length ≤ 9 && (first != 48 || tail.isEmpty) do
-      throw ⟨.unsupported, s, "expected a decimal integer of one to nine digits without leading zeros"⟩
-    return .number (bytes.foldl (fun n c => 10 * n + (c.toNat - 48)) 0)
-  if bytes = "console".toUTF8.data.toList then return .console
-  if bytes = "log".toUTF8.data.toList then return .log
-  let name := String.mk (bytes.map fun b => Char.ofNat b.toNat)
+  if escaped && !property && ["function", "return", "true", "false"].contains name then
+    throw ⟨.syntaxError, s, "reserved word cannot contain escapes"⟩
+  if property && name != "log" then return .ident name
   match name with
+  | "console" => return .console
+  | "log" => return .log
   | "function" => return .functionKw
   | "return" => return .returnKw
   | "true" => return .boolean true
@@ -60,8 +57,6 @@ private def punctuator (s : Span) (c : UInt8) (rest : List UInt8) : Except Diagn
   | 46 => return .dot
   | 59 => return .semi
   | _ =>
-    if c ≥ 128 && (String.utf8DecodeChar? (c :: rest.take 3).toByteArray 0).isNone then
-      throw ⟨.invalidUTF8, s, "invalid byte sequence"⟩
     if c < 32 || c == 127 then throw ⟨.syntaxError, s, "invalid control character"⟩
     throw ⟨.unsupported, s, "token outside the script grammar"⟩
 
@@ -109,19 +104,34 @@ private def scan : Nat → Nat → List UInt8 → List Token → Bool → Except
       scan fuel next remaining acc line
     else if unicodeBreak (c :: rest) then
       scan fuel (pos + 3) (rest.drop 2) acc true
-    else if c == 32 || (9 ≤ c && c ≤ 13) then
-      scan fuel (pos + 1) rest acc (br || c == 10 || c == 13)
-    else if word c then
-      let (tail, remaining) := rest.span word
-      let span := Span.mk pos (pos + 1 + tail.length)
-      if digit c && remaining.head? == some 46 then
-        throw ⟨.unsupported, span, "fractional literal"⟩
-      let kind ← identifierOrNumber span c tail
-      scan fuel span.stop remaining (⟨kind, span, br⟩ :: acc) false
     else
-      let span := Span.mk pos (pos + 1)
-      let kind ← punctuator span c rest
-      scan fuel span.stop rest (⟨kind, span, br⟩ :: acc) false
+      let ch ← Characters.decode pos c rest
+      if c == 10 || c == 13 || Characters.whiteSpace ch.toNat then
+        scan fuel (pos + ch.utf8Size) (rest.drop (ch.utf8Size - 1)) acc (br || c == 10 || c == 13)
+      else if digit c then
+        let (tail, remaining) := rest.span word
+        let span := Span.mk pos (pos + 1 + tail.length)
+        if remaining.head? == some 46 then
+          throw ⟨.unsupported, span, "fractional literal"⟩
+        unless tail.all digit && tail.length < 9 && (c != 48 || tail.isEmpty) do
+          throw ⟨.unsupported, span, "expected a decimal integer of one to nine digits without leading zeros"⟩
+        let n := tail.foldl (fun n d => 10 * n + (d.toNat - 48)) (c.toNat - 48)
+        scan fuel span.stop remaining (⟨.number n, span, br⟩ :: acc) false
+      else if c == 35 then
+        let id ← Characters.identifier fuel (pos + 1) rest [] false
+        if id.name.isEmpty then
+          throw ⟨.syntaxError, ⟨pos, pos + 1⟩, "expected a private identifier after '#'"⟩
+        throw ⟨.unsupported, ⟨pos, id.stop⟩, "private identifier"⟩
+      else if c == 92 || Lemma.Source.Heap.Regex.Unicode.identifierStart ch.toNat then
+        let id ← Characters.identifier (fuel + 1) pos (c :: rest) [] false
+        let span := Span.mk pos id.stop
+        let property := acc.head?.any (·.kind == .dot)
+        let kind ← identifierKind span id.name id.escaped property
+        scan fuel id.stop id.rest (⟨kind, span, br⟩ :: acc) false
+      else
+        let span := Span.mk pos (pos + 1)
+        let kind ← punctuator span c rest
+        scan fuel span.stop rest (⟨kind, span, br⟩ :: acc) false
 
 def tokenize (bytes : List UInt8) : Except Diagnostic (List Token) :=
   if bytes.length > maxBytes then

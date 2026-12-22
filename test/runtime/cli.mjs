@@ -38,6 +38,15 @@ test('the standalone executable reads scripts with an empty environment', t => {
 
   script(hello, '7\n');
   script(readFileSync(join(root, 'examples/runtime/flip.js')), 'false\ntrue\n');
+  script(String.raw`function \u{10400}(π) { return !\u03C0; } c\u006Fnsole.lo\u0067(𐐀(false));`, 'true\n');
+  script(String.raw`function f\u200D(a\u0031){return a1;}console.log(f\u{200d}(42));`, '42\n');
+  script('\ufeff\u1680console\u2009.\u00a0log(\u205f7\u3000)\u202f;', '7\n');
+  script('\ufeff#!not-first', '', 1, /^hello\.js:1:4: syntax error/);
+  script(String.raw`console.log(7); \u0023!`, '', 1, /^hello\.js:1:17: syntax error/);
+  script(String.raw`console.log(\u0074rue);`, '', 1, /syntax error/);
+  script(String.raw`#\x21`, '', 1, /syntax error/);
+  script(String.raw`\043!`, '', 1, /syntax error/);
+  script(String.raw`#!\u0023!` + '\nconsole.log(1);', '1\n');
   const invert = 'function invert(flag) { return !flag; }';
   script('console.log(invert(false));console.log(invert(invert(false)));' + invert, 'true\nfalse\n');
   script('function id(x){return x;} function f(x){return id(2)*x+!0;} console.log(f(3));', '7\n');

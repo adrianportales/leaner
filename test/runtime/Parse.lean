@@ -59,3 +59,23 @@ example : readScript "#!lemma\n// preface\n/* block */;{}" = some [] := by decid
 example : issue "/* unterminated" = some (.syntaxError, 0) := by decide +kernel
 example : issue "console.log(1)/*\n*/console.log(2);" = some (.unsupported, 19) := by decide +kernel
 example : errorAt [47, 47, 255] = some (.invalidUTF8, 0) := by decide +kernel
+
+-- A Unicode escape denotes one code point. Its source span still counts
+-- the original bytes. IdentifierPart includes digits and the join controls.
+private def lexKinds (s : String) :=
+  (tokenize s.toUTF8.data.toList).toOption.map fun ts => ts.map fun t => (t.kind, t.span)
+
+example : lexKinds "\\u0061\\u{30}" =
+    some [(.ident "a0", ⟨0, 12⟩), (.eof, ⟨12, 12⟩)] := by decide +kernel
+example : lexKinds "𐐀\\u200Cβ" =
+    some [(.ident "𐐀\u200cβ", ⟨0, 12⟩), (.eof, ⟨12, 12⟩)] := by decide +kernel
+example : issue "\\u{23}!" = some (.syntaxError, 0) := by decide +kernel
+example : issue "#\\u0021" = some (.syntaxError, 1) := by decide +kernel
+example : issue "#\\u0061" = some (.unsupported, 0) := by decide +kernel
+example : issue "a\\u002D" = some (.syntaxError, 1) := by decide +kernel
+example : issue "\\u{30}" = some (.syntaxError, 0) := by decide +kernel
+example : issue "\\u{110000}" = some (.syntaxError, 0) := by decide +kernel
+example : issue "\\uD800\\uDC00" = some (.syntaxError, 0) := by decide +kernel
+example : issue "\\u{}" = some (.syntaxError, 0) := by decide +kernel
+example : issue "\\u00g1" = some (.syntaxError, 0) := by decide +kernel
+example : issue "\\u200D" = some (.syntaxError, 0) := by decide +kernel
