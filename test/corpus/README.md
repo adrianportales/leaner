@@ -122,6 +122,47 @@ count UTF-16 units in the virtual input. The report omits message and
 source text. The verified JSON on stdout, including the final LF, has
 SHA-256 `1e9e2a225c4d0a87f426f2545207312a994420632091e65ab25b8ee75676f851`.
 
+## Compare the TypeScript compiler outputs
+
+```sh
+npm ci --ignore-scripts
+node --test test/typescript-baselines.test.mjs test/typescript-controls.test.mjs
+node test/corpus/typescript-controls.mjs target/corpus-cache
+```
+
+The [compile-only comparison](typescript-controls.mjs) first requires the
+complete static review above. The [worker](typescript-worker.mjs) accepts
+only the three pinned virtual inputs or a fixed synthetic test. It checks
+the installed TypeScript 5.9.3 compiler, metadata, ES5 and decorator library
+digests before importing the compiler. The package's Git revision matches
+the source and baseline pins. Each pass starts a fresh Node process with
+a private working directory, empty environment, explicit read permissions,
+no addons and limits of 60 seconds, 256 MiB of V8 old space and 256 KiB of
+output per stream. The cache directory is never passed to the compiler.
+These limits do not qualify the process to run untrusted JS.
+
+1. A separate TypeScript CompilerHost uses the virtual script roots, ES5
+   target, ES5 library, CRLF and the reviewed directives. Both extracted
+   JS payloads must match byte for byte. All 16 errors must match the
+   ordered message and span digest. Only then can the project runs start.
+2. The same independent host compiles five variants using the strict
+   project options. A separate process runs the [W06 harness](../project/harness.mjs).
+   Compare options, every diagnostic including its phase and message
+   digest, the emit decision and the ordered path, size and digest of each
+   JS file, declaration and map. Source files and outputs stay in memory.
+3. The preservation switch changes JS and request identity for one
+   snapshot. The error case emits four files under the standard policy.
+   The deny policy emits none and repeats the 16 semantic errors in the
+   emit phase. Both remain blocked. For `constEnums.ts` strict checking
+   adds TS2366 at 158:27. A stock-only trial disabling `strictNullChecks`
+   removes that error without changing the four writes. W06 stays strict.
+
+Exit 0 and `matched` cover only these compiler comparisons. Exit 1 carries
+`blocked` or `failed`. Full upstream execution remains blocked. The
+worker neither imports the original runner nor executes emitted code.
+It makes no claim about Pure translation or the runtime behavior of the
+three inputs.
+
 ## Selection and holdouts
 
 Freeze membership, modes and expected outcomes before running. Review a change

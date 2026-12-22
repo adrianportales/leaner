@@ -554,8 +554,11 @@ cover 12 local cases and 66 ordered writes. The [comparison](../test/project-emi
 checks all file bytes, source identities, order, diagnostics and skip
 status against separate compiler runs. The [upstream enum baseline
 review](../test/corpus/README.md#reconstruct-the-three-typescript-baselines-as-data)
-is an independent, static inspection of cached fixtures. The upstream
-runner has not been qualified or executed.
+is an independent, static inspection of cached fixtures. A separate
+[compile-only check](../test/corpus/README.md#compare-the-typescript-compiler-outputs)
+matches the reconstructed references with the pinned compiler, then
+compares five strict W06 captures against an independent CompilerHost.
+The upstream runner has not been qualified or executed.
 
 The [manifest replay](../test/project-manifest.test.mjs) checks the
 [example](../examples/project/project.json) on both translation targets.
