@@ -79,6 +79,44 @@ using the [same outcome categories](README.md#interpret-the-report).
 The report retains input and emitted-file digests, batch membership and
 control outcomes. Missing or altered archives block the whole run.
 
+## Review a saved report
+
+Use the original archive, scopes and host options again with
+`--review REPORT`. The [reviewer](review.mjs) runs without a built CLI,
+Lean installation or network connection. For example, review the syntax
+report above or compare two complete surveys saved separately.
+
+```sh
+node test/test262/heap/broad.mjs --script --review target/goal-syntax.json target/test262.tar.gz syntax
+node test/test262/heap/broad.mjs --script --review target/goal-survey.json
+node test/test262/heap/broad.mjs --script --epoch-clock --review target/goal-epoch.json
+```
+
+The last command expects a separate report from
+`node test/test262/heap/broad.mjs --script --epoch-clock > target/goal-epoch.json`.
+Repeat `--isolated` for an isolated run. Review accepts the original UTF-8
+output with its final LF in a regular file up to 16 MiB. Keep the files
+stable during review. A report cannot select archive files or commands.
+
+Review reconstructs the selection, required variants, harness input and
+control bytes. It checks the recorded host, limits, phase evidence, batch
+indexes, sharing checks, outcome counts and complete files. Only complete
+reports with passing controls can give a summary. Exit 0 requires every
+requested variant to have passed. A consistent report with outstanding
+variants returns exit 1. The `outstanding` array gives each affected path,
+mode, status and reason. Missing files, failed controls, malformed evidence
+and inconsistent totals also give exit 1. Invalid options, including
+combining `--plan` and `--review`, give exit 2.
+
+`reportSha256` identifies the exact saved bytes. Check it against a
+separately recorded digest. `casesSha256` covers the ordered path, mode,
+source and assembled input digests, generated program digest and syntax
+diagnostic for each case. It excludes controls, batch wrappers, the host
+clock and outcomes. Use it to compare compilation observations across host
+settings. Inspect counts and reasons separately. Review does not rerun the
+compiler or Lean, authenticate the report or establish that the recorded
+outputs and outcomes were produced by a particular execution.
+
 ## Batching and limits
 
 Within one mode the driver groups runtime cases by their ordered
