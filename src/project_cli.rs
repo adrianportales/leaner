@@ -4,7 +4,7 @@ use super::{Args, lean_error, problem, verify};
 use leaner::project::{
     CertificateCandidate, Edge, EmitMode, FileKind, FileView, LoadPlan, ProjectBuild,
     ProjectCompiler, ProjectSnapshot, SnapshotRequest, Toolchain, TranslationArtifact,
-    TranslationTarget,
+    TranslationTarget, verify_parser_installation,
 };
 use leaner::{CompileOptions, Diagnostic};
 use serde::Deserialize;
@@ -349,7 +349,14 @@ pub(super) fn run(args: &Args, operation: Operation) -> Result<ExitCode> {
                 "Project inputs changed during generation.",
             ));
         }
-        Ok(())
+        verify_parser_installation().map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData | io::ErrorKind::NotFound => problem(
+                "CLI_STALE",
+                "acorn",
+                "Project parser changed during generation.",
+            ),
+            _ => problem("CLI_ACORN", "acorn", e),
+        })
     };
     if operation == Operation::Inventory {
         let (build, plan) = driver.inventory(&snapshot, mode)?;
