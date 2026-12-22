@@ -146,6 +146,13 @@ The runner accepts only these synchronous selections. For its JSON report
 alone run `node test/test262/reference.mjs --bigint target/corpus-cache`
 or omit `--bigint` for division.
 
+A missing Docker client or image, or a denied Docker daemon socket,
+blocks the run. Unstarted variants stay skipped. An earlier failed
+observation still makes the selection fail. The report attaches an
+execution digest only when the worker confirms the exact submitted
+script and reaches the test. A timeout, invalid reply or unrecognized
+worker error cannot count as a pass.
+
 Only this Node reference runs whole upstream scripts. Both Lean paths
 use derived tests. The reference report is development evidence and leaves
 the frozen M0 inventory unchanged.
