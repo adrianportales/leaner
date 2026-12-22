@@ -30,6 +30,8 @@ run_cmd do
         ``JS.Number.add, ``JS.Number.mul]),
       (``Lemma.Script.Expr.steps_eq, [``Lemma.Script.Expr.steps]),
       (``enough_steps, [``program_run, ``Lemma.Script.Expr.run]),
+      (``insufficient_steps, [``Lemma.Source.Machine.run_add, ``Lemma.Script.Expr.run]),
+      (``normal_iff, [``enough_steps, ``insufficient_steps]),
       (``parsed_trace, [``program_run, ``Executes.exact_trace]),
       (``parsed_steps, [``parse_size, ``tokenize_length, ``tokensNeeded, ``Lemma.Script.Expr.steps]),
       (``default_run, [``parsed_steps, ``enough_steps, ``defaultFuel]),

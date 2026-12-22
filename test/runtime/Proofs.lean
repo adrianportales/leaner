@@ -48,3 +48,13 @@ example {bytes : List UInt8} {p : Program} (h : parse bytes = .ok p) :
 example {bytes : List UInt8} {p : Program} (h : parse bytes = .ok p) :
     run bytes .console defaultFuel = .ok ⟨trace p, .normal⟩ :=
   default_run h
+
+example {fuel : Nat} {p : Program} (short : fuel < steps p) :
+    (evaluate .console fuel p).completion = .exhausted ∧
+      ∃ event rest, trace p = (evaluate .console fuel p).events ++ event :: rest :=
+  insufficient_steps short
+
+example {fuel : Nat} {p : Program} {events : List Event} :
+    evaluate .console fuel p = ⟨events, .normal⟩ ↔
+      steps p ≤ fuel ∧ events = trace p :=
+  normal_iff

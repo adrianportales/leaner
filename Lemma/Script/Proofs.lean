@@ -138,16 +138,25 @@ theorem Expr.run (e : Expr) (stack : List Frame) (rest : Program) :
         followed_by (ihR _)]
     cases op <;> rfl
 
+private theorem pending_log (s : Log) (rest : Program) :
+    (machine .console).run (s.argument.steps + 1) (.ready (s :: rest)) =
+      ([], .value s.argument.number [] rest) := by
+  rw [silent (t := .eval s.argument [] rest) rfl]
+  exact s.argument.run [] rest
+
+private theorem run_cons (s : Log) (rest : Program) (n : Nat) :
+    (machine .console).run (s.argument.steps + (n + 1) + 1) (.ready (s :: rest)) =
+      let (events, state) := (machine .console).run n (.ready rest)
+      (.log s.argument.number :: events, state) := by
+  rw [Nat.add_right_comm, followed_by (pending_log s rest), Source.Machine.run]
+  rfl
+
 theorem program_run (p : Program) :
     (machine .console).run (steps p) (.ready p) = (trace p, .ready []) := by
   induction p with
   | nil => rfl
   | cons s rest ih =>
-    rw [steps, silent (t := .eval s.argument [] rest) rfl,
-        followed_by (s.argument.run [] rest), Source.Machine.run]
-    have emit : (machine .console).step (.value s.argument.number [] rest) =
-        some ([.log s.argument.number], .ready rest) := rfl
-    simp only [emit, ih]
+    rw [steps, run_cons, ih]
     rfl
 
 theorem enough_steps (p : Program) (k : Nat) :
@@ -155,6 +164,70 @@ theorem enough_steps (p : Program) (k : Nat) :
   unfold evaluate
   rw [Source.Machine.run_add, program_run]
   cases k <;> simp [Source.Machine.run, machine, step]
+
+-- Before the first emission the machine cannot already have stopped.
+private theorem before_log {s : Log} {rest : Program} (h : fuel ≤ s.argument.steps + 1) :
+    evaluate .console fuel (s :: rest) = ⟨[], .exhausted⟩ := by
+  have before := pending_log s rest
+  obtain ⟨k, hk⟩ := Nat.exists_eq_add_of_le h
+  rw [hk, Source.Machine.run_add] at before
+  unfold evaluate
+  cases hr : (machine .console).run fuel (.ready (s :: rest)) with
+  | mk seen state =>
+    rw [hr] at before
+    simp only [Prod.mk.injEq, List.append_eq_nil_iff] at before
+    obtain ⟨⟨rfl, _⟩, finish⟩ := before
+    cases state with
+    | ready remaining =>
+      cases remaining with
+      | nil => cases k <;> simp [Source.Machine.run, machine, step] at finish
+      | cons => rfl
+    | threw fault => cases k <;> simp [Source.Machine.run, machine, step] at finish
+    | _ => rfl
+
+private theorem after_log (s : Log) (rest : Program) (n : Nat) :
+    evaluate .console (s.argument.steps + (n + 1) + 1) (s :: rest) =
+      ⟨.log s.argument.number :: (evaluate .console n rest).events,
+       (evaluate .console n rest).completion⟩ := by
+  unfold evaluate
+  rw [run_cons]
+  cases (machine .console).run n (.ready rest) with
+  | mk observed state =>
+    cases state with
+    | ready remaining => cases remaining <;> rfl
+    | _ => rfl
+
+/-- A short run is exhausted and its events are a strict prefix of the trace. -/
+theorem insufficient_steps {p : Program} (short : fuel < steps p) :
+    (evaluate .console fuel p).completion = .exhausted ∧
+      ∃ event rest, trace p = (evaluate .console fuel p).events ++ event :: rest := by
+  induction p generalizing fuel with
+  | nil => simp [steps] at short
+  | cons s rest ih =>
+    by_cases h : fuel ≤ s.argument.steps + 1
+    · rw [before_log h]
+      exact ⟨rfl, .log s.argument.number, trace rest, rfl⟩
+    · rw [steps] at short
+      let n := fuel - (s.argument.steps + 2)
+      obtain ⟨exhausted, event, tail, partialTrace⟩ := ih (fuel := n) (by unfold n; omega)
+      rw [show fuel = s.argument.steps + (n + 1) + 1 by unfold n; omega, after_log]
+      refine ⟨exhausted, event, tail, ?_⟩
+      exact congrArg (List.cons (.log s.argument.number)) partialTrace
+
+/-- The cost is the least budget for normal completion with the full trace. -/
+theorem normal_iff {p : Program} :
+    evaluate .console fuel p = ⟨events, .normal⟩ ↔
+      steps p ≤ fuel ∧ events = trace p := by
+  by_cases enough : steps p ≤ fuel
+  · obtain ⟨k, hk⟩ := Nat.exists_eq_add_of_le enough
+    rw [hk, enough_steps]
+    simp [eq_comm]
+  · have exhausted := (insufficient_steps (Nat.lt_of_not_ge enough)).1
+    constructor
+    · intro h
+      rw [h] at exhausted
+      contradiction
+    · exact fun h => (enough h.1).elim
 
 theorem parsed_trace {p : Program} (parsed : parse bytes = .ok p) (xs : List Event) :
     Executes bytes .console xs ↔ xs = trace p := by

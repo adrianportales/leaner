@@ -49,6 +49,8 @@ test('generate and independently replay the exact hello.js claim', t => {
   assert.match(log, /Checked Lemma\.Script\.executes_iff/);
   assert.match(log, /Checked Lemma\.Script\.Expr\.steps_eq/);
   assert.match(log, /Checked Lemma\.Script\.enough_steps/);
+  assert.match(log, /Checked Lemma\.Script\.insufficient_steps/);
+  assert.match(log, /Checked Lemma\.Script\.normal_iff/);
   assert.match(log, /Checked Lemma\.Script\.parsed_trace/);
   assert.match(log, /Checked Lemma\.Script\.parsed_steps/);
   assert.match(log, /Checked Lemma\.Script\.default_run/);
