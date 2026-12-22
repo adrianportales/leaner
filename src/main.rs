@@ -31,11 +31,11 @@ struct Args {
     #[arg(long, value_enum, conflicts_with_all = ["javascript", "module", "script", "certify", "verify", "numbers", "check"])]
     project: Option<project_cli::Operation>,
 
-    /// Expected manifest SHA-256 for --project freshness (requires -o DIR)
+    /// Expected manifest SHA-256 for freshness, elaborate or certify (requires -o DIR)
     #[arg(long, requires = "project", value_name = "DIGEST")]
     expect: Option<String>,
 
-    /// Also compare reachable JavaScript files under DIR during project freshness
+    /// Also compare reachable JavaScript under DIR when checking a project digest
     #[arg(long, requires = "project", value_name = "DIR", value_parser = NonEmptyStringValueParser::new())]
     deployed: Option<String>,
 
@@ -105,6 +105,15 @@ fn problem(code: &str, file: &str, message: impl Display) -> Vec<Diagnostic> {
         line: 1,
         column: 1,
     }]
+}
+
+fn lean_error(file: &str, error: verify::Error) -> Vec<Diagnostic> {
+    match error {
+        verify::Error::Environment(e) => {
+            problem("CLI_LEAN", file, format!("Could not run Lean: {e}"))
+        }
+        verify::Error::Rejected(message) => problem("CLI_VERIFY", file, message),
+    }
 }
 
 fn report(diagnostics: &[Diagnostic], json: bool) -> ExitCode {
@@ -265,12 +274,7 @@ fn run(args: Args) -> Result<(), Vec<Diagnostic>> {
     }?;
     if args.verify || args.certify {
         let file = output.unwrap_or("<generated.lean>");
-        verify::check(&code).map_err(|e| match e {
-            verify::Error::Environment(e) => {
-                problem("CLI_LEAN", file, format!("Could not run Lean: {e}"))
-            }
-            verify::Error::Rejected(message) => problem("CLI_VERIFY", file, message),
-        })?;
+        verify::check(&code).map_err(|e| lean_error(file, e))?;
     }
 
     match output {

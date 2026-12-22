@@ -35,7 +35,7 @@ function frame(family, producer, request, dependencies, payload) {
 }
 
 // Walk actual source imports, independently of the Rust bundle catalog.
-function imports(code) {
+export function imports(code) {
   const order = new Map();
   function visit(text) {
     for (const [, mod] of text.matchAll(/^import (Leaner(?:\.[A-Za-z0-9_]+)+)$/gm)) {
