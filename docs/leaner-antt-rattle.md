@@ -59,7 +59,7 @@ about erasure and other compiler transformations.
 For related inputs and environments, let S be the possible source observations
 and L the modeled observations. If S ⊆ L, a safety property proved for every
 modeled behavior transfers to the source, provided the observations preserve
-the property. Exact equivalence requires S = L. The [first planned certificate](../specs/10-first-work-packages.md)
+the property. Exact equivalence requires S = L. The [first planned certificate](../specs/legacy-work-packages.md)
 covers an import-free boolean negation, normal return, absence of visible
 effects and recovery of the input after two calls.
 
