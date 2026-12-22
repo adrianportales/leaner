@@ -1,27 +1,38 @@
 # lemmajs
 
-A standalone ECMAScript runtime in Lean 4. The `lemma` executable reads a JavaScript
-file, parses it in Lean, evaluates it on a pure machine and writes console output.
+lemmajs is an experimental JavaScript runtime written in Lean 4. You can run
+scripts with the `lemma` CLI and prove properties of their behavior in Lean.
+Both use the same [parser and evaluator](Lemma.lean).
+
+The runtime supports a small [subset of JavaScript](docs/runtime.md#accepted-language).
+You can use integer arithmetic with `+` and `*`, string concatenation, Boolean
+negation, and calls to single-parameter functions. Variables declared with
+`let` or `const`, loops, and imports are still unsupported.
 
 ## Run a script
 
-With Lean and Lake from [lean-toolchain](lean-toolchain) on PATH, run
+With the [pinned Lean toolchain](lean-toolchain) and Lake on your PATH,
+build the CLI and run [hello.js](examples/runtime/hello.js) from the repository root.
 
 ```sh
-lake build
+lake build lemma
 .lake/build/bin/lemma run examples/runtime/hello.js
 ```
 
-The script prints `7`. The binary runs without a separate JS engine or build tools.
+The script prints `7` because multiplication takes precedence over addition.
 
-The [current grammar](docs/runtime.md) supports small decimal integers, addition,
-multiplication, grouping, quoted strings, concatenation, Booleans, negation
-and direct calls to one-parameter functions. Try `lemma run examples/runtime/flip.js` for nested calls.
-The parser also accepts empty statements and blocks, comments and a leading
-hashbang. The CLI rejects unsupported syntax and unsafe output.
-The [Lean library](Lemma.lean) exposes the same parser and pure evaluator for
-reasoning about scripts. Other [language models](Lemma/Source/) cover operations
-that the file runner cannot yet parse.
+```js
+console.log(1 + 2 * 3);
+```
+
+Try [flip.js](examples/runtime/flip.js) to see nested function calls.
+
+```sh
+.lake/build/bin/lemma run examples/runtime/flip.js
+```
+
+It prints `false` and then `true` on separate lines. Once built, the native
+executable runs without Lean, Lake, or a separate JavaScript engine.
 
 ## Check the example proof
 
