@@ -165,11 +165,21 @@ intrinsics when used. It excludes objects, symbols, the heap and imported
 code. The proof checks the emitted JavaScript. TypeScript checking,
 erasure, real engines and deployment behavior remain outside the theorem.
 
-The CLI checks that the theorem's type mentions the export and
-`MappedUnary.Correct`, and audits its transitive axioms against
-`propext` and `Quot.sound`. It requires fresh compiled modules, the
-expected audit marker for certificates and the pinned Lean revision.
-These checks assume a trusted executable and tool installation. A report
+The [Lean audit](../Leaner/Check/Project.lean) reads the original write
+separately from the witness, recovers the parameter and operation with
+the byte parser and constructs the expected `MappedUnary.Correct` type.
+It compares the full kernel type after removing local `let` bindings.
+It leaves the predicate and exported constant folded, so a changed premise,
+an implication from the claim to itself or a sibling definition fails.
+The approved proof applies `MappedUnary.certify` directly to the same six
+arguments, a kernel decision for the parse and reflexivity for the body.
+The audit also requires exactly `propext` and `Quot.sound` in the axiom
+closure. A toolchain change can require review of the proof term shape.
+
+The CLI requires fresh compiled modules, the expected audit marker for
+certificates and the pinned Lean revision. The caller still trusts the
+executable to supply the right bytes and names, the tool installation
+and the formal model. A report
 is a local record, without a signature or release assurance. Rebuild and
 recheck the request to validate it. Never run Lean text from an untrusted
 report.

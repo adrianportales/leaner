@@ -10,6 +10,7 @@ macro_rules! modules {
 type Module = (&'static str, &'static str);
 
 const BUNDLED: &[Module] = modules![
+    "Check/Project",
     "Runtime/Arithmetic",
     "Runtime/Binary64",
     "Runtime/Bitwise",

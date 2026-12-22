@@ -112,6 +112,21 @@ test('certify a deployed unary export and independently check the exact statemen
     /Unexpected project theorem axioms/);
   reject(code, /theorem negate_project_correct [\s\S]*? rfl/,
     'theorem negate_project_correct : True := by trivial', /Unexpected project theorem subject/);
+
+  // Each edit below still gives Lean a true theorem. Merely looking for the
+  // predicate, the export and the usual axioms misses these substitutions.
+  const subject = /Unexpected project theorem subject/;
+  const proof = 'MappedUnary.certify (by decide +kernel) rfl';
+  const type = code.match(/theorem negate_project_correct :\s+([\s\S]*?) :=/)[1];
+  reject(code, type + ' :=\n  ' + proof, 'False → ' + type + ' := fun _ => ' + proof, subject);
+  reject(code, type + ' :=\n  ' + proof, '(' + type + ') → (' + type + ') := fun h => h', subject);
+  reject(code, '116, 32, 102', '116, 32, 32, 102', subject); // Another valid layout.
+  reject(code, '.neg «negate»', '.neg (fun args => negate args)', subject);
+  for (const changed of [
+    'id (' + proof + ')',
+    'MappedUnary.certify (id (by decide +kernel)) rfl',
+    'MappedUnary.certify (by decide +kernel) (id rfl)',
+  ]) reject(code, proof, changed, /Unexpected project theorem proof/);
 });
 
 test('elaboration of a linked project makes no certification claim', t => {

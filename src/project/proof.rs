@@ -69,45 +69,37 @@ impl ProjectCompiler {
         let tree = parser
             .parse(source)
             .map_err(|e| diagnostics(&module.path, source, e))?;
-        let (export, witness) = module
+        let stem = module
             .path
             .rsplit('/')
             .next()
             .and_then(|file| file.strip_suffix(".js"))
-            .and_then(|stem| mapped_unary(source, stem, Node::root(&tree)))
-            .ok_or_else(|| {
-                problem(
-                    "JS_CERTIFICATE",
-                    "Expected one supported unary export and its exact source map trailer.".into(),
-                )
-            })?;
+            .unwrap_or_default();
+        let (export, witness) = mapped_unary(source, stem, Node::root(&tree)).ok_or_else(|| {
+            problem(
+                "JS_CERTIFICATE",
+                "Expected one supported unary export and its exact source map trailer.".into(),
+            )
+        })?;
         let namespace = &options.namespace;
         let target = safe_name(&export);
         let theorem = format!("{namespace}.{target}_project_correct");
         let linked = translation.lean();
+        // Keep the challenge independent of the witness printer. The Lean
+        // audit derives the requested operation from the original write.
+        let bytes = source.as_bytes();
         let code = format!(
             r#"import Leaner.Source.Local.MappedUnary
-import Lean.Elab.Command
-import Lean.Util.CollectAxioms
+import Leaner.Check.Project
 {linked}
 namespace {namespace}
 {witness}
 end {namespace}
 
-open Lean in
+set_option maxRecDepth 4096 in
 run_cmd do
-  let env ← getEnv
-  let name := "{theorem}".toName
-  let some (.thmInfo t) := env.checked.get.find? name
-    | throwError "Missing project theorem"
-  unless t.type.getUsedConstants.contains "{namespace}.{target}".toName &&
-      t.type.getUsedConstants.contains "Leaner.Source.Local.MappedUnary.Correct".toName do
-    throwError "Unexpected project theorem subject"
-  let closure := ((CollectAxioms.collect name).run env).run {{}} |>.2
-  unless closure.axioms.size == 2 && closure.axioms.contains "propext".toName &&
-      closure.axioms.contains "Quot.sound".toName do
-    throwError "Unexpected project theorem axioms"
-  IO.println "Checked {theorem}"
+  Leaner.Check.auditUnary {bytes:?} "{stem}" "{export}"
+    "{namespace}.{target}".toName "{theorem}".toName
 "#
         );
         Ok(CertificateCandidate {
