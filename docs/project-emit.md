@@ -247,11 +247,11 @@ contains these files, in addition to `main.ts`.
 | `node_modules/tslib/runtime.js` | `module` | Executable ES module for this example |
 
 The [package reader](../src/project/helper.rs) accepts the following
-small metadata shape. The optional `require` target stays inactive.
-For a fallback, substitute `default` for `import`. Exactly one of the
-two must be present. Keep `types` first for the compiler. The executable
-must be a portable `.js` filename directly in the package directory.
-The version takes 1–128 ASCII letters, digits, dots, plus signs or hyphens.
+small metadata shape. Keep `types` first for the compiler. The optional
+`require` target stays inactive for ES imports. Include at least one
+of `import` and `default`. Each must point to a portable `.js` filename
+directly in the package directory. The version takes 1–128 ASCII
+letters, digits, dots, plus signs or hyphens.
 
 ```json
 {
@@ -262,11 +262,21 @@ The version takes 1–128 ASCII letters, digits, dots, plus signs or hyphens.
     ".": {
       "types": "./index.d.ts",
       "import": "./runtime.js",
-      "require": "./legacy.cjs"
+      "require": "./legacy.cjs",
+      "default": "./fallback.js"
     }
   }
 }
 ```
+
+The loader follows [Node's conditional export order](https://nodejs.org/download/release/v22.16.0/docs/api/packages.html#conditional-exports)
+for this flat table. It reads the captured package bytes in source
+order. The first `import` or `default` entry selects the implementation.
+In the example, moving `default` before `import` selects `fallback.js`
+even if TypeScript writes exactly the same files. A missing selected
+module blocks the load. The loader never retries a later condition.
+Duplicate keys, invalid paths, unknown conditions and nested tables
+block selection even after a match.
 
 The compiler can request the declaration even when the emitted code
 uses no helpers. Only a reachable static `tslib` request selects a runtime
@@ -275,8 +285,11 @@ path and digest. The manifest carries this decision in
 `payload.loadPlan.payload.policy.helper`. The JavaScript digest appears
 in the module list. If the implementation may be missing, declare it in
 `probes` with kind `module`. Its absence blocks an actual import. A
-declaration never supplies code. Capture any further compiler probes
-explicitly. The loader does not discover other package files.
+declaration never supplies code. Only the selected implementation
+enters the executable graph through this request. Any other files listed
+in the input inventory still affect source freshness. Capture further
+compiler probes explicitly. The loader does not discover other package
+files.
 
 When a reachable emitted import selects this helper, the root
 `package.json` must declare `"type": "module"`. Its name cannot be

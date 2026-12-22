@@ -226,3 +226,84 @@ test('a nested package can change the module format of a leaf with no helper imp
   assert.deepEqual(JSON.parse(bytes).payload.loadPlan.payload.policy.helper.absent,
     ['dist/nested/package.json', 'dist/node_modules/tslib', 'dist/package.json']);
 });
+
+test('reordering import and default changes the loaded helper with identical TypeScript output', t => {
+  const { root, write, project, observeNode } = helperDirectory(t);
+  const item = fixture(decorated + '\nexport function mark() { return 7n; }\n');
+  const runtime = 'node_modules/tslib/runtime.js';
+  const fallback = 'node_modules/tslib/fallback.js';
+  const helper = body => 'export function __esDecorate() {} export function __runInitializers() { ' + body + ' }';
+  const implementations = { [runtime]: helper('return 0;'), [fallback]: helper('throw 29n;') };
+  const order = branches => JSON.stringify({ name: 'tslib', version: '0.0.0', type: 'module',
+    exports: { '.': { types: './index.d.ts', require: './legacy.cjs', ...branches } } });
+  const importFirst = order({ import: './runtime.js', default: './fallback.js' });
+  const defaultFirst = order({ default: './fallback.js', import: './runtime.js' });
+  for (const [path, bytes] of Object.entries({ ...item.files, ...implementations })) write(path, bytes);
+  write('project.json', JSON.stringify({
+    schema: 'LeanerProject/1.0', entry: 'main.ts', mode: item.mode, roots: item.roots,
+    files: Object.keys(item.files).map(path => ({ path, kind: item.kinds[path] ?? 'module' })),
+    probes: [runtime, fallback].map(path => ({ path, kind: 'module' })),
+  }));
+
+  let original;
+  for (const [config, condition, target, observed, wanted] of [
+    [importFirst, 'import', runtime, 'return 7', '.returned (.prim (.bigint 7))'],
+    [defaultFirst, 'default', fallback, 'throw 29', '.threw (.prim (.bigint 29)) none'],
+  ]) {
+    item.files[metadata] = config;
+    write(metadata, config);
+    const disk = reference(item);
+    assert.deepEqual(disk.diagnostics, []);
+    if (original) assert.deepEqual(disk.outputs, original.outputs);
+    const js = Buffer.from(disk.outputs.find(o => o.path === 'dist/main.js').bytes, 'hex');
+    write('dist/main.js', js);
+    observeNode(observed);
+
+    const { digest } = project('translate');
+    // Deploy only the selected helper entry.
+    const served = 'served-' + condition;
+    mkdirSync(join(root, served, 'dist'), { recursive: true });
+    mkdirSync(join(root, served, 'node_modules/tslib'), { recursive: true });
+    write(served + '/package.json', item.files['package.json']);
+    write(served + '/dist/main.js', js);
+    write(served + '/' + metadata, config);
+    write(served + '/' + target, implementations[target]);
+    const check = ['--expect', digest, '--deployed', served];
+    const bytes = readFileSync(join(root, 'out', digest + '.json'));
+    assert.equal(hash(bytes), digest);
+    const { payload } = JSON.parse(bytes);
+    const plan = payload.loadPlan.payload;
+    assert.equal(payload.materials.compilerEdges[0].to, declaration);
+    assert.equal(plan.policy.helper.condition, condition);
+    assert.equal(plan.policy.helper.digest, hash(config));
+    assert.equal(plan.policy.helper.target, target);
+    assert.equal(plan.requests[0].resolved, target);
+    assert.deepEqual(plan.modules, [
+      { path: 'dist/main.js', sha256: hash(js) }, { path: target, sha256: hash(implementations[target]) },
+    ]);
+    assert.equal(project('freshness', check).deployment, 'matched');
+    write(served + '/' + metadata, config === importFirst ? defaultFirst : importFirst);
+    assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
+    write(served + '/' + metadata, config);
+    verify(t, payload.lean.code + '\nopen Leaner.Source Leaner.Source.Heap\n' +
+      '#guard observe 8000 (Generated.mark []) == ' + wanted + '\n');
+    if (!original) original = { digest, check, bytes, outputs: disk.outputs };
+    else {
+      assert.notEqual(digest, original.digest);
+      assert.equal(project('freshness', original.check, 1)[0].code, 'CLI_STALE');
+    }
+  }
+
+  // A missing selected file never causes a retry of the next condition.
+  write(metadata, importFirst);
+  rmSync(join(root, runtime));
+  const missing = project('inventory', [], 1);
+  assert.equal(missing.loadPlan.helper.target, runtime);
+  assert.equal(missing.loadPlan.requests[0].resolved, null);
+  assert.ok(missing.loadPlan.blockers.some(d => d.message.includes(runtime)));
+  write(runtime, implementations[runtime]);
+  observeNode('return 7');
+  assert.equal(project('freshness', original.check).deployment, 'matched');
+  const path = join(root, 'out', original.digest + '.json');
+  assert.deepEqual(readFileSync(path), original.bytes);
+});

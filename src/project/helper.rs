@@ -3,7 +3,8 @@
 //! the live filesystem, the package manager or the host's module search path.
 use super::{EmitMode, FileKind, ProjectSnapshot, valid_path};
 use crate::javascript::link::ImportMapping;
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 
 const METADATA: &str = "node_modules/tslib/package.json";
@@ -24,7 +25,7 @@ pub struct HelperPackage {
     pub target: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {
     name: String,
@@ -34,23 +35,38 @@ struct Package {
     exports: Exports,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Exports {
-    #[serde(rename = ".")]
-    root: Conditions,
+    #[serde(rename = ".", deserialize_with = "ordered_conditions")]
+    root: Vec<(String, String)>,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Conditions {
-    types: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    import: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    default: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    require: Option<String>,
+// Reading this object through serde_json::Value would sort its keys.
+// The ES loader examines conditions in the order they occur in the file.
+fn ordered_conditions<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Vec<(String, String)>, D::Error> {
+    struct Conditions;
+    impl<'de> Visitor<'de> for Conditions {
+        type Value = Vec<(String, String)>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a flat helper export condition map")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut entries = Vec::new();
+            while let Some(entry) = map.next_entry()? {
+                if entries.len() == 4 {
+                    return Err(serde::de::Error::custom("too many helper conditions"));
+                }
+                entries.push(entry);
+            }
+            Ok(entries)
+        }
+    }
+    input.deserialize_map(Conditions)
 }
 
 // The root cannot use a package self-reference to redirect "tslib".
@@ -73,9 +89,12 @@ fn component(target: &str, suffix: &str) -> Option<String> {
     (!file.contains('/') && file.ends_with(suffix) && valid_path(&path)).then_some(path)
 }
 
-fn selection(bytes: &[u8]) -> Option<(String, &'static str, String)> {
-    // The typed reader rejects duplicate keys. Comparing shapes also rejects
-    // positional structs and explicit nulls in optional fields.
+fn selection(bytes: &[u8]) -> Option<(String, String, String)> {
+    // Require named objects even though Serde also accepts positional structs.
+    // Deserialize from the raw bytes again to retain key order and duplicates.
+    if !serde_json::from_slice::<serde_json::Value>(bytes).ok()?["exports"]["."].is_object() {
+        return None;
+    }
     let pkg: Package = serde_json::from_slice(bytes).ok()?;
     if pkg.name != "tslib"
         || pkg.kind != "module"
@@ -85,26 +104,34 @@ fn selection(bytes: &[u8]) -> Option<(String, &'static str, String)> {
             .version
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-        || serde_json::to_value(&pkg).ok()?
-            != serde_json::from_slice::<serde_json::Value>(bytes).ok()?
     {
         return None;
     }
-    let root = pkg.exports.root;
-    if root.types != "./index.d.ts" {
+    let mut selected = None;
+    let mut seen = BTreeSet::new();
+    for (name, file) in &pkg.exports.root {
+        if !seen.insert(name.as_str()) {
+            return None;
+        }
+        match name.as_str() {
+            "types" if file == "./index.d.ts" => {}
+            "require" => {
+                component(file, ".cjs")?;
+            }
+            "import" | "default" => {
+                // A match selects the file once. Later branches still have
+                // to satisfy the package profile, even when never loaded.
+                let target = component(file, ".js")?;
+                selected.get_or_insert((name.clone(), target));
+            }
+            _ => return None,
+        }
+    }
+    if !seen.contains("types") {
         return None;
     }
-    if let Some(require) = root.require {
-        component(&require, ".cjs")?;
-    }
-    // Allow exactly one applicable branch, so key order cannot silently
-    // change the decision. The inactive CommonJS target is never loaded.
-    let (condition, file) = match (root.import, root.default) {
-        (Some(file), None) => ("import", file),
-        (None, Some(file)) => ("default", file),
-        _ => return None,
-    };
-    Some((pkg.version, condition, component(&file, ".js")?))
+    let (condition, target) = selected?;
+    Some((pkg.version, condition, target))
 }
 
 impl HelperPackage {
@@ -131,7 +158,7 @@ impl HelperPackage {
             path: file.path.clone(),
             digest: file.digest.clone(),
             version,
-            condition: condition.into(),
+            condition,
             target,
         })
     }
@@ -257,15 +284,50 @@ mod tests {
     }
 
     #[test]
-    fn accept_only_unambiguous_explicit_module_targets() {
+    fn select_first_applicable_condition_in_package_order() {
+        let package = |keys: &str| {
+            format!(
+                r#"{{"name":"tslib","version":"1","type":"module","exports":{{".":{{"types":"./index.d.ts","require":"./unused.cjs",{keys}}}}}}}"#
+            )
+        };
+        for (keys, condition, file) in [
+            (r#""import":"./a.js","default":"./b.js""#, "import", "a.js"),
+            (r#""default":"./b.js","import":"./a.js""#, "default", "b.js"),
+            (
+                r#""\u0069mport":"./a.js","default":"./b.js""#,
+                "import",
+                "a.js",
+            ),
+        ] {
+            let selected = selection(package(keys).as_bytes()).unwrap();
+            assert_eq!(selected.1, condition);
+            assert_eq!(selected.2, format!("node_modules/tslib/{file}"));
+        }
+        // A match must not hide malformed or unmodelled branches.
+        for keys in [
+            r#""import":"./a.js","default":"./../b.js""#,
+            r#""default":"./b.js","import":"./other.cjs""#,
+            r#""import":"./a.js","\u0069mport":"./b.js""#,
+            r#""default":"./a.js","node":"./x.js""#,
+            r#""default":"./a.js","require":"./later.cjs""#,
+            r#""default":"./a.js","types":"./index.d.ts""#,
+            r#""import":"./a.js","default":{"node":"./x.js"}"#,
+        ] {
+            assert!(selection(package(keys).as_bytes()).is_none(), "{keys}");
+        }
+    }
+
+    #[test]
+    fn accept_only_explicit_module_targets() {
         let package = r#"{"name":"tslib","version":"1","type":"module","exports":{".":{"types":"./index.d.ts","require":"./unused.cjs","import":"./module.js"}}}"#;
         let selected = selection(package.as_bytes()).unwrap();
         assert_eq!(selected.1, "import");
         assert_eq!(selected.2, "node_modules/tslib/module.js");
         for invalid in [
+            r#"["tslib","1","module",{".":{"types":"./index.d.ts","import":"./module.js"}}]"#.into(),
+            r#"{"name":"tslib","version":"1","type":"module","exports":[{"types":"./index.d.ts","import":"./module.js"}]}"#.into(),
             package.replace("tslib", "elsewhere"),
             package.replace("index.d.ts", "unrelated.d.ts"),
-            package.replace(r#""import":"#, r#""default":"./other.js","import":"#),
             package.replace(r#""import":"#, r#""import":"./other.js","import":"#),
             package.replace(r#""import":"#, r#""default":null,"import":"#),
             package.replace("import", "browser"),
