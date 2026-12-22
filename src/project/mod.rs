@@ -4,6 +4,7 @@ mod emit;
 mod manifest;
 mod parser;
 mod plan;
+mod proof;
 mod publication;
 mod snapshot;
 mod translate;
@@ -12,6 +13,7 @@ mod worker;
 
 pub use emit::*;
 pub use plan::{LoadKind, LoadPlan, LoadRequest};
+pub use proof::CertificateCandidate;
 pub use publication::{StagedTranslation, TranslationArtifact, TranslationTarget};
 pub use snapshot::*;
 pub use translate::LinkedProject;

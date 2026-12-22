@@ -2,7 +2,7 @@
 //! As with snapshot capture, use stable directories with trusted ancestors.
 use super::{FileView, LinkedProject, ProjectBuild, ProjectSnapshot, ViewError, view};
 use crate::evidence::codec::hash;
-use crate::{CompileOptions, Diagnostic, JavaScriptModule};
+use crate::{CompileOptions, Diagnostic, JavaScriptBundle};
 use serde::Serialize;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -20,7 +20,7 @@ pub enum TranslationTarget {
 pub struct TranslationArtifact {
     bytes: Vec<u8>,
     digest: String,
-    modules: Vec<JavaScriptModule>,
+    pub(super) executable: JavaScriptBundle,
 }
 
 impl ProjectBuild {
@@ -52,7 +52,7 @@ impl ProjectBuild {
         .expect("translation records contain only strings, lists and structs");
         Ok(TranslationArtifact::from_bytes(
             bytes,
-            translation.executable.modules,
+            translation.executable,
         ))
     }
 }
@@ -67,12 +67,17 @@ fn output_root(root: &Path) -> io::Result<PathBuf> {
 }
 
 impl TranslationArtifact {
-    pub(super) fn from_bytes(bytes: Vec<u8>, modules: Vec<JavaScriptModule>) -> Self {
+    pub(super) fn from_bytes(bytes: Vec<u8>, executable: JavaScriptBundle) -> Self {
         Self {
             digest: hash(&bytes),
             bytes,
-            modules,
+            executable,
         }
+    }
+
+    /// The exact linked Lean source embedded in the generation.
+    pub fn lean(&self) -> &str {
+        &self.executable.code
     }
 
     /// Exact JSON bytes covered by the generation digest.
@@ -112,7 +117,12 @@ impl TranslationArtifact {
     /// recompiling, running JS or consulting the original source directory.
     /// Paths are relative to the deployment root, including the dist/ prefix.
     pub fn verify_deployment(&self, root: &Path) -> io::Result<()> {
-        let paths: Vec<_> = self.modules.iter().map(|m| m.path.as_str()).collect();
+        let paths: Vec<_> = self
+            .executable
+            .modules
+            .iter()
+            .map(|m| m.path.as_str())
+            .collect();
         let view = FileView::deployed(root, &paths).map_err(|e| {
             let kind = match e {
                 ViewError::Missing => io::ErrorKind::NotFound,
@@ -122,7 +132,7 @@ impl TranslationArtifact {
             };
             io::Error::new(kind, e)
         })?;
-        for module in &self.modules {
+        for module in &self.executable.modules {
             let path = &module.path;
             let Some(bytes) = view.read(path).map_err(io::Error::other)? else {
                 return Err(io::Error::new(
