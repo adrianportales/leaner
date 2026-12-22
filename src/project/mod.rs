@@ -1,6 +1,8 @@
 //! Opt-in project capture. The compatibility compiler does not use this module.
 //! See docs/snapshot.md for the input schema and docs/project-emit.md for W06.
 mod emit;
+mod manifest;
+mod parser;
 mod plan;
 mod publication;
 mod snapshot;

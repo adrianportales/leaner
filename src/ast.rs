@@ -57,6 +57,44 @@ pub(crate) struct Syntax {
     constant: Option<f64>,
 }
 
+// The JavaScript adapter allocates a fresh forward index for each child.
+// Check the complete tree shape before any infallible node lookups.
+pub(crate) fn module_tree(nodes: &[Syntax]) -> bool {
+    let Some(root) = nodes.first() else {
+        return false;
+    };
+    if root.kind != "Program"
+        || root.depth != 0
+        || !matches!(root.children.get("body"), Some(Child::Many(_)))
+    {
+        return false;
+    }
+    let mut seen = vec![false; nodes.len()];
+    seen[0] = true;
+    for (index, parent) in nodes.iter().enumerate() {
+        if !seen[index] || parent.kind.is_empty() {
+            return false;
+        }
+        for child in parent.children.values() {
+            let ids = match child {
+                Child::One(i) => std::slice::from_ref(i),
+                Child::Many(items) => items.as_slice(),
+            };
+            for &id in ids {
+                if id <= index
+                    || id >= nodes.len()
+                    || seen[id]
+                    || nodes[id].depth != parent.depth + 1
+                {
+                    return false;
+                }
+                seen[id] = true;
+            }
+        }
+    }
+    true
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Node<'a> {
     tree: &'a [Syntax],

@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TranslationTarget {
     JavaScript,
@@ -49,10 +49,7 @@ impl ProjectBuild {
             translation,
         })
         .expect("translation records contain only strings, lists and structs");
-        Ok(TranslationArtifact {
-            digest: hash(&bytes),
-            bytes,
-        })
+        Ok(TranslationArtifact::from_bytes(bytes))
     }
 }
 
@@ -66,6 +63,18 @@ fn output_root(root: &Path) -> io::Result<PathBuf> {
 }
 
 impl TranslationArtifact {
+    pub(super) fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            digest: hash(&bytes),
+            bytes,
+        }
+    }
+
+    /// Exact JSON bytes covered by the generation digest.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     /// SHA-256 of the complete JSON file, named `<digest>.json`.
     pub fn digest(&self) -> &str {
         &self.digest

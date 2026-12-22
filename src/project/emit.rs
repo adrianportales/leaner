@@ -103,7 +103,7 @@ pub struct ProjectBuild {
 }
 
 pub struct ProjectCompiler {
-    node: PathBuf,
+    pub(super) node: PathBuf,
     package: PathBuf,
     tools: Toolchain,
 }

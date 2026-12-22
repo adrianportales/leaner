@@ -38,11 +38,23 @@ pub(super) fn run(
     for (name, source) in FILES {
         fs::write(cwd.join(name), source)?;
     }
+    let mut command = Command::new(node);
+    command
+        .args(["--max-old-space-size=512", "worker.mjs", action])
+        .arg(package);
+    execute(command, cwd, input, limit)
+}
+
+pub(super) fn execute(
+    mut command: Command,
+    cwd: &Path,
+    input: &[u8],
+    limit: u64,
+) -> io::Result<Vec<u8>> {
     let request = cwd.join("request");
     let reply = cwd.join("reply");
     let error = cwd.join("error");
     fs::write(&request, input)?;
-    let mut command = Command::new(node);
     command.env_clear();
     // Node's Windows crypto initialization needs the system directory.
     #[cfg(windows)]
@@ -51,8 +63,6 @@ pub(super) fn run(
     }
     let mut child = command
         .current_dir(cwd)
-        .args(["--max-old-space-size=512", "worker.mjs", action])
-        .arg(package)
         .stdin(File::open(request)?)
         .stdout(Stdio::from(File::create(&reply)?))
         .stderr(Stdio::from(File::create(&error)?))

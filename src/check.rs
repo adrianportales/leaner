@@ -118,6 +118,29 @@ pub(crate) fn check(source: &str) -> Result<Vec<Syntax>, Vec<Rejection>> {
     checked_tree(analysis)
 }
 
+pub(crate) const JAVASCRIPT_ADAPTER: &str = concat!(
+    include_str!("javascript/fragments.cjs"),
+    "\n",
+    include_str!("javascript.cjs")
+);
+
+pub(crate) fn javascript_reply(bytes: &[u8]) -> io::Result<Result<Vec<Syntax>, Vec<Rejection>>> {
+    checked_javascript(serde_json::from_slice(bytes)?)
+}
+
+fn checked_javascript(analysis: Analysis) -> io::Result<Result<Vec<Syntax>, Vec<Rejection>>> {
+    let result = checked_tree(analysis);
+    if let Ok(nodes) = &result
+        && !crate::ast::module_tree(nodes)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid JavaScript parser tree.",
+        ));
+    }
+    Ok(result)
+}
+
 pub(crate) fn javascript_goal(
     source: &str,
     script: bool,
@@ -128,24 +151,14 @@ pub(crate) fn javascript_goal(
         (false, true) => "heap-module",
         (false, false) => "module",
     };
-    let analysis = analyze(
-        source,
-        concat!(
-            include_str!("javascript/fragments.cjs"),
-            "\n",
-            include_str!("javascript.cjs")
-        ),
-        "LEANER_ACORN",
-        "acorn",
-        goal,
-    )
-    .map_err(|e| {
-        vec![Rejection::at_start(
-            "CLI_ACORN",
-            format!("Could not parse JavaScript. Install Node.js and run npm ci. {e}"),
-        )]
-    })?;
-    checked_tree(analysis)
+    analyze(source, JAVASCRIPT_ADAPTER, "LEANER_ACORN", "acorn", goal)
+        .and_then(checked_javascript)
+        .map_err(|e| {
+            vec![Rejection::at_start(
+                "CLI_ACORN",
+                format!("Could not parse JavaScript. Install Node.js and run npm ci. {e}"),
+            )]
+        })?
 }
 
 fn checked_tree(analysis: Analysis) -> Result<Vec<Syntax>, Vec<Rejection>> {

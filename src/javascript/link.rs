@@ -108,10 +108,9 @@ pub fn compile_javascript_modules(
     files: &[(&str, &str)],
     options: &CompileOptions,
 ) -> Checked<JavaScriptBundle> {
-    crate::validate_options(Mode::JavaScript, options).map_err(|e| diagnostics(entry, "", e))?;
-    let (units, requests) = discover(entry, files, false)?;
-    compiler_stack(|| link(&units, requests, &options.namespace))
-        .map_err(|err| diagnostics(entry, "", vec![err]))?
+    compile_with_parser(entry, files, options, false, |source| {
+        check::javascript_goal(source, false, false)
+    })
 }
 
 /// Resolve an explicit closed set of strict ECMAScript modules and lower
@@ -126,10 +125,29 @@ pub fn compile_javascript_heap_modules(
     files: &[(&str, &str)],
     options: &CompileOptions,
 ) -> Checked<JavaScriptBundle> {
-    crate::validate_options(Mode::Heap, options).map_err(|e| diagnostics(entry, "", e))?;
-    let (units, requests) = discover(entry, files, true)?;
-    compiler_stack(|| live::link(&units, requests, &options.namespace))
-        .map_err(|err| diagnostics(entry, "", vec![err]))?
+    compile_with_parser(entry, files, options, true, |source| {
+        check::javascript_goal(source, false, true)
+    })
+}
+
+pub(crate) fn compile_with_parser(
+    entry: &str,
+    files: &[(&str, &str)],
+    options: &CompileOptions,
+    heap: bool,
+    parse: impl Fn(&str) -> Result<Vec<Syntax>, Vec<Rejection>>,
+) -> Checked<JavaScriptBundle> {
+    let mode = if heap { Mode::Heap } else { Mode::JavaScript };
+    crate::validate_options(mode, options).map_err(|e| diagnostics(entry, "", e))?;
+    let (units, requests) = discover(entry, files, heap, parse)?;
+    compiler_stack(|| {
+        if heap {
+            live::link(&units, requests, &options.namespace)
+        } else {
+            link(&units, requests, &options.namespace)
+        }
+    })
+    .map_err(|err| diagnostics(entry, "", vec![err]))?
 }
 
 pub(crate) fn static_request<'a>(
@@ -188,6 +206,7 @@ fn discover<'a>(
     entry: &str,
     files: &[(&'a str, &'a str)],
     heap: bool,
+    parse: impl Fn(&str) -> Result<Vec<Syntax>, Vec<Rejection>>,
 ) -> Checked<(Vec<Unit<'a>>, Vec<ModuleRequest>)> {
     let mut sources = HashMap::new();
     for &(path, source) in files {
@@ -234,7 +253,7 @@ fn discover<'a>(
             // Lean JSON grammar constructs the default export from its bytes.
             vec![Syntax::default()]
         } else {
-            match check::javascript_goal(source, false, heap) {
+            match parse(source) {
                 Ok(tree) => tree,
                 Err(errors) if !eager && errors.iter().all(|e| e.code == "JS_SYNTAX") => {
                     load_error = Some("syntaxError");

@@ -87,9 +87,75 @@ changes can affect capture evidence without changing the execution model.
 Use a trusted checker and a stable file inventory. This stage neither
 publishes a deployment nor proves equivalence to the TypeScript source.
 
+## Produce a static translation manifest
+
+Use the [manifest producer](../src/project/manifest.rs) for a closed,
+relative JavaScript module graph. Supply the SHA-256 of the trusted driver
+build as 64 lowercase hex digits in `producer`. The caller identifies that
+build. The library does not attest it.
+
+```rust
+use leaner::project::{EmitMode, TranslationTarget};
+
+let artifact = compiler.manifest_artifact(
+    &snapshot, EmitMode::Standard, &options, TranslationTarget::Heap, &producer,
+)?;
+let bytes = artifact.bytes();
+artifact.stage(output_root)?.publish()?;
+```
+
+This runs the pinned project check again. The inventory and linker parse
+the actual JavaScript independently using the same parser, then must agree
+on the ordered reachable module identities and every resolved request.
+Neither reads code through the maps. Both use the selected project Node
+executable and a private copy of Acorn 8.15.0's `dist/acorn.js` after
+checking its SHA-256. Set `LEANER_ACORN` to the absolute package directory
+if it is outside the compiler checkout. The parser worker clears the
+environment and has a 60-second deadline and a 32 MiB reply limit per
+module. As with W06, the selected installation and its ancestors must be
+stable and trusted.
+
+The [wire format](../specs/03-compiler.md#cp-02--canonical-transport)
+uses one `ArtifactManifest` 1.0 envelope with a nested `LoadPlan` 1.0
+envelope. The manifest is limited to 32 MiB. Payload digests cover compact
+UTF-8 JSON with sorted keys, decimal strings for counts and offsets, and
+no trailing newline. The generation digest covers the complete outer
+envelope. The generated Lean text is a UTF-8 string. Its own digest covers
+the exact decoded file bytes.
+
+- The shared request ID hashes the ASCII lines `ProjectTranslationRequest/1.0`,
+  producer hex and the SHA-256 hex of the canonical `payload.request`, joined
+  by LF with no trailing LF. The request binds the W06 request, entry, mode,
+  target, namespace, profile and policy digest.
+- The plan lists entry, reachable writes in discovery order, request sites,
+  runtime path bindings and the static loader policy. Its dependencies are
+  the snapshot request ID, emit bundle digest, Acorn digest and embedded
+  parser adapter digest, in that order. The adapter consists of
+  `src/javascript/fragments.cjs`, one LF and `src/javascript.cjs`.
+- The manifest dependencies are the snapshot request ID and the payload
+  digests of the facts, bundle and load plan, followed by the Lean file
+  digest. Materials include file identities, probes, ordered compiler
+  edges, effective options and all writes. Keep the original snapshot,
+  facts and bundle separately to replay their full contents.
+- The origin table carries the compiler's advisory statement and helper
+  information. Inline helper identities and dependency names are distinct
+  from module requests. A helper import appearing in actual JavaScript
+  follows the same resolver as every other import.
+- The Lean import list follows the [bundled verifier catalog](../src/runtime.rs)
+  in dependency order. The recorded toolchain is the intended version.
+  Elaboration and certification both have status `notRequested`.
+
+To check a published manifest, regenerate from a fresh capture, require
+the expected generation digest, then call `artifact.verify(output_root)`.
+A changed map or previously missing package file can invalidate the
+generation while the executable graph and Lean text remain unchanged.
+Package bytes participate in input identity. Package export conditions
+are outside the relative loader.
+
 ## Publish and check a translation
 
-Use an existing, dedicated output directory with trusted ancestors. Keep
+Both the manifest and the smaller `ProjectTranslation/1.0` record use
+the same publisher. Use an existing, dedicated output directory with trusted ancestors. Keep
 the directory stable during staging and publication. Given a checked build
 and its immutable snapshot, select `TranslationTarget::JavaScript` or
 `TranslationTarget::Heap` and handle translation diagnostics before writing.
@@ -105,7 +171,8 @@ println!("{}", artifact.digest());
 
 The [publisher](../src/project/publication.rs) writes one
 `<sha256>.json` file per generation. The digest covers the exact JSON
-bytes, including the `ProjectTranslation/1.0` schema, target, namespace
+bytes. For `build.translation_artifact` these include the
+`ProjectTranslation/1.0` schema, target, namespace
 and complete `LinkedProject` under `translation`. This includes generated
 Lean text and references to capture evidence by digest. Retain the capture
 records separately. The file carries no certificate or deployment approval.

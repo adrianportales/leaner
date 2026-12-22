@@ -1,7 +1,7 @@
 //! Resolve emitted static ES module requests without requiring a successful
 //! lowering. Inspect every reachable sibling even after an unresolved edge.
 use super::{ProjectBuild, ProjectSnapshot};
-use crate::ast::Node;
+use crate::ast::{Node, Syntax};
 use crate::evidence::codec::{MAX_ITEMS, hash};
 use crate::javascript::link::{static_request, valid};
 use crate::{Diagnostic, JavaScriptModule, Rejection, check, diagnostics};
@@ -50,7 +50,9 @@ impl ProjectBuild {
     /// admission blockers. Invalid evidence and parser tool failures are errors.
     pub fn load_plan(&self, snapshot: &ProjectSnapshot) -> Result<LoadPlan, Vec<Diagnostic>> {
         let inputs = self.javascript_inputs(snapshot)?;
-        inventory(inputs.entry, &inputs.files, inputs.blockers)
+        inventory_with_parser(inputs.entry, &inputs.files, inputs.blockers, |source| {
+            check::javascript_goal(source, false, true)
+        })
     }
 }
 
@@ -77,10 +79,11 @@ fn request_sites(root: Node<'_>) -> Vec<(Node<'_>, Node<'_>, LoadKind)> {
     sites
 }
 
-fn inventory(
+pub(super) fn inventory_with_parser(
     entry: Option<&str>,
     files: &[(&str, &str)],
     blockers: Vec<Diagnostic>,
+    parse: impl Fn(&str) -> Result<Vec<Syntax>, Vec<Rejection>>,
 ) -> Result<LoadPlan, Vec<Diagnostic>> {
     let mut plan = LoadPlan {
         entry: entry.map(str::to_owned),
@@ -130,7 +133,7 @@ fn inventory(
             )])?;
             continue;
         }
-        let tree = match check::javascript_goal(source, false, true) {
+        let tree = match parse(source) {
             Ok(tree) => tree,
             Err(errors) => {
                 report(errors)?;
@@ -189,6 +192,16 @@ fn inventory(
 mod tests {
     use super::*;
 
+    fn inventory(
+        entry: Option<&str>,
+        files: &[(&str, &str)],
+        blockers: Vec<Diagnostic>,
+    ) -> Result<LoadPlan, Vec<Diagnostic>> {
+        inventory_with_parser(entry, files, blockers, |source| {
+            check::javascript_goal(source, false, true)
+        })
+    }
+
     #[test]
     fn emitted_helper_requests_are_followed_even_without_compiler_edges() {
         let files = [
@@ -231,6 +244,7 @@ mod tests {
         assert_eq!(plan.blockers.len(), 2);
         assert!(plan.blockers.iter().all(|d| d.code == "JS_DYNAMIC"));
     }
+
     #[test]
     fn inventory_retains_valid_siblings_and_ignores_quoted_module_text() {
         let files = [
