@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { cases } from './corpus/inventory.mjs';
+import { disposition, outcome } from './test262/reference-result.mjs';
 import { bigintCases } from './test262/bigint-selection.mjs';
 
 const cli = fileURLToPath(new URL('test262/reference.mjs', import.meta.url));
@@ -54,3 +55,50 @@ function checkReference(t, bigint) {
   assert.equal(wrong.reason, 'image-mismatch');
   assert.equal(wrong.counts.passed, 0);
 }
+
+const expected = 'c'.repeat(64);
+const reply = (status = 'pass', overrides = {}) => ({
+  status: 0, stderr: '',
+  stdout: JSON.stringify({ node: 'v22.16.0', v8: '12.4', status, executedSha256: expected, ...overrides }) + '\n',
+});
+
+test('Docker access denied leaves scripts unexecuted and the selection blocked', () => {
+  for (const proc of [
+    { error: { code: 'ENOENT' } },
+    { error: { code: 'EACCES' } },
+    { status: 125 },
+    { status: 126, stdout: '', stderr: 'docker: permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock\n' },
+  ]) {
+    const skipped = outcome(proc, expected);
+    assert.deepEqual(skipped, { status: 'skipped', reason: 'docker-unavailable' });
+    assert.deepEqual(disposition([skipped, { status: 'skipped' }]),
+      { status: 'blocked', reason: 'docker-unavailable' });
+    assert.equal(disposition([outcome(reply('reference-failure'), expected), skipped]).status, 'failed');
+  }
+});
+
+test('a successful reference requires a verified receipt for the exact script', () => {
+  const passed = outcome(reply(), expected);
+  assert.deepEqual(passed, { status: 'pass', node: 'v22.16.0', v8: '12.4', executedSha256: expected });
+  assert.equal(disposition([passed]).status, 'passed');
+  assert.equal(disposition([passed, { status: 'skipped' }]).status, 'failed');
+  const harness = outcome(reply('harness-failure'), expected);
+  assert.equal(harness.status, 'harness-failure');
+  assert.equal(Object.hasOwn(harness, 'executedSha256'), false);
+  const failure = outcome(reply('reference-failure'), expected);
+  assert.equal(failure.status, 'reference-failure');
+  assert.equal(failure.executedSha256, expected);
+  for (const [proc, reason] of [
+    [{ status: 126, stderr: 'worker executable refused' }, 'worker-failure'],
+    [{ status: 1 }, 'worker-failure'],
+    [{ status: 124 }, 'timeout'],
+    [{ error: { code: 'ETIMEDOUT' } }, 'timeout'],
+    [{ ...reply(), stdout: 'null\n' }, 'invalid-report'],
+    [reply('pass', { executedSha256: 'd'.repeat(64) }), 'invalid-report'],
+    [reply('pass', { node: 'v23.0.0' }), 'invalid-report'],
+    [reply('pass', { v8: [] }), 'invalid-report'],
+    [reply('unknown'), 'invalid-report'],
+  ]) {
+    assert.deepEqual(outcome(proc, expected), { status: 'exhausted', reason });
+  }
+});
