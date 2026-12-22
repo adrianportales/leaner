@@ -1,6 +1,6 @@
 //! Resolve emitted static ES module requests without requiring a successful
 //! lowering. Inspect every reachable sibling even after an unresolved edge.
-use super::{ProjectBuild, ProjectSnapshot};
+use super::{HelperPackage, ProjectBuild, ProjectSnapshot};
 use crate::ast::{Node, Syntax};
 use crate::evidence::codec::{MAX_ITEMS, hash};
 use crate::javascript::link::{static_request, valid};
@@ -36,6 +36,8 @@ pub struct LoadPlan {
     pub modules: Vec<JavaScriptModule>,
     pub requests: Vec<LoadRequest>,
     pub blockers: Vec<Diagnostic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub helper: Option<HelperPackage>,
 }
 
 impl LoadPlan {
@@ -50,9 +52,13 @@ impl ProjectBuild {
     /// admission blockers. Invalid evidence and parser tool failures are errors.
     pub fn load_plan(&self, snapshot: &ProjectSnapshot) -> Result<LoadPlan, Vec<Diagnostic>> {
         let inputs = self.javascript_inputs(snapshot)?;
-        inventory_with_parser(inputs.entry, &inputs.files, inputs.blockers, |source| {
-            check::javascript_goal(source, false, true)
-        })
+        inventory_with_parser(
+            inputs.entry,
+            &inputs.files,
+            inputs.blockers,
+            inputs.helper.as_ref(),
+            |source| check::javascript_goal(source, false, true),
+        )
     }
 }
 
@@ -83,12 +89,14 @@ pub(super) fn inventory_with_parser(
     entry: Option<&str>,
     files: &[(&str, &str)],
     blockers: Vec<Diagnostic>,
+    helper: Option<&HelperPackage>,
     parse: impl Fn(&str) -> Result<Vec<Syntax>, Vec<Rejection>>,
 ) -> Result<LoadPlan, Vec<Diagnostic>> {
     let mut plan = LoadPlan {
         entry: entry.map(str::to_owned),
         modules: vec![],
         requests: vec![],
+        helper: None,
         blockers,
     };
     let Some(entry) = entry else { return Ok(plan) };
@@ -158,7 +166,13 @@ pub(super) fn inventory_with_parser(
                 ));
                 None
             } else {
-                match static_request(path, item, spec, &sources, false) {
+                let mapping = helper.map(HelperPackage::mapping);
+                if mapping
+                    .is_some_and(|m| spec.units().iter().copied().eq(m.specifier.encode_utf16()))
+                {
+                    plan.helper = helper.cloned();
+                }
+                match static_request(path, item, spec, &sources, false, mapping) {
                     Ok((_, target)) => {
                         if seen.insert(target) {
                             pending.push_back((target, format!("{chain} -> {target}")));
@@ -197,7 +211,7 @@ mod tests {
         files: &[(&str, &str)],
         blockers: Vec<Diagnostic>,
     ) -> Result<LoadPlan, Vec<Diagnostic>> {
-        inventory_with_parser(entry, files, blockers, |source| {
+        inventory_with_parser(entry, files, blockers, None, |source| {
             check::javascript_goal(source, false, true)
         })
     }

@@ -3,8 +3,8 @@
 use super::parser::{ACORN, Parser};
 use super::plan::inventory_with_parser;
 use super::{
-    EmitMode, LoadPlan, ProjectBuild, ProjectCompiler, ProjectSnapshot, TranslationArtifact,
-    TranslationTarget,
+    EmitMode, HelperPackage, LoadPlan, ProjectBuild, ProjectCompiler, ProjectSnapshot,
+    TranslationArtifact, TranslationTarget,
 };
 use crate::evidence::codec::{digest, hash};
 use crate::javascript::link::compile_with_parser;
@@ -123,9 +123,13 @@ impl ProjectCompiler {
             .map_err(|e| problem("CLI_PROJECT", e))?;
         let js = build.javascript_inputs(snapshot)?;
         let parser = Parser::new(&self.node).map_err(|e| problem("CLI_ACORN", e))?;
-        let graph = inventory_with_parser(js.entry, &js.files, js.blockers, |source| {
-            parser.parse(source)
-        })?;
+        let graph = inventory_with_parser(
+            js.entry,
+            &js.files,
+            js.blockers,
+            js.helper.as_ref(),
+            |source| parser.parse(source),
+        )?;
         Ok((build, graph))
     }
 
@@ -156,7 +160,9 @@ impl ProjectCompiler {
         }
         let parser = Parser::new(&self.node).map_err(|e| problem("CLI_ACORN", e.to_string()))?;
         let graph =
-            inventory_with_parser(js.entry, &js.files, vec![], |source| parser.parse(source))?;
+            inventory_with_parser(js.entry, &js.files, vec![], js.helper.as_ref(), |source| {
+                parser.parse(source)
+            })?;
         let Some(entry) = graph.entry.as_deref().filter(|_| graph.is_closed()) else {
             return Err(graph.blockers);
         };
@@ -165,6 +171,7 @@ impl ProjectCompiler {
             &js.files,
             options,
             target == TranslationTarget::Heap,
+            js.helper.as_ref().map(HelperPackage::mapping),
             |source| parser.parse(source),
         )?;
         if !graph.agrees(&linked) {
@@ -182,11 +189,16 @@ impl ProjectCompiler {
                 })
             })
             .collect();
-        let policy = json!({
+        let mut policy = json!({
             "attributes":"reject", "conditions":[], "dynamic":"reject", "externalContracts":[],
             "goal":"module", "host":"closedModuleGraph", "numbers":"js", "resolution":"relative-explicit-js",
             "sourceMaps":"advisory",
         });
+        if let Some(helper) = &graph.helper {
+            policy["conditions"] = json!(["import"]);
+            policy["resolution"] = json!("relative-explicit-js-and-tslib");
+            policy["helper"] = json!(helper);
+        }
         let request = json!({
             "compilerRequest":build.request, "disposition":"translate", "entry":inputs.entry,
             "mode":mode, "namespace":options.namespace, "policy":hash(&encode(&policy)),
@@ -242,6 +254,10 @@ impl ProjectCompiler {
                 "Translation manifest exceeds 32 MiB.".into(),
             ));
         }
-        Ok(TranslationArtifact::from_bytes(bytes, graph.modules))
+        Ok(TranslationArtifact::from_bytes(
+            bytes,
+            graph.modules,
+            graph.helper,
+        ))
     }
 }

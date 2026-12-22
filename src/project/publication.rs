@@ -1,6 +1,8 @@
 //! Immutable translation generations under a caller-designated output root.
 //! As with snapshot capture, use stable directories with trusted ancestors.
-use super::{FileView, LinkedProject, ProjectBuild, ProjectSnapshot, ViewError, view};
+use super::{
+    FileView, HelperPackage, LinkedProject, ProjectBuild, ProjectSnapshot, ViewError, view,
+};
 use crate::evidence::codec::hash;
 use crate::{CompileOptions, Diagnostic, JavaScriptModule};
 use serde::Serialize;
@@ -21,6 +23,7 @@ pub struct TranslationArtifact {
     bytes: Vec<u8>,
     digest: String,
     modules: Vec<JavaScriptModule>,
+    helper: Option<HelperPackage>,
 }
 
 impl ProjectBuild {
@@ -50,9 +53,20 @@ impl ProjectBuild {
             translation: &translation,
         })
         .expect("translation records contain only strings, lists and structs");
+        let helper = if translation
+            .executable
+            .requests
+            .iter()
+            .any(|r| r.specifier == "tslib")
+        {
+            HelperPackage::select(snapshot, self.facts.mode)
+        } else {
+            None
+        };
         Ok(TranslationArtifact::from_bytes(
             bytes,
             translation.executable.modules,
+            helper,
         ))
     }
 }
@@ -67,11 +81,16 @@ fn output_root(root: &Path) -> io::Result<PathBuf> {
 }
 
 impl TranslationArtifact {
-    pub(super) fn from_bytes(bytes: Vec<u8>, modules: Vec<JavaScriptModule>) -> Self {
+    pub(super) fn from_bytes(
+        bytes: Vec<u8>,
+        modules: Vec<JavaScriptModule>,
+        helper: Option<HelperPackage>,
+    ) -> Self {
         Self {
             digest: hash(&bytes),
             bytes,
             modules,
+            helper,
         }
     }
 
@@ -108,11 +127,20 @@ impl TranslationArtifact {
         self.check_bytes(&self.destination(&output_root(root)?))
     }
 
-    /// Check the executable files against this sealed translation without
+    /// Check the executable files and any selected package metadata without
     /// recompiling, running JS or consulting the original source directory.
     /// Paths are relative to the deployment root, including the dist/ prefix.
     pub fn verify_deployment(&self, root: &Path) -> io::Result<()> {
-        let paths: Vec<_> = self.modules.iter().map(|m| m.path.as_str()).collect();
+        let files = self
+            .modules
+            .iter()
+            .map(|m| (m.path.as_str(), m.sha256.as_str()))
+            .chain(
+                self.helper
+                    .iter()
+                    .map(|p| (p.path.as_str(), p.digest.as_str())),
+            );
+        let paths: Vec<_> = files.clone().map(|(path, _)| path).collect();
         let view = FileView::deployed(root, &paths).map_err(|e| {
             let kind = match e {
                 ViewError::Missing => io::ErrorKind::NotFound,
@@ -122,18 +150,17 @@ impl TranslationArtifact {
             };
             io::Error::new(kind, e)
         })?;
-        for module in &self.modules {
-            let path = &module.path;
+        for (path, expected) in files {
             let Some(bytes) = view.read(path).map_err(io::Error::other)? else {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
-                    format!("Missing deployed module {path}."),
+                    format!("Missing deployed file {path}."),
                 ));
             };
-            if hash(bytes) != module.sha256 {
+            if hash(bytes) != expected {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("Deployed module {path} differs from the translation."),
+                    format!("Deployed file {path} differs from the translation."),
                 ));
             }
         }

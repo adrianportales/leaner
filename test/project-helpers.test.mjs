@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { run } from './project/harness.mjs';
+import { cli, verify } from './support.mjs';
+import { hash, run } from './project/harness.mjs';
 import { reference } from './project/reference.mjs';
 
 const decorated = 'function deco(...args: any[]): void {} @deco export class C {}';
@@ -62,4 +67,89 @@ test('user-written bare imports and undeclared helper lookups remain outside the
   const mislabeled = fixture(decorated);
   mislabeled.kinds[metadata] = 'module';
   assert.throws(() => run(mislabeled), /package/);
+});
+
+// Run only these fixed, local fixtures. The helper bodies exercise loading
+// and module initialization. They do not model the published tslib package.
+test('changing just the captured helper changes initialization in Node and the linked Lean heap', t => {
+  const root = mkdtempSync(join(tmpdir(), 'leaner-helpers-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const name of ['dist', 'node_modules/tslib', 'out']) mkdirSync(join(root, name), { recursive: true });
+  const write = (path, content) => writeFileSync(join(root, path), content);
+  const item = fixture(decorated + '\nexport function mark() { return 7n; }\n');
+  const runtime = 'node_modules/tslib/runtime.js';
+  const legacy = 'node_modules/tslib/legacy.cjs';
+  const pkg = JSON.parse(item.files[metadata]);
+  pkg.exports['.'].require = './legacy.cjs';
+  item.files[metadata] = JSON.stringify(pkg);
+  for (const [path, bytes] of Object.entries(item.files)) write(path, bytes);
+  write('project.json', JSON.stringify({
+    schema: 'LeanerProject/1.0', entry: 'main.ts', mode: item.mode, roots: item.roots,
+    files: Object.keys(item.files).map(path => ({ path, kind: item.kinds[path] ?? 'module' })),
+    probes: [runtime, legacy].map(path => ({ path, kind: 'module' })),
+  }));
+  const disk = reference(item);
+  assert.deepEqual(disk.diagnostics, []);
+  const emitted = Buffer.from(disk.outputs.find(o => o.path === 'dist/main.js').bytes, 'hex');
+  write('dist/main.js', emitted);
+
+  function project(operation, args = [], expected = 0) {
+    const flags = operation === 'inventory' ? [] : ['--heap', '-o', 'out'];
+    const result = spawnSync(cli, ['--json', '--project', operation, 'project.json', ...flags, ...args], {
+      cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, expected, result.stderr || result.stdout.slice(0, 1000));
+    if (result.stderr) assert.equal(result.stdout, '');
+    return JSON.parse(result.stderr || result.stdout);
+  }
+
+  const blocked = project('inventory', [], 1);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.loadPlan.requests[0].specifier, 'tslib');
+  assert.equal(blocked.loadPlan.requests[0].resolved, null);
+  assert.ok(blocked.loadPlan.blockers.some(d => d.message.includes(runtime)));
+  let previous;
+  for (const [body, observed, wanted] of [
+    ['return 0;', 'return 7', '.returned (.prim (.bigint 7))'],
+    ['throw 11n;', 'throw 11', '.threw (.prim (.bigint 11)) none'],
+  ]) {
+    const helper = 'export function __esDecorate() {} export function __runInitializers() { ' + body + ' }';
+    write(runtime, helper);
+    const { digest } = project('translate');
+    const path = join(root, 'out', digest + '.json');
+    const bytes = readFileSync(path);
+    assert.equal(digest, hash(bytes));
+    const { payload } = JSON.parse(bytes);
+    const graph = payload.loadPlan.payload;
+    assert.deepEqual(graph.modules, [
+      { path: 'dist/main.js', sha256: hash(emitted) }, { path: runtime, sha256: hash(helper) },
+    ]);
+    assert.equal(graph.policy.helper.digest, hash(item.files[metadata]));
+    const check = ['--expect', digest, '--deployed', '.'];
+    assert.equal(project('freshness', check).deployment, 'matched');
+    if (previous) {
+      assert.notEqual(previous.digest, digest);
+      assert.equal(project('freshness', previous.check, 1)[0].code, 'CLI_STALE');
+      assert.deepEqual(readFileSync(previous.path), previous.bytes);
+    }
+    previous = { check, digest, path, bytes };
+
+    const node = spawnSync(process.execPath, ['--input-type=module', '-e',
+      'try { const mod = await import("./dist/main.js"); console.log("return", String(mod.mark())) }' +
+      ' catch (e) { if (typeof e !== "bigint") throw e; console.log("throw", String(e)) }'],
+    { cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    assert.ifError(node.error);
+    assert.equal(node.status, 0, node.stderr);
+    assert.equal(node.stdout.trim(), observed);
+    verify(t, payload.lean.code + '\nopen Leaner.Source Leaner.Source.Heap\n' +
+      '#guard observe 8000 (Generated.mark []) == ' + wanted + '\n');
+  }
+  const { check, path, bytes } = previous;
+  write(metadata, item.files[metadata].replace('"import"', '"default"'));
+  assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
+  write(metadata, item.files[metadata]);
+  write(legacy, 'throw new Error("inactive condition");');
+  assert.equal(project('freshness', check, 1)[0].code, 'CLI_STALE');
+  assert.deepEqual(readFileSync(path), bytes);
 });

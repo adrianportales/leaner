@@ -105,3 +105,154 @@ fn helper_resolution_never_falls_back_to_an_ambient_package() {
         .unwrap_err();
     assert!(err.to_string().contains("tslib package metadata"), "{err}");
 }
+
+// A local load fixture with the requested export names, without a claim
+// about the real tslib implementation or decorator behavior.
+const BODY: &str =
+    "export function __esDecorate() {} export function __runInitializers() { return 0; }";
+
+#[test]
+fn a_captured_helper_module_participates_in_lowering_and_freshness() {
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+    let driver = compiler();
+    let source = tempfile::tempdir().unwrap();
+    let root = source.path();
+    let plan = request(&driver, root, DECORATED);
+    fs::write(root.join(RUNTIME), BODY).unwrap();
+    let capture = || ProjectSnapshot::capture(root, &plan, &"1".repeat(64)).unwrap();
+    let options = leaner::CompileOptions::default();
+    let mode = EmitMode::ImportHelpers;
+    let target = TranslationTarget::Heap;
+    let translate = |snapshot: &ProjectSnapshot| {
+        driver
+            .manifest_artifact(snapshot, mode, &options, target, &"2".repeat(64))
+            .unwrap()
+    };
+    let snapshot = capture();
+    let (build, graph) = driver.inventory(&snapshot, mode).unwrap();
+    assert!(graph.is_closed(), "{:?}", graph.blockers);
+    assert_eq!(graph.requests.len(), 1);
+    assert_eq!(graph.requests[0].resolved.as_deref(), Some(RUNTIME));
+    assert_eq!(graph.modules[1].path, RUNTIME);
+    assert_eq!(
+        graph.modules[1].sha256,
+        format!("{:x}", Sha256::digest(BODY))
+    );
+    assert_eq!(build.load_plan(&snapshot).unwrap(), graph);
+    let artifact = translate(&snapshot);
+    let compact = build
+        .translation_artifact(&snapshot, &options, target)
+        .unwrap();
+    let manifest: Value = serde_json::from_slice(artifact.bytes()).unwrap();
+    let load = &manifest["payload"]["loadPlan"]["payload"];
+    assert_eq!(load["modules"], json!(graph.modules));
+    assert_eq!(load["policy"]["conditions"], json!(["import"]));
+    assert_eq!(load["policy"]["helper"]["path"], PKG);
+    assert_eq!(load["policy"]["helper"]["condition"], "import");
+    assert_eq!(
+        load["policy"]["helper"]["digest"],
+        format!("{:x}", Sha256::digest(METADATA))
+    );
+    assert_eq!(load["policy"]["helper"]["target"], RUNTIME);
+    assert_eq!(load["requests"][0]["specifier"], "tslib");
+    assert_eq!(load["requests"][0]["resolved"], RUNTIME);
+    assert_eq!(
+        manifest["payload"]["materials"]["compilerEdges"][0]["to"],
+        DECL
+    );
+
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path();
+    artifact.stage(output).unwrap().publish().unwrap();
+    fs::create_dir(root.join("dist")).unwrap();
+    let main = build
+        .bundle
+        .outputs
+        .iter()
+        .find(|o| o.path == "dist/main.js")
+        .unwrap();
+    fs::write(root.join("dist/main.js"), &main.bytes).unwrap();
+    for checked in [&artifact, &compact] {
+        checked.verify_deployment(root).unwrap();
+        fs::write(root.join(RUNTIME), BODY.replace("0", "1")).unwrap();
+        assert!(checked.verify_deployment(root).is_err());
+        fs::write(root.join(RUNTIME), BODY).unwrap();
+        fs::write(root.join(PKG), METADATA.replace("import", "default")).unwrap();
+        assert!(checked.verify_deployment(root).is_err());
+        fs::write(root.join(PKG), METADATA).unwrap();
+    }
+    fs::write(root.join(RUNTIME), BODY.replace("0", "1")).unwrap();
+    let changed = translate(&capture());
+    assert_ne!(artifact.digest(), changed.digest());
+    assert!(changed.verify(output).is_err());
+    fs::write(root.join(RUNTIME), BODY).unwrap();
+    fs::write(root.join(PKG), METADATA.replace("import", "default")).unwrap();
+    let other_condition = translate(&capture());
+    let other: Value = serde_json::from_slice(other_condition.bytes()).unwrap();
+    let other_load = &other["payload"]["loadPlan"]["payload"];
+    assert_eq!(load["modules"], other_load["modules"]);
+    assert_eq!(other_load["policy"]["helper"]["condition"], "default");
+    assert_ne!(other_condition.digest(), artifact.digest());
+    assert!(other_condition.verify(output).is_err());
+    artifact.verify(output).unwrap();
+    fs::write(root.join(PKG), METADATA).unwrap();
+    assert_eq!(translate(&capture()).bytes(), artifact.bytes());
+}
+
+#[test]
+fn only_the_explicit_helper_profile_binds_the_bare_request() {
+    let files = [
+        (
+            "dist/main.js",
+            "import 'tslib'; export function read() { return 0; }",
+        ),
+        (RUNTIME, BODY),
+    ];
+    for compile in [
+        leaner::compile_javascript_modules,
+        leaner::compile_javascript_heap_modules,
+    ] {
+        let errors = compile("dist/main.js", &files, &Default::default()).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.code == "JS_LINK" && e.message.contains("tslib"))
+        );
+    }
+}
+
+#[test]
+fn unsupported_conditions_and_missing_transitive_helper_code_keep_the_chain() {
+    let driver = compiler();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let plan = request(&driver, root, DECORATED);
+    let inventory = || {
+        let snapshot = ProjectSnapshot::capture(root, &plan, &"1".repeat(64)).unwrap();
+        driver
+            .inventory(&snapshot, EmitMode::ImportHelpers)
+            .unwrap()
+            .1
+    };
+    fs::write(root.join(RUNTIME), BODY).unwrap();
+    fs::write(root.join(PKG), METADATA.replace("import", "browser")).unwrap();
+    let invalid = inventory();
+    assert!(!invalid.is_closed());
+    assert_eq!(invalid.requests[0].resolved, None);
+    assert!(invalid.blockers.iter().any(|d| d.message.contains("tslib")));
+    fs::write(root.join(PKG), METADATA).unwrap();
+    fs::write(root.join(RUNTIME), format!("import './hidden.js'; {BODY}")).unwrap();
+    // An ambient sibling is not a captured runtime module.
+    fs::write(root.join("node_modules/tslib/hidden.js"), "export {};").unwrap();
+    let nested = inventory();
+    assert!(!nested.is_closed());
+    assert_eq!(nested.requests.len(), 2);
+    assert_eq!(nested.requests[1].resolved, None);
+    assert!(nested.blockers.iter().any(|d| {
+        d.file_name == RUNTIME
+            && d.message.contains("./hidden.js")
+            && d.message
+                .contains("dist/main.js -> node_modules/tslib/runtime.js")
+    }));
+}

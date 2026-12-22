@@ -108,7 +108,7 @@ pub fn compile_javascript_modules(
     files: &[(&str, &str)],
     options: &CompileOptions,
 ) -> Checked<JavaScriptBundle> {
-    compile_with_parser(entry, files, options, false, |source| {
+    compile_with_parser(entry, files, options, false, None, |source| {
         check::javascript_goal(source, false, false)
     })
 }
@@ -125,9 +125,17 @@ pub fn compile_javascript_heap_modules(
     files: &[(&str, &str)],
     options: &CompileOptions,
 ) -> Checked<JavaScriptBundle> {
-    compile_with_parser(entry, files, options, true, |source| {
+    compile_with_parser(entry, files, options, true, None, |source| {
         check::javascript_goal(source, false, true)
     })
+}
+
+/// An explicit binding supplied by a closed project host. The public
+/// in-memory module APIs always use relative resolution only.
+#[derive(Clone, Copy)]
+pub(crate) struct ImportMapping<'a> {
+    pub specifier: &'a str,
+    pub target: &'a str,
 }
 
 pub(crate) fn compile_with_parser(
@@ -135,11 +143,12 @@ pub(crate) fn compile_with_parser(
     files: &[(&str, &str)],
     options: &CompileOptions,
     heap: bool,
+    mapping: Option<ImportMapping<'_>>,
     parse: impl Fn(&str) -> Result<Vec<Syntax>, Vec<Rejection>>,
 ) -> Checked<JavaScriptBundle> {
     let mode = if heap { Mode::Heap } else { Mode::JavaScript };
     crate::validate_options(mode, options).map_err(|e| diagnostics(entry, "", e))?;
-    let (units, requests) = discover(entry, files, heap, parse)?;
+    let (units, requests) = discover(entry, files, heap, mapping, parse)?;
     compiler_stack(|| {
         if heap {
             live::link(&units, requests, &options.namespace)
@@ -156,6 +165,7 @@ pub(crate) fn static_request<'a>(
     literal: Node,
     sources: &HashMap<&'a str, &'a str>,
     heap: bool,
+    mapping: Option<ImportMapping<'_>>,
 ) -> crate::Result<(String, &'a str)> {
     let attrs = item.list("attributes");
     if !heap && !attrs.is_empty() {
@@ -184,6 +194,18 @@ pub(crate) fn static_request<'a>(
             ));
         }
     }
+    if let Some(binding) = mapping.filter(|m| m.specifier == spec) {
+        let Some((&target, _)) = sources.get_key_value(binding.target) else {
+            return Err(literal.reject(
+                "JS_LINK",
+                format!(
+                    "Unresolved request {spec:?}. Missing captured module {}.",
+                    binding.target
+                ),
+            ));
+        };
+        return Ok((spec, target));
+    }
     let Some((&target, _)) =
         resolve(importer, &spec).and_then(|p| sources.get_key_value(p.as_str()))
     else {
@@ -206,6 +228,7 @@ fn discover<'a>(
     entry: &str,
     files: &[(&'a str, &'a str)],
     heap: bool,
+    mapping: Option<ImportMapping<'_>>,
     parse: impl Fn(&str) -> Result<Vec<Syntax>, Vec<Rejection>>,
 ) -> Checked<(Vec<Unit<'a>>, Vec<ModuleRequest>)> {
     let mut sources = HashMap::new();
@@ -280,7 +303,8 @@ fn discover<'a>(
             let Some(literal) = item.child("source") else {
                 continue;
             };
-            let (spec, target) = match static_request(path, item, literal, &sources, heap) {
+            let (spec, target) = match static_request(path, item, literal, &sources, heap, mapping)
+            {
                 Ok(edge) => edge,
                 Err(error) if eager => return Err(unit.error(error)),
                 Err(_) => {
