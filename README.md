@@ -47,4 +47,4 @@ The second command also checks Lean examples, isolated CLI behavior and proof re
 Only a small pinned selection of Test262 runs today. The suite reports raw
 scripts separately from individual operations tested against the Lean models.
 
-See the [roadmap](specs/09-roadmap.md) and [work packages](specs/10-first-work-packages.md).
+See the [architecture and code map](docs/architecture.md), [roadmap](specs/09-roadmap.md) and [work packages](specs/10-first-work-packages.md).

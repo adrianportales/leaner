@@ -23,6 +23,8 @@ Proof development and replay use the pinned Lean toolchain separately.
 
 ## Architecture
 
+See the [current code map and first R2 example](../docs/architecture.md) for the implemented execution path.
+
 | Layer | Responsibility |
 |---|---|
 | Source and syntax | Decode bytes, retain spans, tokenize with parser context, parse Script and later Module goals, enforce early errors before execution. |
