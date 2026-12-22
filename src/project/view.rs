@@ -106,7 +106,12 @@ pub(super) fn check_file(file: &File) -> Result<Metadata, ViewError> {
 
 // Check every component before descent. A case mismatch or a second spelling
 // on the host must not be confused with a negative lookup.
-fn locate(root: &Path, path: &str, budget: &mut usize) -> Result<Option<PathBuf>, ViewError> {
+fn locate(
+    root: &Path,
+    path: &str,
+    budget: &mut usize,
+    absent: bool,
+) -> Result<Option<PathBuf>, ViewError> {
     let mut current = root.to_path_buf();
     let mut parts = path.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -135,6 +140,11 @@ fn locate(root: &Path, path: &str, budget: &mut usize) -> Result<Option<PathBuf>
             }
             Err(e) => return Err(e.into()),
         };
+        // A nearer package can shadow a bound helper even without its own
+        // metadata. Reject the entry itself without opening it or its children.
+        if absent && parts.peek().is_none() && exact && !linked(&meta) {
+            return Err(ViewError::Changed);
+        }
         let valid_type = if parts.peek().is_some() {
             meta.is_dir()
         } else {
@@ -211,28 +221,33 @@ impl FileView {
     /// Each request list and their union admit 256 paths. Files are limited
     /// to 64 KiB each and 1 MiB in total. Only declared misses yield None.
     pub fn capture(root: &Path, required: &[&str], probes: &[&str]) -> Result<Self, ViewError> {
-        Self::bounded(root, required, probes, MAX_FILE, MAX_TOTAL)
+        Self::bounded(root, required, probes, &[], MAX_FILE, MAX_TOTAL)
     }
 
     // JS may expand beyond a source file's 64 KiB limit. Keep the W06
     // bound on *all* emitted bytes and the same path and alias policy.
-    pub(super) fn deployed(root: &Path, paths: &[&str]) -> Result<Self, ViewError> {
+    pub(super) fn deployed(
+        root: &Path,
+        paths: &[&str],
+        absent: &[&str],
+    ) -> Result<Self, ViewError> {
         const MAX_EMIT: u64 = 4 << 20;
-        Self::bounded(root, &[], paths, MAX_EMIT, MAX_EMIT)
+        Self::bounded(root, &[], paths, absent, MAX_EMIT, MAX_EMIT)
     }
 
     fn bounded(
         root: &Path,
         required: &[&str],
         probes: &[&str],
+        absent: &[&str],
         file_limit: u64,
         total_limit: u64,
     ) -> Result<Self, ViewError> {
-        if required.len() > MAX_PATHS || probes.len() > MAX_PATHS {
+        if required.len() > MAX_PATHS || probes.len() > MAX_PATHS || absent.len() > MAX_PATHS {
             return Err(ViewError::Limit);
         }
         let mut requested = BTreeSet::new();
-        for &name in required.iter().chain(probes) {
+        for &name in required.iter().chain(probes).chain(absent) {
             if !valid_path(name) {
                 return Err(ViewError::Policy);
             }
@@ -259,19 +274,24 @@ impl FileView {
         // Includes name checks during the final revalidation pass.
         let mut budget = 1_048_576;
         for name in requested {
-            let (observation, bytes) = match locate(&root, name, &mut budget)? {
-                Some(path) => {
-                    let (record, bytes) = Observation::acquire(&path, &mut remaining, file_limit)?;
-                    (Some(record), Some(bytes))
-                }
-                None if required.contains(&name) => return Err(ViewError::Missing),
-                None => (None, None),
-            };
+            let (observation, bytes) =
+                match locate(&root, name, &mut budget, absent.contains(&name))? {
+                    Some(path) => {
+                        let (record, bytes) =
+                            Observation::acquire(&path, &mut remaining, file_limit)?;
+                        (Some(record), Some(bytes))
+                    }
+                    None if required.contains(&name) => return Err(ViewError::Missing),
+                    None => (None, None),
+                };
             files.insert(name.to_owned(), bytes);
             observations.push((name, observation));
         }
         for (name, observation) in observations {
-            match (observation, locate(&root, name, &mut budget)?) {
+            match (
+                observation,
+                locate(&root, name, &mut budget, absent.contains(&name))?,
+            ) {
                 (Some(record), Some(path)) => record.verify(&path)?,
                 (None, None) => {}
                 _ => return Err(ViewError::Changed),
@@ -459,14 +479,33 @@ mod tests {
     }
 
     #[test]
+    fn deployment_rechecks_required_absences_without_opening_shadow_files() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let path = "nested/node_modules/tslib";
+        let capture = || FileView::deployed(root, &["app.js"], &[path]);
+        fs::write(root.join("app.js"), b"export {};").unwrap();
+        assert_eq!(capture().unwrap().read(path), Ok(None));
+        fs::create_dir_all(root.join("nested/node_modules")).unwrap();
+        fs::write(root.join(path), [0xff]).unwrap();
+        assert!(matches!(capture(), Err(ViewError::Changed)));
+        fs::remove_file(root.join(path)).unwrap();
+        fs::create_dir(root.join(path)).unwrap();
+        assert!(matches!(capture(), Err(ViewError::Changed)));
+        fs::remove_dir(root.join(path)).unwrap();
+        fs::create_dir(root.join("nested/node_modules/TSLIB")).unwrap();
+        assert!(matches!(capture(), Err(ViewError::Policy)));
+    }
+
+    #[test]
     fn deployment_uses_the_emit_budget_without_expanding_source_capture() {
         let dir = tempdir().unwrap();
         let root = dir.path();
         fs::write(root.join("app.js"), vec![b' '; 4 << 20]).unwrap();
         fs::write(root.join("more.js"), b";").unwrap();
-        assert!(FileView::deployed(root, &["app.js"]).is_ok());
+        assert!(FileView::deployed(root, &["app.js"], &[]).is_ok());
         assert!(matches!(
-            FileView::deployed(root, &["app.js", "more.js"]),
+            FileView::deployed(root, &["app.js", "more.js"], &[]),
             Err(ViewError::Limit)
         ));
         assert!(matches!(

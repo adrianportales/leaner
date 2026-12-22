@@ -167,11 +167,6 @@ pub(super) fn inventory_with_parser(
                 None
             } else {
                 let mapping = helper.map(HelperPackage::mapping);
-                if mapping
-                    .is_some_and(|m| spec.units().iter().copied().eq(m.specifier.encode_utf16()))
-                {
-                    plan.helper = helper.cloned();
-                }
                 match static_request(path, item, spec, &sources, false, mapping) {
                     Ok((_, target)) => {
                         if seen.insert(target) {
@@ -199,6 +194,14 @@ pub(super) fn inventory_with_parser(
         }
         report(errors)?;
     }
+    plan.helper = helper.cloned().and_then(|pkg| {
+        pkg.requested_by(
+            plan.requests
+                .iter()
+                .filter(|r| r.kind != LoadKind::Dynamic)
+                .filter_map(|r| Some((r.importer.as_str(), r.specifier.as_deref()?))),
+        )
+    });
     Ok(plan)
 }
 

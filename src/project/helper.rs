@@ -4,13 +4,19 @@
 use super::{EmitMode, FileKind, ProjectSnapshot, valid_path};
 use crate::javascript::link::ImportMapping;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 const METADATA: &str = "node_modules/tslib/package.json";
 
 /// The selected package metadata and ES entry. Its executable digest lives
 /// in the load plan's module list, independently of the declaration file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HelperPackage {
+    /// Root package.json, which supplies the ES module scope of dist/.
+    pub project_digest: String,
+    /// Closer package scopes and package locations that must stay absent.
+    pub absent: BTreeSet<String>,
     pub path: String,
     pub digest: String,
     pub version: String,
@@ -45,6 +51,20 @@ struct Conditions {
     default: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     require: Option<String>,
+}
+
+// The root cannot use a package self-reference to redirect "tslib".
+// Other project fields are opaque, but their bytes still bind the scope.
+fn module_scope(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Scope {
+        #[serde(rename = "type")]
+        kind: String,
+        name: Option<String>,
+    }
+    bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
+        && serde_json::from_slice::<Scope>(bytes)
+            .is_ok_and(|scope| scope.kind == "module" && scope.name.as_deref() != Some("tslib"))
 }
 
 fn component(target: &str, suffix: &str) -> Option<String> {
@@ -92,19 +112,53 @@ impl HelperPackage {
         if mode != EmitMode::ImportHelpers {
             return None;
         }
-        let file = snapshot
-            .payload()
-            .files
-            .iter()
-            .find(|f| f.path == METADATA && f.kind == FileKind::Package)?;
+        let package = |path: &str| {
+            snapshot
+                .payload()
+                .files
+                .iter()
+                .find(|f| f.path == path && f.kind == FileKind::Package)
+        };
+        let project = package("package.json")?;
+        if !module_scope(&project.bytes) {
+            return None;
+        }
+        let file = package(METADATA)?;
         let (version, condition, target) = selection(&file.bytes)?;
         Some(Self {
+            project_digest: project.digest.clone(),
+            absent: BTreeSet::new(),
             path: file.path.clone(),
             digest: file.digest.clone(),
             version,
             condition: condition.into(),
             target,
         })
+    }
+
+    /// Only emitted static requests select this profile. Record each
+    /// possible intervening scope once, including nested output directories.
+    pub(super) fn requested_by<'a>(
+        mut self,
+        requests: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> Option<Self> {
+        let mut requested = false;
+        for (importer, specifier) in requests {
+            if specifier != "tslib" {
+                continue;
+            }
+            requested = true;
+            if importer == self.target {
+                continue; // A self-reference resolves through the same exports table.
+            }
+            let mut path = importer;
+            while let Some((dir, _)) = path.rsplit_once('/') {
+                self.absent.insert(format!("{dir}/package.json"));
+                self.absent.insert(format!("{dir}/node_modules/tslib"));
+                path = dir;
+            }
+        }
+        requested.then_some(self)
     }
 
     pub(super) fn mapping(&self) -> ImportMapping<'_> {
@@ -130,6 +184,59 @@ impl HelperPackage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_scope_is_an_es_module_without_a_helper_self_reference() {
+        assert!(module_scope(
+            br#" {"type":"module","name":"app","other":{}}"#
+        ));
+        for invalid in [
+            r#"{"type":"commonjs"}"#,
+            r#"{"type":"module","name":"tslib","exports":"./local.js"}"#,
+            r#"{"type":"module","name":"other","name":"tslib"}"#,
+            r#"{"type":"commonjs","type":"module"}"#,
+            r#"["module","other"]"#,
+        ] {
+            assert!(!module_scope(invalid.as_bytes()), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn collect_intervening_package_paths_only_for_real_helper_requests() {
+        let package = HelperPackage {
+            project_digest: "1".repeat(64),
+            path: METADATA.into(),
+            digest: "2".repeat(64),
+            version: "1".into(),
+            condition: "import".into(),
+            target: "node_modules/tslib/runtime.js".into(),
+            absent: BTreeSet::new(),
+        };
+        let unused = ("dist/other/app.js", "./dep.js");
+        assert!(package.clone().requested_by([unused].into_iter()).is_none());
+        let nested = ("dist/lib/app.js", "tslib");
+        let bound = package
+            .requested_by(
+                [
+                    nested,
+                    unused,
+                    ("dist/main.js", "tslib"),
+                    nested,
+                    ("node_modules/tslib/runtime.js", "tslib"),
+                ]
+                .into_iter(),
+            )
+            .unwrap();
+        assert_eq!(
+            bound.absent.into_iter().collect::<Vec<_>>(),
+            [
+                "dist/lib/node_modules/tslib",
+                "dist/lib/package.json",
+                "dist/node_modules/tslib",
+                "dist/package.json",
+            ]
+        );
+    }
 
     #[test]
     fn accept_only_unambiguous_explicit_module_targets() {

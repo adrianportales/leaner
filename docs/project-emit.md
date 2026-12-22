@@ -102,8 +102,8 @@ byte budget for emitted code.
 
 From Rust, `artifact.verify_deployment(root)?` checks the reachable paths,
 SHA-256 values and any [selected helper package metadata](#capture-external-helper-requests).
-It can check the deployed files after the source directory has gone away. Neither check
-consults unrelated files for executable code. Standalone declarations and
+It can check the deployed files after the source directory has gone away.
+Neither check consults unrelated files for executable code. Standalone declarations and
 maps do not participate. A source map comment inside JavaScript is part
 of the compared bytes. This covers the recorded static module graph on a
 stable filesystem. It does not attest a server's URL mapping, headers,
@@ -241,7 +241,7 @@ contains these files, in addition to `main.ts`.
 
 | Path | Kind | Role |
 | --- | --- | --- |
-| `package.json` | `package` | Project boundary for TypeScript's lookup |
+| `package.json` | `package` | Project package scope, e.g. `{"type":"module"}` |
 | `node_modules/tslib/package.json` | `package` | Captured package exports |
 | `node_modules/tslib/index.d.ts` | `declaration` | Helper declarations for TypeScript |
 | `node_modules/tslib/runtime.js` | `module` | Executable ES module for this example |
@@ -278,8 +278,23 @@ in the module list. If the implementation may be missing, declare it in
 declaration never supplies code. Capture any further compiler probes
 explicitly. The loader does not discover other package files.
 
-With `--deployed`, include the selected metadata file and executable
-under the same relative paths. Changing either invalidates the check.
+When a reachable emitted import selects this helper, the root
+`package.json` must declare `"type": "module"`. Its name cannot be
+`tslib`, which could redirect the request through the project's own
+exports. The manifest records the root file's SHA-256 as
+`policy.helper.projectDigest` alongside the helper package digest.
+
+With `--deployed`, provide both package files and the executable files
+at the recorded paths. The paths in `policy.helper.absent` must stay absent.
+For an import from `dist/main.js`, neither `dist/package.json` nor
+`dist/node_modules/tslib` may exist. For an import from
+`dist/lib/util.js`, the same rule also applies under `dist/lib/`.
+A nearer package or a package self-reference can redirect a load while
+leaving the original JavaScript unchanged. The check rejects even an
+empty package directory. It never opens the intervening package's code.
+If no reachable code requests the helper, these deployment requirements
+do not apply. Source freshness still covers the captured inputs.
+
 The [integration tests](../tests/project_helpers.rs) use a minimal
 package and local helper implementations to exercise resolution,
 initialization and invalidation. This profile does not support arbitrary
