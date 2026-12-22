@@ -103,6 +103,32 @@ fn materials(snapshot: &ProjectSnapshot, build: &ProjectBuild) -> Value {
 }
 
 impl ProjectCompiler {
+    /// Capture compiler results and the static request inventory with the
+    /// same trusted parser and Node executable used during publication.
+    /// Check the plan's blockers before treating the inventory as closed.
+    pub fn inventory(
+        &self,
+        snapshot: &ProjectSnapshot,
+        mode: EmitMode,
+    ) -> Result<(ProjectBuild, LoadPlan), Vec<Diagnostic>> {
+        let problem = |code, e: std::io::Error| {
+            diagnostics(
+                &snapshot.payload().entry,
+                "",
+                vec![Rejection::at_start(code, e.to_string())],
+            )
+        };
+        let build = self
+            .check(snapshot, mode)
+            .map_err(|e| problem("CLI_PROJECT", e))?;
+        let js = build.javascript_inputs(snapshot)?;
+        let parser = Parser::new(&self.node).map_err(|e| problem("CLI_ACORN", e))?;
+        let graph = inventory_with_parser(js.entry, &js.files, js.blockers, |source| {
+            parser.parse(source)
+        })?;
+        Ok((build, graph))
+    }
+
     /// Recheck the immutable snapshot, require static closure and generate a
     /// sealed ArtifactManifest. Supply the SHA-256 of the trusted producer
     /// build. This operation neither invokes Lean nor certifies the output.

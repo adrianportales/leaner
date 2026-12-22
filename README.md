@@ -50,6 +50,15 @@ failures and interpret the [proof audit](test/proofs/README.md). The
 
 ### Check a project and capture its outputs
 
+Run the [project CLI](docs/project-emit.md#use-the-project-cli) on an
+explicit TypeScript file inventory. It reports compiler writes and the
+runtime requests found in the emitted JavaScript. Publish a translation
+to a dedicated directory and check its freshness by digest.
+
+```sh
+cargo run --locked -- --project inventory examples/project/project.json
+```
+
 The opt-in Rust library can check a [project snapshot](docs/snapshot.md)
 with TypeScript 5.9.3 and capture its diagnostics, JavaScript, declarations
 and maps. See [project emit capture](docs/project-emit.md) for the supported
@@ -129,6 +138,7 @@ One UTF-8 path is required. Pass `-` for stdin. A named output is replaced atomi
 | `--module ID=FILE` | Supply a JavaScript dependency under its logical path from the entry directory. Repeat for transitive dependencies. Linked modules use ordinary translation. |
 | `--certify` | Require a supported JavaScript source certificate and run Lean before writing. Implies `--javascript` and `--verify`. |
 | `--numbers js\|reject\|int` | Default `js` uses the binary64 runtime. In TypeScript mode choose `reject` to forbid numbers or `int` for an explicit integer approximation. |
+| `--project inventory\|translate\|freshness` | Use a [project inventory](docs/project-emit.md#use-the-project-cli) as input. In project mode `-o` selects an existing directory. Freshness also requires `--expect DIGEST`. |
 | `--check` | Validate without writing. With `-o`, require a byte-for-byte match with the existing file, including the source hash. |
 | `--verify` | Run Lean on the fresh module before writing or comparing it. Set `LEAN` to override the executable. The timeout is 60 seconds for TypeScript, 180 for ordinary JavaScript and 360 for JavaScript certificates. |
 | `--json` | Report failures as a JSON array on stderr. Diagnostics use one-based lines and UTF-16 columns. |
