@@ -1,0 +1,28 @@
+import Leaner.Script.Eval
+
+open Leaner.Script
+
+private def checkRun (s : String) (fuel : Nat := 80) (host : Host := .console) : Option Outcome :=
+  (run s.toUTF8.data.toList host fuel).toOption
+
+example : checkRun "console.log(1 + 2 * 3);\n" =
+    some ⟨[.log (.ofNat 7)], .normal⟩ := by decide +kernel
+example : checkRun "console.log((1 + 2) * 3);" =
+    some ⟨[.log (.ofNat 9)], .normal⟩ := by decide +kernel
+example : checkRun "console.log(12); console.log(1+2);" =
+    some ⟨[.log (.ofNat 12), .log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : checkRun "console.log(0); console.log(3);" 3 =
+    some ⟨[.log .zero], .exhausted⟩ := by decide +kernel
+example : checkRun "console.log(0);" 3 = some ⟨[.log .zero], .normal⟩ := by decide +kernel
+example : checkRun "console.log(3);" 1 .missing =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+example : checkRun "console.log(3);" 0 .missing = some ⟨[], .exhausted⟩ := by decide +kernel
+example : checkRun "console.log(1); console.log(2+);" = none := by decide +kernel
+example : checkRun "" 0 = some ⟨[], .normal⟩ := by decide +kernel
+
+-- Round each operation in binary64. 2^53 + 1 is halfway between adjacent
+-- values, so the even low bit wins at both additions.
+example : checkRun "console.log(134217728*67108864+1+1);" =
+    some ⟨[.log (.ofNat 9007199254740992)], .normal⟩ := by decide +kernel
+example : checkRun "console.log(134217728*67108864+(1+1));" =
+    some ⟨[.log (.ofNat 9007199254740994)], .normal⟩ := by decide +kernel
