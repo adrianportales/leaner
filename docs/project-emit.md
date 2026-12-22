@@ -332,6 +332,14 @@ requests and Lean program. Regenerate and compare the complete record for
 freshness. Changing an implementation can invalidate the proof input even
 when the declarations are unchanged. Unreachable writes and map-only
 changes can affect capture evidence without changing the execution model.
+
+The [enum freshness test](../test/project-freshness.test.mjs) compares
+every write with a separate on-disk compiler run. Changing an inlined
+constant changes the entry JavaScript and its result in Lean. Enabling
+`preserveConstEnums` alone changes a dependency write without adding an
+import to the entry. These builds need separate manifests, even when
+the deployed file and the Lean translation match.
+
 Use a trusted checker and a stable file inventory. This stage neither
 publishes a deployment nor proves equivalence to the TypeScript source.
 
