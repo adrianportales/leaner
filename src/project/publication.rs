@@ -114,11 +114,17 @@ impl TranslationArtifact {
         for chunk in self.bytes.chunks(buffer.len()) {
             file.read_exact(&mut buffer[..chunk.len()])?;
             if &buffer[..chunk.len()] != chunk {
-                return Err(io::Error::other("translation bytes changed"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "translation bytes changed",
+                ));
             }
         }
         if file.read(&mut buffer[..1])? != 0 {
-            return Err(io::Error::other("trailing translation bytes"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trailing translation bytes",
+            ));
         }
         Ok(())
     }

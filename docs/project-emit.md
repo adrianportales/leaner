@@ -6,6 +6,73 @@ compiler's actual writes, even for a failed check. It never executes the
 project or writes its output to the checkout. The single-file TypeScript
 compiler and virtual host remain separate.
 
+## Use the project CLI
+
+From the checkout after installing the locked Node packages, try the
+[two-module example](../examples/project/project.json). Keep the same
+compiler executable for all three commands. The CLI hashes the executable
+bytes as the producer ID, so rebuilding the binary can change the digest.
+
+```sh
+cargo build --locked
+plan=examples/project/project.json
+out=target/manifests
+mkdir -p "$out"
+target/debug/leaner --project inventory "$plan"
+target/debug/leaner --project translate "$plan" -o "$out" > target/receipt.json
+digest=$(node -p 'require("./target/receipt.json").digest')
+target/debug/leaner --project freshness "$plan" -o "$out" --expect "$digest"
+```
+
+The example compiles `main.ts` and `units.ts` into eight ordered writes.
+The runtime starts at `dist/main.js` and loads `dist/units.js`. Inspect the
+generated Lean in `payload.lean.code` of `$out/$digest.json`.
+
+| Operation | Output and exit status |
+| --- | --- |
+| `inventory` | A `ProjectInventory/1.0` JSON report on stdout. Exit 0 for a closed static inventory. Exit 1 with status `blocked` and the available compiler and loader diagnostics if closure or compiler admission fails. |
+| `translate` | The exact `ArtifactManifest` bytes on stdout. With `-o DIR`, publish to an existing directory and print a `ProjectReceipt/1.0` containing the generation digest and status `published`. |
+| `freshness` | Rebuild from live inputs, compare with `--expect` and verify every byte of that generation in `-o DIR`. Exit 0 with a `fresh` receipt on success. A different digest, missing generation or changed bytes gives exit 1. No generation is written. |
+
+The inventory keeps compiler writes, resolution edges and helper origins
+under `compiler`. Read `loadPlan.requests` for the actual executable graph.
+Compiler strings use the [W06 encoding](#transport-and-trust).
+Static closure still permits a later translation failure. Add `--heap`
+or `--namespace NAME` consistently to translation and freshness. The
+default target uses the local JavaScript machine. Neither target invokes
+Lean here. Project mode rejects single-file check and certificate flags.
+
+Use one UTF-8 `LeanerProject/1.0` JSON object. Use the inventory's parent
+directory as the project root and [W05 logical paths](snapshot.md) within
+it. Give the inventory file itself a portable name. Unknown fields and
+duplicate keys are errors. Tool paths belong to the caller's environment.
+
+- `entry` names a member of the ordered `roots` array. List required
+  inputs in `files` as objects with `path` and `kind`. Kinds are `module`,
+  `declaration`, `config`, `package` and `lock`.
+- Optional `probes` use the same shape. Include every possible missing
+  lookup. A probe which becomes present is captured with its declared kind.
+- Optional `edges` list successful module-to-module resolutions in compiler
+  callback order. Give `from`, `specifier` and `to` as plain strings.
+  For a declaration dependency, list the declaration file and probes for
+  the earlier missing candidates. Leave that resolution out of `edges`.
+- Optional `configs` lists the configuration chain. The current profile
+  accepts only an empty list or `["tsconfig.json"]`. Optional `mode`
+  defaults to `standard`. Other modes are listed [below](#supported-project-profile).
+
+Select trusted installations via absolute `PATH` entries for Node and
+absolute package directories in `LEANER_TYPESCRIPT` and `LEANER_ACORN`.
+Packages default to the build checkout's `node_modules`. The CLI
+[stages the generation](#publish-and-check-a-translation), rereads the
+inventory, recaptures the source view and checks the compiler tool
+inventory again before publication. An identical existing generation
+is reused only after byte verification. Keep directories and tools
+stable and select the expected digest from a trusted receipt. There is
+no filesystem-wide transaction against concurrent edits after the last
+check. Usage, tool and I/O failures return 2. Use `--json` for the
+diagnostic array on stderr. A blocked inventory carries its diagnostics
+in the report on stdout.
+
 ## Run a capture
 
 Select a trusted Node executable and the directory containing the locked

@@ -1,3 +1,4 @@
+mod project_cli;
 mod verify;
 
 use clap::{Parser, builder::NonEmptyStringValueParser, error::ErrorKind};
@@ -25,6 +26,14 @@ use std::process::ExitCode;
 struct Args {
     #[arg(value_name = "INPUT", value_parser = NonEmptyStringValueParser::new())]
     input: String,
+
+    /// Use INPUT as a LeanerProject/1.0 file. With translate, -o names an output directory
+    #[arg(long, value_enum, conflicts_with_all = ["javascript", "module", "script", "certify", "verify", "numbers", "check"])]
+    project: Option<project_cli::Operation>,
+
+    /// Expected manifest SHA-256 for --project freshness (requires -o DIR)
+    #[arg(long, requires = "project", value_name = "DIGEST")]
+    expect: Option<String>,
 
     /// Parse as a strict ECMAScript module (automatic for .js and .mjs)
     #[arg(long)]
@@ -297,8 +306,12 @@ fn main() -> ExitCode {
         }
     };
     let json = args.json;
-    match run(args) {
-        Ok(()) => ExitCode::SUCCESS,
+    let result = match args.project {
+        Some(op) => project_cli::run(&args, op),
+        None => run(args).map(|()| ExitCode::SUCCESS),
+    };
+    match result {
+        Ok(code) => code,
         Err(diagnostics) => report(&diagnostics, json),
     }
 }

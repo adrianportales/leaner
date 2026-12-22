@@ -1,0 +1,11 @@
+{
+  "schema": "LeanerProject/1.0",
+  "entry": "main.ts",
+  "roots": ["main.ts"],
+  "files": [
+    { "path": "main.ts", "kind": "module" },
+    { "path": "units.ts", "kind": "module" }
+  ],
+  "probes": [{ "path": "package.json", "kind": "package" }],
+  "edges": [{ "from": "main.ts", "specifier": "./units.js", "to": "units.ts" }]
+}
