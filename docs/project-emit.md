@@ -97,9 +97,9 @@ manifest are unchanged. Symlinks, hard links, case aliases and nonregular
 files are rejected. The same file-view policy applies with a 4 MiB total
 byte budget for emitted code.
 
-From Rust, `artifact.verify_deployment(root)?` uses the reachable paths
-and SHA-256 values retained by the sealed translation. It can check the
-deployed files after the source directory has gone away. Neither check
+From Rust, `artifact.verify_deployment(root)?` checks the reachable paths,
+SHA-256 values and any [selected helper package metadata](#capture-external-helper-requests).
+It can check the deployed files after the source directory has gone away. Neither check
 consults unrelated files for executable code. Standalone declarations and
 maps do not participate. A source map comment inside JavaScript is part
 of the compared bytes. This covers the recorded static module graph on a
@@ -153,6 +153,65 @@ bindings or support for the module body.
 Corrupt capture records, parser tool failures and more than 256 diagnostics
 return an error instead of a partial inventory.
 
+### Capture external helper requests
+
+Use `"mode": "importHelpers"` to ask TypeScript to import helpers.
+This is a fixed, closed ES module profile. It performs no installation
+or search of the machine's packages. Source-written imports still need
+a relative `.js` specifier. Only TypeScript's synthetic `tslib` lookup
+is admitted as a bare compiler request. The inventory records it
+separately from source edges with kind `helper` in `compiler.edges`.
+
+For the [decorator fixture](../test/project-helpers.test.mjs) the inventory
+contains these files, in addition to `main.ts`.
+
+| Path | Kind | Role |
+| --- | --- | --- |
+| `package.json` | `package` | Project boundary for TypeScript's lookup |
+| `node_modules/tslib/package.json` | `package` | Captured package exports |
+| `node_modules/tslib/index.d.ts` | `declaration` | Helper declarations for TypeScript |
+| `node_modules/tslib/runtime.js` | `module` | Executable ES module for this example |
+
+The [package reader](../src/project/helper.rs) accepts the following
+small metadata shape. The optional `require` target stays inactive.
+For a fallback, substitute `default` for `import`. Exactly one of the
+two must be present. Keep `types` first for the compiler. The executable
+must be a portable `.js` filename directly in the package directory.
+The version takes 1–128 ASCII letters, digits, dots, plus signs or hyphens.
+
+```json
+{
+  "name": "tslib",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./runtime.js",
+      "require": "./legacy.cjs"
+    }
+  }
+}
+```
+
+The compiler can request the declaration even when the emitted code
+uses no helpers. Only a reachable static `tslib` request selects a runtime
+binding. The load plan records the selected condition, target, metadata
+path and digest. The manifest carries this decision in
+`payload.loadPlan.payload.policy.helper`. The JavaScript digest appears
+in the module list. If the implementation may be missing, declare it in
+`probes` with kind `module`. Its absence blocks an actual import. A
+declaration never supplies code. Capture any further compiler probes
+explicitly. The loader does not discover other package files.
+
+With `--deployed`, include the selected metadata file and executable
+under the same relative paths. Changing either invalidates the check.
+The [integration tests](../tests/project_helpers.rs) use a minimal
+package and local helper implementations to exercise resolution,
+initialization and invalidation. This profile does not support arbitrary
+npm packages, the full published `tslib` distribution, bundlers or general
+Node resolution.
+
 ## Translate the checked JavaScript
 
 For successful builds use the [JavaScript compiler](javascript.md) on
@@ -190,7 +249,7 @@ publishes a deployment nor proves equivalence to the TypeScript source.
 ## Produce a static translation manifest
 
 Use the [manifest producer](../src/project/manifest.rs) for a closed,
-relative JavaScript module graph. Supply the SHA-256 of the trusted driver
+static JavaScript module graph. Supply the SHA-256 of the trusted driver
 build as 64 lowercase hex digits in `producer`. The caller identifies that
 build. The library does not attest it.
 
@@ -240,7 +299,7 @@ the exact decoded file bytes.
 - The origin table carries the compiler's advisory statement and helper
   information. Inline helper identities and dependency names are distinct
   from module requests. A helper import appearing in actual JavaScript
-  follows the same resolver as every other import.
+  needs an explicit executable target in the load plan.
 - The Lean import list follows the [bundled verifier catalog](../src/runtime.rs)
   in dependency order. The recorded toolchain is the intended version.
   Elaboration and certification both have status `notRequested`.
@@ -249,8 +308,8 @@ To check a published manifest, regenerate from a fresh capture, require
 the expected generation digest, then call `artifact.verify(output_root)`.
 A changed map or previously missing package file can invalidate the
 generation while the executable graph and Lean text remain unchanged.
-Package bytes participate in input identity. Package export conditions
-are outside the relative loader.
+Package bytes participate in input identity. Only the [external helper
+profile](#capture-external-helper-requests) selects a package export.
 
 ## Publish and check a translation
 
@@ -302,7 +361,8 @@ not guard against hostile path swaps or guarantee crash durability.
   module-to-module resolutions in callback order, including repeats.
   Declare every possible negative file lookup. An undeclared lookup is
   a policy failure. Declaration targets and unresolved requests appear
-  separately in the compiler graph. A declared `.d.ts` can supply types
+  separately in the compiler graph. In `importHelpers` mode the synthetic
+  `tslib` edge targets a declaration. A declared `.d.ts` can supply types
   without supplying runtime code.
 - The virtual root is `/project`. The [host](../src/project/host.mjs)
   pins the compiler bytes before loading them and checks `lib.es5.d.ts`
@@ -325,6 +385,7 @@ not guard against hostile path swaps or guarantee crash durability.
 | `Unchecked` | `unchecked` | `noCheck` |
 | `Bom` | `bom` | `emitBOM` |
 | `Verbatim` | `verbatim` | `verbatimModuleSyntax` |
+| `ImportHelpers` | `importHelpers` | [Captured `tslib` declarations and ES helper imports](#capture-external-helper-requests) |
 
 ## Interpret the records
 
