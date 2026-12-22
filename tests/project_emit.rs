@@ -1,6 +1,6 @@
 use leaner::project::{
-    Edge, EmitMode, FileKind, ProjectCompiler, ProjectSnapshot, SnapshotRequest, Toolchain,
-    TranslationTarget,
+    Edge, EmitMode, FileKind, LoadKind, ProjectCompiler, ProjectSnapshot, SnapshotRequest,
+    Toolchain, TranslationTarget,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -82,6 +82,10 @@ fn project_driver_matches_frozen_writes_after_the_checkout_disappears() {
             .unwrap();
         assert_eq!(heap.executable.modules.len(), 1);
         assert!(heap.executable.requests.is_empty());
+        let plan = build.load_plan(&snapshot).unwrap();
+        assert!(plan.is_closed());
+        assert_eq!(plan.modules, heap.executable.modules);
+        assert!(plan.requests.is_empty());
         assert!(!heap.executable.code.contains("export var Flag"));
         requests.push(build.request);
     }
@@ -104,6 +108,11 @@ fn a_dependency_error_keeps_diagnostics_even_when_emit_is_denied() {
     );
     let build = compiler.check(&snapshot, EmitMode::Deny).unwrap();
     assert!(build.bundle.emit_skipped);
+    let plan = build.load_plan(&snapshot).unwrap();
+    assert!(!plan.is_closed());
+    assert!(plan.entry.is_none());
+    assert!(plan.modules.is_empty());
+    assert!(plan.blockers.iter().any(|d| d.code == "JS_PROJECT"));
     assert!(build.bundle.outputs.is_empty());
     assert!(!build.bundle.missing.is_empty());
     assert!(build.bundle.blockers.iter().any(|s| s == "diagnostics"));
@@ -135,6 +144,15 @@ fn linked_project_uses_real_javascript_requests_and_binds_all_evidence() {
     assert_eq!(heap.executable.modules, executable.modules);
     assert_eq!(heap.executable.requests, executable.requests);
     assert!(heap.executable.code.contains("Leaner.Source.Heap"));
+    let plan = build.load_plan(&first).unwrap();
+    assert!(plan.is_closed());
+    assert_eq!(plan.entry.as_deref(), Some("dist/main.js"));
+    assert_eq!(plan.modules, executable.modules);
+    assert_eq!(plan.requests.len(), 1);
+    let request = &plan.requests[0];
+    assert_eq!(request.kind, LoadKind::Import);
+    assert_eq!(request.specifier.as_deref(), Some("./dep.js"));
+    assert_eq!(request.resolved.as_deref(), Some("dist/dep.js"));
     assert_eq!(executable.modules.len(), 2);
     assert_eq!(executable.modules[0].path, "dist/main.js");
     assert_eq!(executable.requests[0].resolved, "dist/dep.js");
@@ -168,6 +186,7 @@ fn linked_project_uses_real_javascript_requests_and_binds_all_evidence() {
         .unwrap()
         .bytes
         .push(b' ');
+    assert!(build.load_plan(&first).is_err());
     assert_eq!(
         build
             .translate_javascript_heap(&first, &options)
@@ -251,6 +270,12 @@ fn a_resolved_declaration_cannot_supply_a_missing_runtime_module() {
     let build = compiler.check(&snapshot, EmitMode::Standard).unwrap();
     assert!(build.bundle.blockers.is_empty());
     assert_eq!(build.facts.edges[0].to.as_deref(), Some("dep.d.ts"));
+    let inventory = build.load_plan(&snapshot).unwrap();
+    assert!(!inventory.is_closed());
+    assert_eq!(inventory.requests.len(), 1);
+    assert_eq!(inventory.requests[0].resolved, None);
+    assert_eq!(inventory.blockers[0].code, "JS_LINK");
+    assert!(inventory.blockers[0].message.contains("./dep.js"));
     assert!(
         build
             .translation_artifact(
@@ -373,5 +398,91 @@ fn publication_rejects_changed_staging_files_corruption_and_aliases() {
         symlink(root, &linked).unwrap();
         assert!(artifact.stage(&linked.join(".")).is_err());
         assert!(artifact.verify(&linked).is_err());
+    }
+}
+
+#[test]
+fn load_inventory_keeps_reexports_and_collects_transitive_blockers_without_lowering() {
+    let compiler = compiler();
+    let dir = tempfile::tempdir().unwrap();
+    let files = [
+        (
+            "main.ts",
+            "export * from './barrel.js'; import './barrel.js';",
+        ),
+        (
+            "barrel.ts",
+            "export { a } from './a.js'; export { b } from './b.js';",
+        ),
+        ("a.d.ts", "export declare const a: string;"),
+        ("b.d.ts", "export declare const b: number;"),
+    ];
+    for (name, source) in files {
+        fs::write(dir.path().join(name), source).unwrap();
+    }
+    let edge = Edge {
+        from: "main.ts".into(),
+        specifier: "./barrel.js".encode_utf16().collect(),
+        to: "barrel.ts".into(),
+    };
+    let plan = SnapshotRequest {
+        files: files
+            .iter()
+            .map(|(name, _)| {
+                (
+                    (*name).to_owned(),
+                    if name.ends_with(".d.ts") {
+                        FileKind::Declaration
+                    } else {
+                        FileKind::Module
+                    },
+                )
+            })
+            .collect(),
+        probes: ["a.ts", "a.tsx", "b.ts", "b.tsx"]
+            .map(|p| (p.into(), FileKind::Module))
+            .to_vec(),
+        entry: "main.ts".into(),
+        roots: vec!["main.ts".into()],
+        edges: vec![edge.clone(), edge],
+        aliases: vec![],
+        configs: vec![],
+        environment: vec![],
+        runtime: vec![],
+        tools: compiler.tools().clone(),
+    };
+    let snapshot = ProjectSnapshot::capture(dir.path(), &plan, &"1".repeat(64)).unwrap();
+    let build = compiler.check(&snapshot, EmitMode::Standard).unwrap();
+    assert!(build.bundle.blockers.is_empty());
+    let inventory = build.load_plan(&snapshot).unwrap();
+    assert!(!inventory.is_closed());
+    assert_eq!(inventory.modules.len(), 2);
+    assert_eq!(
+        inventory
+            .requests
+            .iter()
+            .map(|r| (r.kind, r.specifier.as_deref(), r.resolved.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                LoadKind::Reexport,
+                Some("./barrel.js"),
+                Some("dist/barrel.js")
+            ),
+            (
+                LoadKind::Import,
+                Some("./barrel.js"),
+                Some("dist/barrel.js")
+            ),
+            (LoadKind::Reexport, Some("./a.js"), None),
+            (LoadKind::Reexport, Some("./b.js"), None),
+        ]
+    );
+    assert_eq!(inventory.blockers.len(), 2);
+    for (d, missing) in inventory.blockers.iter().zip(["./a.js", "./b.js"]) {
+        assert_eq!(d.code, "JS_LINK");
+        assert_eq!(d.file_name, "dist/barrel.js");
+        assert!(d.message.contains("dist/main.js -> dist/barrel.js"));
+        assert!(d.message.contains(missing));
     }
 }

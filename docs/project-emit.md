@@ -31,6 +31,28 @@ failure, invalid frame or unsupported project returns an error. A compiler
 diagnostic is data in `build.facts.diagnostics`. Inspect the result even
 when the compiler wrote JavaScript.
 
+## Inspect emitted requests
+
+Call `build.load_plan(&snapshot)` to inspect the static ES module graph
+without lowering the program. The [inventory](../src/project/plan.rs)
+starts at the entry write, follows imports and re-exports in breadth-first
+discovery order and records each module digest once. Every request retains
+its importer, kind, optional string specifier, resolved path if available
+and half-open UTF-16 range in the emitted file. Repeated requests and
+cycles stay visible. No declaration or map supplies an executable edge.
+
+An inventory can succeed with **blockers**. Check `plan.is_closed()`
+before relying on static request closure. A missing write or compiler
+admission failure keeps it false. Syntax and resolution failures retain
+the import chain as inspection continues through reachable siblings.
+The static profile rejects import attributes, dynamic imports and parser
+candidates for dynamic code. The heap translator has a separate dynamic
+load policy. Successful resolution alone says nothing about exported
+bindings or support for the module body.
+
+Corrupt capture records, parser tool failures and more than 256 diagnostics
+return an error instead of a partial inventory.
+
 ## Translate the checked JavaScript
 
 For successful builds use the [JavaScript compiler](javascript.md) on

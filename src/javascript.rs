@@ -6,7 +6,7 @@ mod certificate;
 mod expressions;
 mod functions;
 pub(crate) mod heap;
-mod link;
+pub(crate) mod link;
 mod modules;
 mod optional;
 mod program;

@@ -35,7 +35,7 @@ pub struct JavaScriptBundle {
     pub requests: Vec<ModuleRequest>,
 }
 
-fn valid(path: &str, json: bool) -> bool {
+pub(crate) fn valid(path: &str, json: bool) -> bool {
     crate::project::valid_path(path)
         && (path.ends_with(".js") || path.ends_with(".mjs") || (json && path.ends_with(".json")))
 }
@@ -132,7 +132,7 @@ pub fn compile_javascript_heap_modules(
         .map_err(|err| diagnostics(entry, "", vec![err]))?
 }
 
-fn static_request<'a>(
+pub(crate) fn static_request<'a>(
     importer: &str,
     item: Node,
     literal: Node,

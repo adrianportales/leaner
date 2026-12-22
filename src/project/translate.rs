@@ -22,6 +22,12 @@ pub struct LinkedProject {
     pub executable: JavaScriptBundle,
 }
 
+pub(super) struct JavaScriptInputs<'a> {
+    pub entry: Option<&'a str>,
+    pub files: Vec<(&'a str, &'a str)>,
+    pub blockers: Vec<Diagnostic>,
+}
+
 impl ProjectBuild {
     /// Translate the entry and reachable JavaScript writes in a checked build.
     /// The caller supplies the same snapshot used for ProjectCompiler::check.
@@ -54,13 +60,35 @@ impl ProjectBuild {
             &CompileOptions,
         ) -> Result<JavaScriptBundle, Vec<Diagnostic>>,
     ) -> Result<LinkedProject, Vec<Diagnostic>> {
+        let inputs = self.javascript_inputs(snapshot)?;
+        let Some(start) = inputs.entry.filter(|_| inputs.blockers.is_empty()) else {
+            return Err(inputs.blockers);
+        };
+        let executable = compile(start, &inputs.files, options)?;
+        Ok(LinkedProject {
+            snapshot: snapshot.request_digest().into(),
+            request: self.request.clone(),
+            facts_digest: self.facts_digest.clone(),
+            bundle_digest: self.bundle_digest.clone(),
+            lean_digest: hash(executable.code.as_bytes()),
+            executable,
+        })
+    }
+
+    // Capture blockers are data for inventory and fatal for translation.
+    // Corrupt records must never reach either path.
+    pub(super) fn javascript_inputs(
+        &self,
+        snapshot: &ProjectSnapshot,
+    ) -> Result<JavaScriptInputs<'_>, Vec<Diagnostic>> {
         let entry = &snapshot.payload().entry;
         let problem =
             |message| diagnostics(entry, "", vec![Rejection::at_start("JS_PROJECT", message)]);
         self.validate_for_link(snapshot)
             .map_err(|e| problem(e.to_string()))?;
+        let mut blockers = Vec::new();
         if !self.bundle.blockers.is_empty() {
-            return Err(problem(format!(
+            blockers.extend(problem(format!(
                 "Project check blocked by {}.",
                 self.bundle.blockers.join(", ")
             )));
@@ -78,15 +106,13 @@ impl ProjectBuild {
                 .map_err(|_| problem(format!("Invalid UTF-8 in {}.", write.path)))?;
             files.push((write.path.as_str(), source));
         }
-        let start = start.ok_or_else(|| problem("Entry has no JavaScript write.".into()))?;
-        let executable = compile(start, &files, options)?;
-        Ok(LinkedProject {
-            snapshot: snapshot.request_digest().into(),
-            request: self.request.clone(),
-            facts_digest: self.facts_digest.clone(),
-            bundle_digest: self.bundle_digest.clone(),
-            lean_digest: hash(executable.code.as_bytes()),
-            executable,
+        if start.is_none() {
+            blockers.extend(problem("Entry has no JavaScript write.".into()));
+        }
+        Ok(JavaScriptInputs {
+            entry: start,
+            files,
+            blockers,
         })
     }
 }
