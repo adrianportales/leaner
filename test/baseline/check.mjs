@@ -11,7 +11,18 @@ export function checkJavaScriptReport({ examples, inputs, commands, javascript: 
   assert.match(Same.source, /^[a-f0-9]{64}$/);
   assert.match(Same.output, /^[a-f0-9]{64}$/);
   assert.deepEqual(Same, { source: inputs[source], output: inputs[target] });
-  assert.deepEqual(roots.map(line => line.split(' uses ')[0]), javascript.roots);
+  // Require the audited axiom list even when two reports agree on the
+  // names and both have matching stdout hashes.
+  assert.deepEqual(roots.map(line => {
+    const audit = /^(\S+) uses #\[([^\]\r\n]*)\]$/.exec(line);
+    assert.ok(audit, 'malformed JavaScript proof audit line');
+    const axioms = audit[2] === '' ? [] : audit[2].split(', ');
+    for (const axiom of axioms) {
+      assert.ok(['propext', 'Quot.sound', 'Classical.choice'].includes(axiom),
+        'unapproved axiom for ' + audit[1] + ': ' + axiom);
+    }
+    return audit[1];
+  }), javascript.roots);
   const { generated, ...fixed } = differential;
   assert.match(generated, /^[a-f0-9]{64}$/);
   assert.deepEqual(fixed, javascript.differential);

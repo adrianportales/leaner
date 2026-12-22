@@ -30,9 +30,23 @@ test('JavaScript replay requires the installed certificate, all proofs and every
     ],
   };
   checkJavaScriptReport(report);
+  assert.deepEqual(javascript.roots.filter(r => r.startsWith('Leaner.Source.Local.MappedUnary.')), [
+    'Leaner.Source.Local.MappedUnary.parse_iff',
+    'Leaner.Source.Local.MappedUnary.certify',
+    'Leaner.Source.Local.MappedUnary.Correct.grammar',
+    'Leaner.Source.Local.MappedUnary.Correct.call',
+  ]);
   for (const change of [
     r => r.examples.Same.source = sha256('stale'),
     r => r.javascript.roots.pop(),
+    r => {
+      r.javascript.roots[0] = r.javascript.roots[0].replace('Quot.sound', 'sorryAx');
+      r.commands[2] = command(['test/javascript-audit.lean'], r.javascript.roots.join('\n') + '\n');
+    },
+    r => {
+      r.javascript.roots[0] = r.javascript.roots[0].split(' uses ')[0];
+      r.commands[2] = command(['test/javascript-audit.lean'], r.javascript.roots.join('\n') + '\n');
+    },
     r => r.commands.shift(),
     r => r.commands[2].stdoutSha256 = sha256('missing proof'),
     r => r.commands[3].status = 1,

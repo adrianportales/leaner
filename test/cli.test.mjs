@@ -32,6 +32,12 @@ test('help and version work without a source file', () => {
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /--check/);
   assert.match(help.stdout, /--numbers/);
+  assert.match(help.stdout, /--project <PROJECT>/);
+  assert.match(help.stdout, /--expect <DIGEST>/);
+  assert.match(help.stdout, /--deployed <DIR>/);
+  for (const operation of ['inventory', 'translate', 'freshness', 'elaborate', 'certify']) {
+    assert.ok(help.stdout.includes('- ' + operation + ':'), operation);
+  }
   const version = run(['--version']);
   assert.equal(version.status, 0, version.stderr);
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));

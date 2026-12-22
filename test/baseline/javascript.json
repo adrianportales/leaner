@@ -1,5 +1,9 @@
 {
   "roots": [
+    "Leaner.Source.Local.MappedUnary.parse_iff",
+    "Leaner.Source.Local.MappedUnary.certify",
+    "Leaner.Source.Local.MappedUnary.Correct.grammar",
+    "Leaner.Source.Local.MappedUnary.Correct.call",
     "ReferenceProofs.twice",
     "ReferenceProofs.twice_no_throw",
     "ReferenceProofs.read_after_throw",
