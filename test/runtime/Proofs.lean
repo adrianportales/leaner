@@ -1,0 +1,30 @@
+import Leaner.Script.Proofs
+
+open Leaner.Script
+private def program := "console.log(1 + 2 * 3);\n".toUTF8.data.toList
+
+example : (run program .console 10).toOption = some ⟨[], .exhausted⟩ := by decide +kernel
+example : Executes program .console [.log (.ofNat 7)] :=
+  run_sound (fuel := 11) (by decide +kernel)
+
+example : ¬ Executes program .console [.log (.ofNat 8)] := by
+  have h : Executes program .console [.log (.ofNat 7)] :=
+    run_sound (fuel := 11) (by decide +kernel)
+  rw [h.exact_trace]
+  decide +kernel
+
+example : ¬ Executes [255] .console [] := by
+  rintro ⟨p, parsed, _⟩
+  have : (parse [255]).toOption = none := by decide +kernel
+  rw [parsed] at this
+  contradiction
+
+example (bytes : List UInt8) (host : Host) (events : List Event)
+    (h : Executes bytes host events) :
+    ∃ n, ∀ k, (run bytes host (n + k)).toOption = some ⟨events, .normal⟩ :=
+  h.replay
+
+example (bytes : List UInt8) (host : Host) (events : List Event) :
+    Executes bytes host events ↔
+    ∃ n, (run bytes host n).toOption = some ⟨events, .normal⟩ :=
+  executes_iff
