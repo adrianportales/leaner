@@ -14,6 +14,7 @@ mod worker;
 
 pub use emit::*;
 pub use helper::HelperPackage;
+pub use parser::verify_parser_installation;
 pub use plan::{LoadKind, LoadPlan, LoadRequest};
 pub use proof::CertificateCandidate;
 pub use publication::{StagedTranslation, TranslationArtifact, TranslationTarget};

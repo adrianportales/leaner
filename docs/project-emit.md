@@ -68,13 +68,13 @@ absolute package directories in `LEANER_TYPESCRIPT` and `LEANER_ACORN`.
 Packages default to the build checkout's `node_modules`. The CLI
 [stages the generation](#publish-and-check-a-translation), rereads the
 inventory, recaptures the source view and checks the compiler tool
-inventory again before publication. An identical existing generation
-is reused only after byte verification. Keep directories and tools
-stable and select the expected digest from a trusted receipt. There is
-no filesystem-wide transaction against concurrent edits after the last
-check. Usage, tool and I/O failures return 2. Use `--json` for the
-diagnostic array on stderr. A blocked inventory carries its diagnostics
-in the report on stdout.
+inventory and Acorn distribution again before publication. An identical
+existing generation is reused only after byte verification. Keep
+directories and tools stable and select the expected digest from a
+trusted receipt. Edits after the last check can escape detection.
+Usage, tool and I/O failures return 2. Use `--json` for the diagnostic
+array on stderr. A blocked inventory carries its diagnostics in the
+report on stdout.
 
 ### Check a deployed JavaScript directory
 
@@ -385,7 +385,12 @@ checking its SHA-256. Set `LEANER_ACORN` to the absolute package directory
 if it is outside the compiler checkout. The parser worker clears the
 environment and has a 60-second deadline and a 32 MiB reply limit per
 module. As with W06, the selected installation and its ancestors must be
-stable and trusted.
+stable and trusted. The CLI checks the installed Acorn bytes again at
+the end of inventory, translation and freshness checks, and on both
+sides of elaboration and certification. A bad initial installation is
+a tool error (`CLI_ACORN`). A changed or missing parser after capture
+gives `CLI_STALE` and withholds the result. Rust callers can repeat
+the digest check with `leaner::project::verify_parser_installation()`.
 
 The [wire format](../specs/03-compiler.md#cp-02--canonical-transport)
 uses one `ArtifactManifest` 1.0 envelope with a nested `LoadPlan` 1.0
