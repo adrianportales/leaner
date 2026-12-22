@@ -5,6 +5,9 @@ namespace Lemma.Script
 inductive Kind where
   | lbrace | rbrace | console | log | dot | lparen | rparen | plus | star | semi | eof
   | number (n : Nat)
+  | functionKw | returnKw | bang
+  | boolean (b : Bool)
+  | ident (name : String)
   deriving Repr, DecidableEq
 
 structure Token where
@@ -26,14 +29,28 @@ private def identifierOrNumber (s : Span) (first : UInt8) (tail : List UInt8) :
     return .number (bytes.foldl (fun n c => 10 * n + (c.toNat - 48)) 0)
   if bytes = "console".toUTF8.data.toList then return .console
   if bytes = "log".toUTF8.data.toList then return .log
-  throw ⟨.unsupported, s, "only console.log is available"⟩
+  let name := String.mk (bytes.map fun b => Char.ofNat b.toNat)
+  match name with
+  | "function" => return .functionKw
+  | "return" => return .returnKw
+  | "true" => return .boolean true
+  | "false" => return .boolean false
+  | _ =>
+    if ["await", "break", "case", "catch", "class", "const", "continue", "debugger",
+        "default", "delete", "do", "else", "enum", "export", "extends", "finally",
+        "for", "if", "import", "in", "instanceof", "let", "new", "null", "super",
+        "switch", "this", "throw", "try", "typeof", "var", "void", "while", "with",
+        "yield", "arguments", "eval", "undefined", "NaN", "Infinity"].contains name then
+      throw ⟨.unsupported, s, "unsupported keyword or binding"⟩
+    return .ident name
 
 private def punctuator (s : Span) (c : UInt8) (rest : List UInt8) : Except Diagnostic Kind := do
   if c == 46 && digit (rest.headD 0) then
     throw ⟨.unsupported, s, "fractional literal"⟩
   if (c == 42 || c == 43) && rest.head? == some c then
-    throw ⟨.unsupported, ⟨s.start, s.stop + 1⟩, "operator outside the arithmetic grammar"⟩
+    throw ⟨.unsupported, ⟨s.start, s.stop + 1⟩, "operator outside the script grammar"⟩
   match c.toNat with
+  | 33 => return .bang
   | 123 => return .lbrace
   | 125 => return .rbrace
   | 40 => return .lparen
@@ -46,7 +63,7 @@ private def punctuator (s : Span) (c : UInt8) (rest : List UInt8) : Except Diagn
     if c ≥ 128 && (String.utf8DecodeChar? (c :: rest.take 3).toByteArray 0).isNone then
       throw ⟨.invalidUTF8, s, "invalid byte sequence"⟩
     if c < 32 || c == 127 then throw ⟨.syntaxError, s, "invalid control character"⟩
-    throw ⟨.unsupported, s, "token outside the arithmetic grammar"⟩
+    throw ⟨.unsupported, s, "token outside the script grammar"⟩
 
 /-- ECMAScript LineSeparator and ParagraphSeparator in UTF-8. -/
 def unicodeBreak : List UInt8 → Bool

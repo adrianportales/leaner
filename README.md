@@ -15,8 +15,9 @@ lake build
 The script prints `7`. The binary runs without a separate JS engine or build tools.
 
 The [current grammar](docs/runtime.md) supports small decimal integers, addition,
-multiplication, grouping, console output, empty statements and blocks, comments
-and a leading hashbang. The CLI rejects unsupported syntax and unsafe output.
+multiplication, grouping, Booleans, negation and direct calls to one-parameter
+functions. Try `lemma run examples/runtime/flip.js` for nested calls.
+The parser also accepts empty statements and blocks, comments and a leading hashbang. The CLI rejects unsupported syntax and unsafe output.
 The [Lean library](Lemma.lean) exposes the same parser and pure evaluator for
 reasoning about scripts. Other [language models](Lemma/Source/) cover operations
 that the file runner cannot yet parse.
@@ -31,7 +32,8 @@ This checks that the exact [script](examples/runtime/hello.js) parses and
 finishes normally in the Lean model with one console event carrying
 `7`. The [proof replay](docs/runtime.md#check-the-example-proof) compares
 the generated statement with a separate expectation and audits its axioms.
-The CLI tests check the actual output bytes separately.
+Lean also checks that [flip](examples/runtime/flip.js) negates each Boolean
+and that a second call restores the input. The CLI tests check the actual output bytes separately.
 
 ## Test
 

@@ -1,4 +1,4 @@
-import Lemma.Script.Eval
+import Lemma.Script.Run
 
 open Lemma.Script
 
@@ -26,3 +26,16 @@ example : checkRun "console.log(134217728*67108864+1+1);" =
     some ⟨[.log (.ofNat 9007199254740992)], .normal⟩ := by decide +kernel
 example : checkRun "console.log(134217728*67108864+(1+1));" =
     some ⟨[.log (.ofNat 9007199254740994)], .normal⟩ := by decide +kernel
+
+private def file (s : String) (fuel := defaultFuel) :=
+  (runFileBytes s.toUTF8.data.toList .console fuel).toOption
+
+-- Calls save the caller and the event prefix survives a short budget.
+example : file "console.log(true);console.log(false);" 5 =
+    some ⟨[.boolean true], .exhausted⟩ := by decide +kernel
+example : file "function f(f){return f(true);}console.log(f(false));" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
+example : file "function f(f){return f(missing);}console.log(f(false));" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+example : file "function f(f){return missing(f(true));}console.log(f(false));" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel

@@ -1,13 +1,12 @@
 # lemma architecture
 
 lemma runs JavaScript directly in Lean 4. The executable and the proofs share
-one parser and one pure evaluator. The executable handles files and output.
+the file parser and pure execution machines. The executable handles files and output.
 Lean proofs describe what the evaluator does with specific bytes and a modeled
 host.
 
 **Current milestone** — R0 runs a bounded arithmetic script. R1 proves its
-behavior, including the execution budget for the accepted grammar. The
-[next step](#next-step-in-r2) is to run and prove a Boolean function call.
+behavior, including the execution budget for the accepted grammar. [R2](#first-r2-function) now covers direct calls and a Boolean function proof.
 
 ## Follow one script
 
@@ -30,7 +29,7 @@ flowchart TD
 ```
 
 1. [Main.lean](../Main.lean) reads up to 4,097 bytes to enforce a 4,096-byte
-   limit. It calls `Lemma.Script.run bytes .console defaultFuel`.
+   limit. It calls `Lemma.Script.runFileBytes bytes .console defaultFuel`.
 2. [Lex.lean](../Lemma/Script/Lex.lean) recognizes tokens and preserves byte
    spans and preceding line breaks. [Parse.lean](../Lemma/Script/Parse.lean)
    parses through EOF before execution. A malformed second statement prevents
@@ -66,7 +65,7 @@ different meanings. Exhaustion alone says nothing about eventual termination.
 | [vendor/test262/](../vendor/test262/) | Official upstream submodule. [Probe.lean](../test/test262/Probe.lean) checks parsing independently of execution. |
 | [specs/](../specs/) | [Delivery order](../specs/09-roadmap.md), [language inventory](../specs/04-ecmascript-runtime.md) and [host design](../specs/05-modules-and-hosts.md). |
 
-**Which evaluator should I change?** The CLI calls `Lemma.Script.run`.
+**Which evaluator should I change?** The CLI calls `Lemma.Script.runFileBytes`.
 [Source/Eval.lean](../Lemma/Source/Eval.lean) describes a separate strict
 module with one exported Boolean function and a two-call protocol. Its results
 are useful for comparison. Adding a rule there alone leaves the file runner
@@ -81,7 +80,7 @@ parsing and a complete execution. The proposition has no step limit.
 
 For the fixed console host, `normal_iff` characterizes the exact cost and
 trace. `parsed_steps` bounds the cost by twice the input byte count.
-`default_run` therefore covers every accepted script with 8,192 steps.
+`default_run` therefore covers every accepted arithmetic script with 8,192 steps.
 These results depend on the current grammar and host.
 
 [HelloProof.result](../examples/runtime/HelloProof.lean) applies this machinery
@@ -91,9 +90,9 @@ its statement and dependencies, and [proof.mjs](../test/runtime/proof.mjs)
 challenges it with altered inputs. Actual terminal output and agreement with
 ECMAScript require separate evidence.
 
-## Next step in R2
+## First R2 function
 
-Start with this proposed acceptance test. The CLI cannot run it yet.
+Run `lemma run examples/runtime/flip.js`.
 
 ```js
 function flip(x) { return !x; }
@@ -105,21 +104,21 @@ The expected output is `false` followed by `true`, each on its own line.
 The nested call checks that a returned value reaches the caller and becomes
 the next argument.
 
-1. **Syntax.** Extend Script beyond `List Log` with a function declaration,
-   parameter references, Boolean literals, negation, calls and return. Keep
-   source spans. Reject a top-level return before executing any statements.
-2. **Execution.** Generalize numeric expression results and console events to
-   carry Booleans. Reuse the existing value and binding models where their
-   assumptions fit. Give each call a fresh parameter binding and a return
-   continuation. Render Booleans in the file host.
-3. **Proof.** For each primitive Boolean input, prove that the first call
-   returns its negation and a second call restores the input. Preserve the
-   existing arithmetic proofs. Repeated calls can execute one body many times,
-   so keep the byte-based budget theorem scoped to the grammar it covers
-   until a new bound is proved.
-4. **Verification.** Exercise both inputs, nested calls, an unresolved name,
-   invalid return placement and budget exhaustion. Select matching Test262
-   cases and record any unmet harness requirements before counting passes.
+[parseFile](../Lemma/Script/Functions.lean) tokenizes once. It retains
+successful arithmetic parses and retries with the extended grammar when
+a new token requires it. The extended parser collects declarations before
+execution and keeps the logs in source order.
+
+[Run.lean](../Lemma/Script/Run.lean) resolves the callee before evaluating
+the argument. The invoke frame binds the parameter in a fresh
+[environment](../Lemma/Source/Env.lean). A resume frame restores the caller
+when the return expression finishes. Repeated calls can run the same body
+many times, so the arithmetic step bound does not extend to calls.
+
+[Flip.lean](../Lemma/Script/Flip.lean) proves the two log events and normal
+completion for both Boolean inputs using the same byte entry point as the
+CLI. It also proves that every successful arithmetic parse retains its
+original trace with the default budget.
 
 ## Verification commands
 

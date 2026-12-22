@@ -1,4 +1,4 @@
-import Lemma.Script.Eval
+import Lemma.Script.Run
 
 /- Standalone file host. Keep parsing, execution and observation pure. -/
 open Lemma.Script
@@ -32,10 +32,11 @@ private def readSource (path : String) : IO (List UInt8) :=
 
 private def render : Event → Option String
   | .log n => if n.isSafeInteger then some (toString n.truncInt ++ "\n") else none
+  | .boolean b => some (toString b ++ "\n")
 
 private def runFile (path : String) : IO UInt32 := do
   let bytes ← readSource path
-  match run bytes .console defaultFuel with
+  match runFileBytes bytes .console defaultFuel with
   | .error e => diagnose path bytes e
   | .ok ⟨_, .threw fault⟩ =>
     IO.eprintln s!"{path}: uncaught {repr fault}"

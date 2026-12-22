@@ -10,21 +10,23 @@ namespace Lemma.Script
 namespace Parser
 
 -- Only tokenize constructs an input stream. Its final token locates EOF.
-private def peek (ts : List Token) := ts.headD ⟨.eof, ⟨0, 0⟩, false⟩
+def peek (ts : List Token) := ts.headD ⟨.eof, ⟨0, 0⟩, false⟩
 
-private def expect (wanted : Kind) (desc : String) (ts : List Token) : Except Diagnostic (Token × List Token) := do
+def expect (wanted : Kind) (desc : String) (ts : List Token) : Except Diagnostic (Token × List Token) := do
   let t := peek ts
   if t.kind = wanted then return (t, ts.drop 1)
-  if wanted = .semi && (t.kind = .eof || (t.kind = .console && t.lineBreakBefore)) then
+  if wanted = .semi && (t.kind = .eof || t.kind = .rbrace || t.lineBreakBefore) then
     throw ⟨.unsupported, t.span, "explicit semicolon required"⟩
+  if wanted = .log && (t.kind matches .ident _) then
+    throw ⟨.unsupported, t.span, "only console.log is available"⟩
   throw ⟨.syntaxError, t.span, "expected " ++ desc⟩
 
-private def infixOp : Kind → Option (Op × Nat)
+def infixOp : Kind → Option (Op × Nat)
   | .plus => some (.add, 1)
   | .star => some (.mul, 2)
   | _ => none
 
-private def exhausted (ts : List Token) : Diagnostic :=
+def exhausted (ts : List Token) : Diagnostic :=
   ⟨.limit, (peek ts).span, "expression nesting limit"⟩
 
 -- Parsing an operand and then inspecting the following operator takes at
@@ -100,7 +102,7 @@ private theorem expect_length {kind : Kind} {desc : String} {ts rest : List Toke
     | cons first ts =>
       cases Except.ok.inj h
       rfl
-  · split at h <;> contradiction
+  · repeat' first | contradiction | split at h
 
 -- Expressions account for all consumed tokens. The operator loop also
 -- has a left operand already parsed by its caller.

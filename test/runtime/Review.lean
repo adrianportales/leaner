@@ -1,4 +1,5 @@
 import HelloProof
+import Lemma.Script.Flip
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import Lean.Util.NumObjs
@@ -35,6 +36,8 @@ run_cmd do
       (``parsed_trace, [``program_run, ``Executes.exact_trace]),
       (``parsed_steps, [``parse_size, ``tokenize_length, ``tokensNeeded, ``Lemma.Script.Expr.steps]),
       (``default_run, [``parsed_steps, ``enough_steps, ``defaultFuel]),
+      (``arithmetic_file, [``default_run, ``runFileBytes, ``parseFile]),
+      (``Functions.flip_twice, [``runFileBytes, ``parseFile, ``Functions.step, ``Lemma.Source.Env.read]),
       (``Executes.exact_trace, [``Lemma.Source.Machine.Executes.unique]),
       (``executes_iff, [``run_sound, ``Executes.replay, ``Lemma.Source.Machine.Executes.replay])] do
     let some (.thmInfo root) := env.checked.get.find? name

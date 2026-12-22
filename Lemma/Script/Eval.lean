@@ -16,6 +16,7 @@ inductive Host where
 
 inductive Event where
   | log (value : JS.Number)
+  | boolean (value : Bool)
   deriving Repr, DecidableEq
 
 inductive Frame where
@@ -30,7 +31,7 @@ inductive State where
   | threw (fault : Source.Fault)
   deriving Repr
 
-private def applyOp : Op → JS.Number → JS.Number → JS.Number
+def applyOp : Op → JS.Number → JS.Number → JS.Number
   | .add => JS.Number.add
   | .mul => JS.Number.mul
 

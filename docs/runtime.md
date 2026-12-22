@@ -18,27 +18,39 @@ scripts without the build tools.
 ```text
 Script     ::= Statement*
 Statement  ::= ";" | "{" "}" | "console" "." "log" "(" Sum ")" ";"
+             | "function" Name "(" Name ")" "{" "return" Sum ";" "}"
 Sum        ::= Product ("+" Product)*
-Product    ::= Atom ("*" Atom)*
-Atom       ::= Decimal | "(" Sum ")"
+Product    ::= Unary ("*" Unary)*
+Unary      ::= "!" Unary | Atom
+Atom       ::= Decimal | "(" Sum ")" | "true" | "false" | Name | Name "(" Sum ")"
+Name       ::= [A-Za-z_$] [A-Za-z0-9_$]*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
 
 The lexer accepts ASCII space, tab, vertical tab,
 form feed, CR, LF, U+2028 and U+2029 between tokens. Line and block comments
 are supported, as is a hashbang at byte zero. A decimal literal has value 0 to
-999,999,999. Identifiers are exact. There are no implicit
-semicolons, declarations, modules or other calls in this grammar.
+999,999,999. Names are case sensitive. The [lexer](../Lemma/Script/Lex.lean)
+excludes reserved words and some built-ins. The parser reserves
+`console` and `log` for the host. Semicolons are explicit.
+
+[flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
+Top-level functions are available throughout the script, with the last
+declaration of a name taking precedence. Each call binds one primitive
+argument in a fresh scope. The body contains one return statement whose
+expression must start on the same line as `return`. Only direct calls are
+supported. There are no closures, assignments or first-class function values.
+Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
 
 The file limit is 4,096 bytes. One open handle supplies at most 4,097
 bytes so the host can detect oversize input. The [lexer](../Lemma/Script/Lex.lean)
-and [parser](../Lemma/Script/Parse.lean) check through EOF before execution.
+and [file parser](../Lemma/Script/Functions.lean) check through EOF before execution.
 Tokens and syntax nodes use zero-based half-open byte spans. Diagnostics
 show one-based line and byte column. CRLF counts as one line break.
 
 | Status | Observation |
 | ---: | --- |
-| 0 | One decimal line for each call in source order. The empty script is silent. |
+| 0 | One decimal or Boolean line for each console call in source order. The empty script is silent. |
 | 1 | Malformed input in the grammar, invalid UTF-8 at the scanned token or a modeled throw. |
 | 2 | Unsupported construct or output outside the safe integer range. |
 | 3 | Input or execution limit reached. |
@@ -51,19 +63,20 @@ not classify the whole file under the full ECMAScript grammar.
 
 ## Pure execution and file output
 
-Import `Lemma.Script.Eval` to use `Lemma.Script.run bytes host fuel`.
+Import `Lemma.Script.Run` to use `Lemma.Script.runFileBytes bytes host fuel`.
 It returns a diagnostic or a sequence of log events and a completion.
-The [step function](../Lemma/Script/Eval.lean) resolves the console
+For arithmetic scripts the [step function](../Lemma/Script/Eval.lean) resolves the console
 binding, evaluates the argument left to right and emits a Number event.
+The [extended machine](../Lemma/Script/Run.lean) also emits Boolean events.
 The model provides two hosts. The executable uses `.console`. The
 `.missing` host throws a reference error on lookup. A depleted budget
 preserves the event prefix and reports `.exhausted`. The CLI supplies
-8,192 steps. For a call with `n` binary operations and `g` groups the
+8,192 steps. For an arithmetic log with `n` binary operations and `g` groups the
 machine uses `4n + g + 3` steps, including lookup and logging.
 
 All admitted literals fit exactly in binary64. The [Number operations](../Lemma/Runtime/Arithmetic.lean)
 round after each operation using [integer arithmetic](../Lemma/Runtime/Binary64.lean).
-The host formats only safe integer results, at most 9,007,199,254,740,991
+The host prints lowercase Booleans and formats safe integer results, at most 9,007,199,254,740,991
 in magnitude. It prepares all lines before writing them. An unsupported
 result leaves stdout empty. This host policy excludes general Number
 formatting, object coercion and user-replaceable console methods.
@@ -120,7 +133,7 @@ With less fuel, `insufficient_steps` proves exhaustion and a strict prefix
 of the events. For example, the fixture needs 11 steps. Ten leave its
 single event pending.
 
-### Why the default budget suffices
+### Why the default budget suffices for arithmetic
 
 The [scanner](../Lemma/Script/Lex.lean) produces at most one token per
 input byte plus the end marker. The [parser](../Lemma/Script/Parse.lean)
@@ -134,8 +147,13 @@ steps p ≤ 2 * bytes.length ∧ 2 * bytes.length ≤ defaultFuel
 ```
 
 Thus `default_run` guarantees normal completion with the entire trace
-for every accepted script under the fixed console model. A 4,096-byte
+for every script accepted by `Lemma.Script.parse` under the fixed console model. A 4,096-byte
 test with 2,040 additions needs 8,163 steps. The default is 8,192.
+
+[arithmetic_file](../Lemma/Script/Flip.lean) transfers this guarantee to the
+file runner. The extended grammar includes recursion and can exhaust the
+budget. The separate `Functions.flip_twice` theorem checks both Boolean
+inputs using the full file runner and the default budget.
 
 The bound counts evaluator transitions. It gives no time or memory
 guarantee for the parser, arithmetic or native process. The host can

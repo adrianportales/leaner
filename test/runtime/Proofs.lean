@@ -1,4 +1,4 @@
-import Lemma.Script.Proofs
+import Lemma.Script.Flip
 
 open Lemma.Script
 private def program := "console.log(1 + 2 * 3);\n".toUTF8.data.toList
@@ -58,3 +58,8 @@ example {fuel : Nat} {p : Program} {events : List Event} :
     evaluate .console fuel p = ⟨events, .normal⟩ ↔
       steps p ≤ fuel ∧ events = trace p :=
   normal_iff
+
+-- Tie the theorem's true case to the bytes used by the standalone CLI test.
+private def flipFixture := include_str "../../examples/runtime/flip.js"
+
+example : flipFixture.toUTF8.data.toList = Functions.flipBytes true := by decide +kernel

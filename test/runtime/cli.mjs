@@ -37,6 +37,19 @@ test('the standalone executable reads scripts with an empty environment', t => {
   }
 
   script(hello, '7\n');
+  script(readFileSync(join(root, 'examples/runtime/flip.js')), 'false\ntrue\n');
+  const invert = 'function invert(flag) { return !flag; }';
+  script('console.log(invert(false));console.log(invert(invert(false)));' + invert, 'true\nfalse\n');
+  script('function id(x){return x;} function f(x){return id(2)*x+!0;} console.log(f(3));', '7\n');
+  script('function f(x){return g(x);} function g(y){return x;} console.log(f(true));',
+    '', 1, /referenceError/);
+  script('console.log(unknown(false));', '', 1, /referenceError/);
+  script('console.log(true);function f(x){return !x;', '', 1, /syntax error/);
+  script('function f(x){return !x}', '', 2, /explicit semicolon/);
+  script('function f(x){return x;}console.log(f);', '', 2, /unsupported/);
+  script('console.log(true);return false;', '', 1, /syntax error/);
+  script('function f(x){return/*\n*/!x;} console.log(f(false));', '', 2, /unsupported/);
+  script('function f(x){return f(x);} console.log(f(true));', '', 3, /execution limit/);
   script('#!lemma\n/* intro */ console.log(1 /* + 8 */ + 2); // tail', '3\n');
   for (const end of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
     script('#!lemma' + end + 'console.log(4);// ignored' + end + 'console.log(5);', '4\n5\n');

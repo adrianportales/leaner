@@ -1,11 +1,11 @@
-import Lemma.Script.Parse
+import Lemma.Script.Functions
 
 /- One response per Script variant. This probe never evaluates a test or
    its harness. The conformance driver runs eligible cases in fresh processes. -/
 open Lemma.Script
 
 private def probe (bytes : List UInt8) : String :=
-  match parse bytes with
+  match parseFile bytes with
   | .ok _ => "accepted"
   | .error e => match e.kind with
     | .syntaxError => "syntax-error"
