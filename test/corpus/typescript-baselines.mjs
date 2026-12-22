@@ -1,5 +1,5 @@
 // Static reconstruction for three reviewed SU-04 seeds only. Neither a compiler
-// nor any code from the cache is loaded. Only digests and metadata leave here.
+// nor any code from the cache is loaded. Reports omit all source text.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { posix, resolve } from 'node:path';
@@ -62,13 +62,21 @@ function diagnostics(name, unit, baseline) {
 
 // harnessIO.ts:1308–1388 splits the raw input into virtual units. These
 // three have one root, no symlinks, no subfiles and at most one directive.
-export function inspectSeed(name, source, baseline) {
+function virtualSource(name, source) {
   assert.ok(Object.hasOwn(reviewed, name));
   const { directive } = reviewed[name];
   const lines = source.split('\r\n');
   if (directive) assert.equal(lines.shift(), directive);
   assert.ok(lines[0] && lines.every(line => !/[\r\n]|^\/\/\s*@/.test(line)));
-  const text = lines.join('\n');
+  return lines.join('\n');
+}
+
+export function pinnedUnit(name, text) {
+  return typeof text === 'string' && Object.hasOwn(reviewed, name) && hash(text) === reviewed[name].unit;
+}
+
+export function inspectSeed(name, source, baseline) {
+  const text = virtualSource(name, source);
   const unit = identify(name + '.ts', text);
   if (name === 'constEnumErrors') return { unit, diagnostics: diagnostics(name, text, baseline) };
 
@@ -91,7 +99,8 @@ export function inspectSeed(name, source, baseline) {
   return { unit, javascript };
 }
 
-export function review(root) {
+// Expose only verified virtual inputs to the separate compile-only control.
+export function review(root, units) {
   const bytes = new Map();
   const { status, selectionSha256, counts, execution } = verifyCache(root, bytes);
   const report = { kind: 'TypeScriptBaselineReview', version: 1, selectionSha256, status, counts, execution };
@@ -121,6 +130,12 @@ export function review(root) {
       seeds.push({ id: c.id, options: c.options, source: c.original, baseline, ...seed });
     } catch {
       return { ...report, status: 'failed', error: 'Unexpected baseline structure or digest for ' + name };
+    }
+  }
+  if (units) {
+    for (const { source, unit } of seeds) {
+      const name = posix.basename(unit.path, '.ts');
+      units[unit.path] = virtualSource(name, bytes.get(source.sha256).toString());
     }
   }
   return { ...report, seeds };
