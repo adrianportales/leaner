@@ -74,6 +74,12 @@ test('generate and independently replay the exact hello.js claim', t => {
   assert.match(review(1), /Unexpected statement/);
   build(generated.replace('fuel := defaultFuel', 'fuel := 11'));
   assert.match(review(1), /Unexpected proof/);
+  // Even an unchanged subject, proof head and budget can hide a new axiom.
+  const assumed = generated
+    .replace('theorem HelloProof.result', 'axiom unchecked : False\n\ntheorem HelloProof.result')
+    .replace('(by decide +kernel)', '(False.elim unchecked)');
+  build(assumed);
+  assert.match(review(1), /Unexpected axioms for HelloProof\.result/);
   build('import Lemma.Script.Proofs\n');
   assert.match(review(1), /Missing theorem HelloProof.result/);
   build('import Lemma.Script.Proofs\ntheorem HelloProof.result : True := trivial\n');
