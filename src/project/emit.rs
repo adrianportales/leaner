@@ -21,6 +21,7 @@ pub enum EmitMode {
     Unchecked,
     Bom,
     Verbatim,
+    ImportHelpers,
 }
 
 /// Advisory records preserve the canonical protocol representation, including
@@ -44,6 +45,7 @@ pub enum EdgeKind {
     Import,
     Export,
     Dynamic,
+    Helper,
     Type,
 }
 
@@ -308,11 +310,28 @@ fn validate_resolutions(
             .any(|f| f.path == id && f.kind == FileKind::Module)
     };
     let mut expected = payload.edges.iter();
+    let helpers = facts.mode == EmitMode::ImportHelpers;
+    require(
+        (facts.options["importHelpers"] == true) == helpers,
+        "inconsistent importHelpers setting",
+    )?;
     for edge in &facts.edges {
         require(
             !edge.specifier.is_empty() && files.contains(edge.from.as_str()),
             "invalid compiler edge",
         )?;
+        if matches!(edge.kind, EdgeKind::Helper)
+            || edge.specifier.iter().copied().eq("tslib".encode_utf16())
+        {
+            require(
+                helpers
+                    && matches!(edge.kind, EdgeKind::Helper)
+                    && edge.specifier.iter().copied().eq("tslib".encode_utf16())
+                    && !edge.type_only
+                    && edge.to.as_deref() == Some("node_modules/tslib/index.d.ts"),
+                "invalid helper declaration edge",
+            )?;
+        }
         let Some(to) = &edge.to else { continue };
         require(files.contains(to.as_str()), "unknown compiler target")?;
         if is_module(&edge.from) && is_module(to) {

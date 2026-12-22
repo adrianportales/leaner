@@ -2,7 +2,7 @@
 // Never load a project adapter, execute emitted code or update expectations here.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,7 @@ const modes = {
   unchecked: { noCheck: true },
   bom: { emitBOM: true },
   verbatim: { verbatimModuleSyntax: true },
+  importHelpers: { importHelpers: true },
 };
 
 export function reference({ files, roots, mode }) {
@@ -41,7 +42,8 @@ export function reference({ files, roots, mode }) {
   const path = name => relative(root, name).split(sep).join('/');
   try {
     for (const [name, source] of Object.entries(files)) {
-      assert.match(name, /^[A-Za-z0-9_-]+\.ts$/);
+      assert.match(name, /^(?:[A-Za-z0-9_-]+\.ts|package\.json|node_modules\/tslib\/(?:index\.d\.ts|package\.json))$/);
+      mkdirSync(dirname(join(root, name)), { recursive: true });
       writeFileSync(join(root, name), source);
     }
     const options = {
@@ -56,7 +58,7 @@ export function reference({ files, roots, mode }) {
     const program = ts.createProgram(roots.map(name => join(root, name)), options, host);
     assert.deepEqual(program.getSourceFiles().map(f => normalize(f.fileName)).sort(), [
       ...libraries.map(name => join(lib, name)),
-      ...Object.keys(files).map(name => join(root, name)),
+      ...Object.keys(files).filter(name => name.endsWith('.ts')).map(name => join(root, name)),
     ].sort());
 
     const diagnostics = [];
