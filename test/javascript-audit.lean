@@ -8,6 +8,7 @@ import CertifiedClosure
 import CertifiedDivision
 import CertifiedNegate
 import PixelProofs
+import Leaner.Source.Local.MappedUnary
 
 /-! The Rust tests regenerate each example from its exact source bytes.
 Here we check the transitive axioms of the resulting declarations and
@@ -18,6 +19,10 @@ open Lean
 run_cmd do
   let env ← getEnv
   let checks := [
+    (`Leaner.Source.Local.MappedUnary.parse_iff, `Leaner.Source.Local.MappedUnary.Mapped),
+    (`Leaner.Source.Local.MappedUnary.certify, `Leaner.Source.Local.MappedUnary.Correct),
+    (`Leaner.Source.Local.MappedUnary.Correct.grammar, `Leaner.Source.Local.Unary.Parses),
+    (`Leaner.Source.Local.MappedUnary.Correct.call, `Leaner.Source.Local.MappedUnary.ByteTrace),
     (`ReferenceProofs.twice, `References.twice),
     (`ReferenceProofs.twice_no_throw, `References.twice),
     (`ReferenceProofs.read_after_throw, `References.readAfterThrow),
@@ -335,3 +340,23 @@ example (n : Nat) (ys : List Local.Event) :
     Local.Observes (Factorial.fact [.bigint n]) ys ↔
       ys = [.returned (.bigint (Local.Calls.factorial n))] :=
   JavaScriptProofs.factorial n ys
+
+namespace ProjectUnaryChecks
+open Leaner.Source.Local.MappedUnary
+
+private def js := "export function negate(x) { return !x; }"
+private def mapped := js ++ "\n//# sourceMappingURL=main.js.map"
+private def check (s : String) (stem : String := "main") := parse s.toUTF8.data.toList stem
+
+example : check mapped = some ("negate", "x", .neg) := by decide +kernel
+example : check mapped "other" = none := by decide +kernel
+example : check js = none := by decide +kernel
+example : check (mapped ++ "\n") = none := by decide +kernel
+example : check (mapped ++ "\nrun()") = none := by decide +kernel
+example : check (js ++ "\n//# sourceMappingURL=a\nrun()//.js.map") "a\nrun()//" = none :=
+  by decide +kernel
+example : check ("import 'extra'; " ++ mapped) = none := by decide +kernel
+example : check ("export function negate(x) { return\n!x; }\n//# sourceMappingURL=main.js.map")
+    = none := by decide +kernel
+
+end ProjectUnaryChecks
