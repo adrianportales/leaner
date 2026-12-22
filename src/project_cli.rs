@@ -179,8 +179,8 @@ fn inventory(snapshot: &ProjectSnapshot, build: &ProjectBuild, plan: &LoadPlan) 
     })
 }
 
-fn check_generation(artifact: &TranslationArtifact, dir: &str) -> Result<()> {
-    artifact.verify(Path::new(dir)).map_err(|e| {
+fn check_files(dir: &str, check: io::Result<()>) -> Result<()> {
+    check.map_err(|e| {
         let code = match e.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => {
                 "CLI_STALE"
@@ -195,6 +195,7 @@ fn finish(
     artifact: &TranslationArtifact,
     dir: Option<&str>,
     expected: Option<&str>,
+    deployed: Option<&str>,
     revalidate: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let Some(dir) = dir else {
@@ -209,7 +210,10 @@ fn finish(
                 "Regenerated manifest differs from the requested digest.",
             ));
         }
-        check_generation(artifact, dir)?;
+        check_files(dir, artifact.verify(Path::new(dir)))?;
+        if let Some(root) = deployed {
+            check_files(root, artifact.verify_deployment(Path::new(root)))?;
+        }
         revalidate()?;
         "fresh"
     } else {
@@ -221,11 +225,16 @@ fn finish(
             if e.kind() != io::ErrorKind::AlreadyExists {
                 return Err(problem("CLI_IO", dir, e));
             }
-            check_generation(artifact, dir)?;
+            check_files(dir, artifact.verify(Path::new(dir)))?;
         }
         "published"
     };
-    report(json!({"schema":"ProjectReceipt/1.0","digest":artifact.digest(),"status":status}))
+    let mut receipt =
+        json!({"schema":"ProjectReceipt/1.0","digest":artifact.digest(),"status":status});
+    if deployed.is_some() {
+        receipt["deployment"] = json!("matched");
+    }
+    report(receipt)
 }
 
 pub(super) fn run(args: &Args, operation: Operation) -> Result<ExitCode> {
@@ -244,6 +253,9 @@ pub(super) fn run(args: &Args, operation: Operation) -> Result<ExitCode> {
                     "Freshness requires -o DIR and --expect with a lowercase SHA-256 digest.",
                 ));
             }
+        }
+        _ if args.deployed.is_some() => {
+            return Err(invalid("--deployed requires --project freshness."));
         }
         _ if args.expect.is_some() => {
             return Err(invalid("--expect requires --project freshness."));
@@ -312,6 +324,12 @@ pub(super) fn run(args: &Args, operation: Operation) -> Result<ExitCode> {
         TranslationTarget::JavaScript
     };
     let artifact = driver.manifest_artifact(&snapshot, mode, &options, target, &producer)?;
-    finish(&artifact, output, args.expect.as_deref(), revalidate)?;
+    finish(
+        &artifact,
+        output,
+        args.expect.as_deref(),
+        args.deployed.as_deref(),
+        revalidate,
+    )?;
     Ok(ExitCode::SUCCESS)
 }

@@ -242,6 +242,6 @@ impl ProjectCompiler {
                 "Translation manifest exceeds 32 MiB.".into(),
             ));
         }
-        Ok(TranslationArtifact::from_bytes(bytes))
+        Ok(TranslationArtifact::from_bytes(bytes, graph.modules))
     }
 }

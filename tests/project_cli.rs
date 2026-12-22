@@ -262,3 +262,38 @@ fn simultaneous_publishers_share_only_an_identical_complete_generation() {
     assert_eq!(run(root, "translate", &args, 2)[0]["code"], "CLI_IO");
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
+
+#[test]
+fn freshness_can_require_an_exact_deployed_closure() {
+    let dir = project();
+    let root = dir.path();
+    let receipt = run(root, "translate", &["-o", "out"], 0);
+    let digest = receipt["digest"].as_str().unwrap();
+    let check = ["-o", "out", "--expect", digest, "--deployed", "served"];
+    fs::create_dir_all(root.join("served/dist")).unwrap();
+    // The stock TypeScript compiler emits these files for this fixture.
+    fs::write(root.join("served/dist/main.js"),"import { f } from './dep.js';\nexport function g(x) { return f(x); }\n//# sourceMappingURL=main.js.map").unwrap();
+    let dep = root.join("served/dist/dep.js");
+    let missing = run(root, "freshness", &check, 1);
+    assert_eq!(missing[0]["code"], "CLI_STALE");
+    assert!(missing[0]["message"].as_str().unwrap().contains("dep.js"));
+    fs::write(
+        &dep,
+        "export function f(x) { return !x; }\n//# sourceMappingURL=dep.js.map",
+    )
+    .unwrap();
+    let matched = run(root, "freshness", &check, 0);
+    assert_eq!(matched["deployment"], "matched");
+    assert_eq!(matched["digest"], digest);
+    fs::write(
+        &dep,
+        "export function f(x) { return x; }\n//# sourceMappingURL=dep.js.map",
+    )
+    .unwrap();
+    assert_eq!(run(root, "freshness", &check, 1)[0]["code"], "CLI_STALE");
+    assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 1);
+    assert_eq!(
+        run(root, "translate", &["--deployed", "served"], 2)[0]["code"],
+        "CLI_USAGE"
+    );
+}

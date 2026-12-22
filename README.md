@@ -139,6 +139,7 @@ One UTF-8 path is required. Pass `-` for stdin. A named output is replaced atomi
 | `--certify` | Require a supported JavaScript source certificate and run Lean before writing. Implies `--javascript` and `--verify`. |
 | `--numbers js\|reject\|int` | Default `js` uses the binary64 runtime. In TypeScript mode choose `reject` to forbid numbers or `int` for an explicit integer approximation. |
 | `--project inventory\|translate\|freshness` | Use a [project inventory](docs/project-emit.md#use-the-project-cli) as input. In project mode `-o` selects an existing directory. Freshness also requires `--expect DIGEST`. |
+| `--deployed DIR` | With project freshness, [compare reachable JavaScript](docs/project-emit.md#check-a-deployed-javascript-directory) under the specified directory. |
 | `--check` | Validate without writing. With `-o`, require a byte-for-byte match with the existing file, including the source hash. |
 | `--verify` | Run Lean on the fresh module before writing or comparing it. Set `LEAN` to override the executable. The timeout is 60 seconds for TypeScript, 180 for ordinary JavaScript and 360 for JavaScript certificates. |
 | `--json` | Report failures as a JSON array on stderr. Diagnostics use one-based lines and UTF-16 columns. |

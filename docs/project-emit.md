@@ -73,6 +73,39 @@ check. Usage, tool and I/O failures return 2. Use `--json` for the
 diagnostic array on stderr. A blocked inventory carries its diagnostics
 in the report on stdout.
 
+### Check a deployed JavaScript directory
+
+Add `--deployed DIR` to `--project freshness` to compare the runtime files
+with the regenerated, verified generation. Use the parent of `dist/` as
+`DIR`. This optional check reads files without executing them. For the
+example above, make a separate build with the stock TypeScript compiler
+and compare it against the same digest.
+
+```sh
+node node_modules/typescript/bin/tsc --target es2022 --module esnext \
+  --moduleResolution bundler --strict --lib es5 --sourceMap --declaration \
+  --declarationMap --rootDir examples/project --outDir target/served/dist \
+  examples/project/main.ts
+target/debug/leaner --project freshness "$plan" -o "$out" --expect "$digest" \
+  --deployed target/served
+```
+
+A matching receipt adds `"deployment":"matched"`. Without that field the
+receipt makes no statement about deployed files. Missing or changed
+modules give `CLI_STALE`, even if the original TypeScript and the stored
+manifest are unchanged. Symlinks, hard links, case aliases and nonregular
+files are rejected. The same file-view policy applies with a 4 MiB total
+byte budget for emitted code.
+
+From Rust, `artifact.verify_deployment(root)?` uses the reachable paths
+and SHA-256 values retained by the sealed translation. It can check the
+deployed files after the source directory has gone away. Neither check
+consults unrelated files for executable code. Standalone declarations and
+maps do not participate. A source map comment inside JavaScript is part
+of the compared bytes. This covers the recorded static module graph on a
+stable filesystem. It does not attest a server's URL mapping, headers,
+bundling, bootstrap code or behavior after the check.
+
 ## Run a capture
 
 Select a trusted Node executable and the directory containing the locked

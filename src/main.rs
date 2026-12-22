@@ -35,6 +35,10 @@ struct Args {
     #[arg(long, requires = "project", value_name = "DIGEST")]
     expect: Option<String>,
 
+    /// Also compare reachable JavaScript files under DIR during project freshness
+    #[arg(long, requires = "project", value_name = "DIR", value_parser = NonEmptyStringValueParser::new())]
+    deployed: Option<String>,
+
     /// Parse as a strict ECMAScript module (automatic for .js and .mjs)
     #[arg(long)]
     javascript: bool,

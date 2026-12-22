@@ -159,11 +159,15 @@ struct Observation {
 }
 
 impl Observation {
-    fn acquire(path: &Path, remaining: &mut u64) -> Result<(Self, Vec<u8>), ViewError> {
+    fn acquire(
+        path: &Path,
+        remaining: &mut u64,
+        file_limit: u64,
+    ) -> Result<(Self, Vec<u8>), ViewError> {
         let handle = Handle::from_file(File::open(path)?)?;
         let meta = check_file(handle.as_file())?;
         let len = meta.len();
-        if len > MAX_FILE || len > *remaining {
+        if len > file_limit || len > *remaining {
             return Err(ViewError::Limit);
         }
         if handle != Handle::from_path(path)? {
@@ -207,6 +211,23 @@ impl FileView {
     /// Each request list and their union admit 256 paths. Files are limited
     /// to 64 KiB each and 1 MiB in total. Only declared misses yield None.
     pub fn capture(root: &Path, required: &[&str], probes: &[&str]) -> Result<Self, ViewError> {
+        Self::bounded(root, required, probes, MAX_FILE, MAX_TOTAL)
+    }
+
+    // JS may expand beyond a source file's 64 KiB limit. Keep the W06
+    // bound on *all* emitted bytes and the same path and alias policy.
+    pub(super) fn deployed(root: &Path, paths: &[&str]) -> Result<Self, ViewError> {
+        const MAX_EMIT: u64 = 4 << 20;
+        Self::bounded(root, &[], paths, MAX_EMIT, MAX_EMIT)
+    }
+
+    fn bounded(
+        root: &Path,
+        required: &[&str],
+        probes: &[&str],
+        file_limit: u64,
+        total_limit: u64,
+    ) -> Result<Self, ViewError> {
         if required.len() > MAX_PATHS || probes.len() > MAX_PATHS {
             return Err(ViewError::Limit);
         }
@@ -234,13 +255,13 @@ impl FileView {
         let root = root.canonicalize()?;
         let mut files = BTreeMap::new();
         let mut observations = Vec::new();
-        let mut remaining = MAX_TOTAL;
+        let mut remaining = total_limit;
         // Includes name checks during the final revalidation pass.
         let mut budget = 1_048_576;
         for name in requested {
             let (observation, bytes) = match locate(&root, name, &mut budget)? {
                 Some(path) => {
-                    let (record, bytes) = Observation::acquire(&path, &mut remaining)?;
+                    let (record, bytes) = Observation::acquire(&path, &mut remaining, file_limit)?;
                     (Some(record), Some(bytes))
                 }
                 None if required.contains(&name) => return Err(ViewError::Missing),
@@ -401,10 +422,10 @@ mod tests {
         let path = root.path().join("file");
         fs::write(&path, "before").unwrap();
         let mut budget = MAX_TOTAL;
-        let (record, _) = Observation::acquire(&path, &mut budget).unwrap();
+        let (record, _) = Observation::acquire(&path, &mut budget, MAX_FILE).unwrap();
         fs::write(&path, "after").unwrap();
         assert_eq!(record.verify(&path), Err(ViewError::Changed));
-        let (record, _) = Observation::acquire(&path, &mut budget).unwrap();
+        let (record, _) = Observation::acquire(&path, &mut budget, MAX_FILE).unwrap();
         fs::rename(&path, root.path().join("original")).unwrap();
         fs::write(&path, "after").unwrap();
         assert_eq!(record.verify(&path), Err(ViewError::Changed));
@@ -434,6 +455,23 @@ mod tests {
         assert!(matches!(
             FileView::capture(root, &["missing.ts"], &["missing.ts"]),
             Err(ViewError::Missing)
+        ));
+    }
+
+    #[test]
+    fn deployment_uses_the_emit_budget_without_expanding_source_capture() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("app.js"), vec![b' '; 4 << 20]).unwrap();
+        fs::write(root.join("more.js"), b";").unwrap();
+        assert!(FileView::deployed(root, &["app.js"]).is_ok());
+        assert!(matches!(
+            FileView::deployed(root, &["app.js", "more.js"]),
+            Err(ViewError::Limit)
+        ));
+        assert!(matches!(
+            FileView::capture(root, &["app.js"], &[]),
+            Err(ViewError::Limit)
         ));
     }
 
