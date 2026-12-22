@@ -7,6 +7,7 @@ import { executeBatch, parseTest, positiveSyntaxControl } from './batch.mjs';
 import { controls, limits } from './replay.mjs';
 import { assemble, repository, revision, startup } from './selection.mjs';
 import { sample, selectionDigest } from './survey.mjs';
+import { scriptMain } from './script.mjs';
 
 const batchSize = 4;
 const strict = Buffer.from('"use strict";\n');
@@ -86,6 +87,7 @@ function replay(files, plan, rows) {
 }
 
 function main(args) {
+  if (args[0] === '--script') return scriptMain(args.slice(1));
   const list = args[0] === '--plan';
   if (list) args.shift();
   const [archive = 'target/test262.tar.gz', scope = 'all'] = args;

@@ -19,7 +19,14 @@ const options = {
 };
 const leanArgs = ['-j1', '--stdin'];
 const cliArgs = ['--javascript', '--heap', '--json', '-'];
-const observer = (tag = '') => `
+// Supply the optional clock only to a fresh entry state's world. Both
+// entry paths use the original program, control flow and continuations.
+const setEpochClock = `
+  let start : State := match start with
+    | .running ctx ctrl pending callers =>
+        .running { ctx with world.host.clock := [0] } ctrl pending callers
+    | state => state`;
+const observer = (tag = '', script = false, epochClock = false) => `
 open Leaner.Source.Heap
 
 -- Test262Error instances carry an ordinary own message. Read just this
@@ -34,7 +41,7 @@ private def describeThrow (out : Outcome) (v : Val) : String := Id.run do
   return "uncaught object " ++ String.mk summary
 
 #eval do
-  let start := readExport Generated.ts_program "__leanerTest262Completed"
+  let start := ${script ? 'Generated.ts_init' : 'readExport Generated.ts_program "__leanerTest262Completed"'}${epochClock ? setEpochClock : ''}
   let result := match run ${limits.fuel} start with
     | ([out], .done) => match out.result with
       | .returned (.prim (.bool true)) => "completed"
