@@ -1,42 +1,137 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="408" viewBox="0 0 920 408"
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="810" viewBox="0 0 920 810"
  role="img" aria-labelledby="title desc">
-<title id="title">lemmajs · Test262 coverage</title>
-<desc id="desc">Counts of executed variants by result and blocked variants by missing capability. Each group uses its own scale.</desc>
-<rect width="920" height="408" rx="14" fill="#f6f8fa"/>
-<g font-family="system-ui,sans-serif" fill="#193245">
-<text x="32" y="40" font-size="23" font-weight="700">lemmajs / Test262</text>
-<text x="888" y="39" font-size="16" font-weight="500" text-anchor="end">54,056 files   /   103,864 variants</text>
-<text x="32" y="84" font-size="24" font-weight="700" text-anchor="start">20 passed   ·   0.0193% of the full inventory</text>
-<text x="32" y="125" font-size="13" font-weight="700" text-anchor="start">EXECUTED   /   30</text>
-<text x="480" y="125" font-size="13" font-weight="700" text-anchor="start">BLOCKED   /   103,834</text>
-<text x="32" y="155" font-size="15" font-weight="400" text-anchor="start">Passed</text>
-<text x="432" y="155" font-size="15" font-weight="600" text-anchor="end">20</text>
-<rect x="32" y="163" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="32" y="163" rx="4" width="266.67" height="10" fill="#00856f"/>
-<text x="32" y="207" font-size="15" font-weight="400" text-anchor="start">Unsupported</text>
-<text x="432" y="207" font-size="15" font-weight="600" text-anchor="end">10</text>
-<rect x="32" y="215" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="32" y="215" rx="4" width="133.33" height="10" fill="#cc811b"/>
-<text x="32" y="259" font-size="15" font-weight="400" text-anchor="start">Failed</text>
-<text x="432" y="259" font-size="15" font-weight="600" text-anchor="end">0</text>
-<rect x="32" y="267" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="32" y="267" rx="4" width="0.00" height="10" fill="#c04941"/>
-<text x="32" y="311" font-size="15" font-weight="400" text-anchor="start">Runner error</text>
-<text x="432" y="311" font-size="15" font-weight="600" text-anchor="end">0</text>
-<rect x="32" y="319" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="32" y="319" rx="4" width="0.00" height="10" fill="#9645a5"/>
-<text x="480" y="155" font-size="15" font-weight="400" text-anchor="start">Shared harness</text>
-<text x="880" y="155" font-size="15" font-weight="600" text-anchor="end">92,176</text>
-<rect x="480" y="163" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="480" y="163" rx="4" width="355.09" height="10" fill="#5277bb"/>
-<text x="480" y="207" font-size="15" font-weight="400" text-anchor="start">Async host</text>
-<text x="880" y="207" font-size="15" font-weight="600" text-anchor="end">10,815</text>
-<rect x="480" y="215" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="480" y="215" rx="4" width="41.66" height="10" fill="#5277bb"/>
-<text x="480" y="259" font-size="15" font-weight="400" text-anchor="start">Module loader</text>
-<text x="880" y="259" font-size="15" font-weight="600" text-anchor="end">843</text>
-<rect x="480" y="267" rx="4" width="400.00" height="10" fill="#dfe7ee"/>
-<rect x="480" y="267" rx="4" width="3.25" height="10" fill="#5277bb"/>
-<text x="32" y="371" font-size="14" font-weight="400" text-anchor="start">Parse only   /   15 accepted   ·   2,548 over limit   ·   parser results do not count as passes</text>
-<text x="32" y="393" font-size="13" font-weight="400" text-anchor="start">Test262 61dc4de40b46   /   lemmajs 3c74bcc4a52c   /   Each column uses its own total.</text>
+<title id="title">lemmajs · Test262 coverage by feature</title>
+<desc id="desc">Pass, Fail and Unsupported counts per feature. Bars show the percentage of each outcome within a feature. Features can overlap.</desc>
+<rect width="920" height="810" rx="14" fill="#f6f8fa"/>
+<g font-family="system-ui,sans-serif" fill="#193245" style="font-variant-numeric:tabular-nums">
+<text x="28" y="39" font-size="23" font-weight="700" text-anchor="start" fill="#193245">lemmajs / Test262</text>
+<text x="892" y="38" font-size="16" font-weight="500" text-anchor="end" fill="#193245">54,056 files   /   103,864 variants</text>
+<text x="28" y="76" font-size="21" font-weight="700" text-anchor="start" fill="#193245">0.0193% pass rate</text>
+<text x="548" y="75" font-size="20" font-weight="700" text-anchor="end" fill="#00785d">20</text>
+<text x="548" y="117" font-size="15" font-weight="700" text-anchor="end" fill="#00785d">Pass</text>
+<text x="628" y="75" font-size="20" font-weight="700" text-anchor="end" fill="#b63b3b">0</text>
+<text x="628" y="117" font-size="15" font-weight="700" text-anchor="end" fill="#b63b3b">Fail</text>
+<text x="774" y="75" font-size="20" font-weight="700" text-anchor="end" fill="#62799c">103,844</text>
+<text x="774" y="117" font-size="15" font-weight="700" text-anchor="end" fill="#62799c">Unsupported</text>
+<text x="892" y="75" font-size="20" font-weight="700" text-anchor="end" fill="#193245">103,864</text>
+<text x="892" y="117" font-size="15" font-weight="700" text-anchor="end" fill="#193245">Total</text>
+<text x="28" y="117" font-size="15" font-weight="700" text-anchor="start" fill="#193245">Feature</text>
+<text x="190" y="117" font-size="14" font-weight="500" text-anchor="start" fill="#193245">Share of variants</text>
+<text x="28" y="146" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Array</text>
+<text x="548" y="146" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="146" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="146" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">6,793</text>
+<rect x="190.00" y="135" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="146" font-size="15" font-weight="600" text-anchor="end" fill="#193245">6,793</text>
+<text x="28" y="178" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Async</text>
+<text x="548" y="178" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="178" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="178" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">14,349</text>
+<rect x="190.00" y="167" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="178" font-size="15" font-weight="600" text-anchor="end" fill="#193245">14,349</text>
+<text x="28" y="210" font-size="15" font-weight="600" text-anchor="start" fill="#193245">BigInt</text>
+<text x="548" y="210" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="210" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="210" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">3,003</text>
+<rect x="190.00" y="199" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="210" font-size="15" font-weight="600" text-anchor="end" fill="#193245">3,003</text>
+<text x="28" y="242" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Classes</text>
+<text x="548" y="242" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="242" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="242" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">18,217</text>
+<rect x="190.00" y="231" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="242" font-size="15" font-weight="600" text-anchor="end" fill="#193245">18,217</text>
+<text x="28" y="274" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Functions</text>
+<text x="548" y="274" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="274" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="274" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">14,430</text>
+<rect x="190.00" y="263" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="274" font-size="15" font-weight="600" text-anchor="end" fill="#193245">14,430</text>
+<text x="28" y="306" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Hashbang</text>
+<text x="548" y="306" font-size="15" font-weight="500" text-anchor="end" fill="#00785d">20</text>
+<rect x="190.00" y="295" width="154.29" height="12" fill="#00785d"/>
+<text x="628" y="306" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="306" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">15</text>
+<rect x="344.29" y="295" width="115.71" height="12" fill="#62799c"/>
+<text x="892" y="306" font-size="15" font-weight="600" text-anchor="end" fill="#193245">35</text>
+<text x="28" y="338" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Intl</text>
+<text x="548" y="338" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="338" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="338" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">6,862</text>
+<rect x="190.00" y="327" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="338" font-size="15" font-weight="600" text-anchor="end" fill="#193245">6,862</text>
+<text x="28" y="370" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Map &amp; Set</text>
+<text x="548" y="370" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="370" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="370" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">1,775</text>
+<rect x="190.00" y="359" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="370" font-size="15" font-weight="600" text-anchor="end" fill="#193245">1,775</text>
+<text x="28" y="402" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Modules</text>
+<text x="548" y="402" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="402" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="402" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">2,737</text>
+<rect x="190.00" y="391" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="402" font-size="15" font-weight="600" text-anchor="end" fill="#193245">2,737</text>
+<text x="28" y="434" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Number</text>
+<text x="548" y="434" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="434" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="434" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">1,218</text>
+<rect x="190.00" y="423" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="434" font-size="15" font-weight="600" text-anchor="end" fill="#193245">1,218</text>
+<text x="28" y="466" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Object</text>
+<text x="548" y="466" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="466" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="466" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">10,195</text>
+<rect x="190.00" y="455" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="466" font-size="15" font-weight="600" text-anchor="end" fill="#193245">10,195</text>
+<text x="28" y="498" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Promise</text>
+<text x="548" y="498" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="498" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="498" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">1,483</text>
+<rect x="190.00" y="487" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="498" font-size="15" font-weight="600" text-anchor="end" fill="#193245">1,483</text>
+<text x="28" y="530" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Proxy &amp; Reflect</text>
+<text x="548" y="530" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="530" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="530" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">3,163</text>
+<rect x="190.00" y="519" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="530" font-size="15" font-weight="600" text-anchor="end" fill="#193245">3,163</text>
+<text x="28" y="562" font-size="15" font-weight="600" text-anchor="start" fill="#193245">RegExp</text>
+<text x="548" y="562" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="562" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="562" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">4,624</text>
+<rect x="190.00" y="551" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="562" font-size="15" font-weight="600" text-anchor="end" fill="#193245">4,624</text>
+<text x="28" y="594" font-size="15" font-weight="600" text-anchor="start" fill="#193245">String</text>
+<text x="548" y="594" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="594" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="594" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">3,003</text>
+<rect x="190.00" y="583" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="594" font-size="15" font-weight="600" text-anchor="end" fill="#193245">3,003</text>
+<text x="28" y="626" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Symbol</text>
+<text x="548" y="626" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="626" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="626" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">8,534</text>
+<rect x="190.00" y="615" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="626" font-size="15" font-weight="600" text-anchor="end" fill="#193245">8,534</text>
+<text x="28" y="658" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Temporal</text>
+<text x="548" y="658" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="658" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="658" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">13,552</text>
+<rect x="190.00" y="647" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="658" font-size="15" font-weight="600" text-anchor="end" fill="#193245">13,552</text>
+<text x="28" y="690" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Typed arrays</text>
+<text x="548" y="690" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="690" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="690" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">5,647</text>
+<rect x="190.00" y="679" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="690" font-size="15" font-weight="600" text-anchor="end" fill="#193245">5,647</text>
+<text x="28" y="722" font-size="15" font-weight="600" text-anchor="start" fill="#193245">Other</text>
+<text x="548" y="722" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="628" y="722" font-size="15" font-weight="500" text-anchor="end" fill="#667583">0</text>
+<text x="774" y="722" font-size="15" font-weight="500" text-anchor="end" fill="#62799c">18,505</text>
+<rect x="190.00" y="711" width="270.00" height="12" fill="#62799c"/>
+<text x="892" y="722" font-size="15" font-weight="600" text-anchor="end" fill="#193245">18,505</text>
+<text x="28" y="771" font-size="14" font-weight="400" text-anchor="start" fill="#193245">Features can overlap. The suite total counts each variant once.</text>
+<text x="28" y="794" font-size="13" font-weight="400" text-anchor="start" fill="#193245">Test262 61dc4de40b46   /   lemmajs 1624105230f5</text>
 </g></svg>
