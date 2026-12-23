@@ -6,7 +6,7 @@ build:
 test: test262 operations runtime proof
 
 test262: build
-	lake build test262-parse
+	lake build test262-parse test262-harness
 	python3 -m unittest discover -s test/test262 -p 'test_*.py'
 	python3 test/test262/suite.py
 

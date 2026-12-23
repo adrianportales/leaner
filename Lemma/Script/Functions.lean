@@ -53,12 +53,13 @@ inductive Stmt where
   | unpack (span : Span) (target : Pattern) (rhs : Term)
   | declare (span : Span) (target : Pattern) (writable : Bool) (init : Option Term)
   | print (span : Span) (arg : Term)
+  | hostCall (span : Span) (name : String) (args : List Term)
   | discard (span : Span) (call : Term)
   deriving Repr
 
 def Stmt.span : Stmt → Span
   | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
-  | .unpack s .. | .declare s .. => s
+  | .unpack s .. | .declare s .. | .hostCall s .. => s
 
 structure Decl where
   span : Span
@@ -260,6 +261,17 @@ private def checkBindings (body : List Stmt) (reserved : List String) :
             throw ⟨.syntaxError, span, "duplicate binding " ++ name⟩
           names := name :: names
 
+private def hostArgs : Nat → List Token → List Term → Except Diagnostic (List Term × List Token)
+  | 0, ts, _ => .error (exhausted ts)
+  | fuel + 1, ts, acc => do
+    if (peek ts).kind == .rparen then return (acc.reverse, ts.drop 1)
+    let (arg, ts) ← term (2 * fuel) 0 ts
+    if (peek ts).kind == .comma then
+      hostArgs fuel (ts.drop 1) (arg :: acc)
+    else
+      let (_, ts) ← expect .rparen "')'" ts
+      return ((arg :: acc).reverse, ts)
+
 -- Parse both arms before execution. Recursing on the whole then statement
 -- makes an else bind to the nearest unmatched if.
 mutual
@@ -291,6 +303,15 @@ mutual
       let (value, ts) ← term (2 * fuel) 0 ts
       let (last, ts) ← expect .semi "';'" ts
       return (.ret ⟨s.start, last.span.stop⟩ (some value), ts)
+    | fuel + 1, _, ⟨.hostFn name, s, _⟩ :: ts => do
+      let (name, ts) ← if (peek ts).kind == .dot then do
+          let (method, ts) ← identifier (ts.drop 1)
+          pure (name ++ "." ++ method, ts)
+        else pure (name, ts)
+      let (_, ts) ← expect .lparen "'('" ts
+      let (args, ts) ← hostArgs fuel ts []
+      let (last, ts) ← expect .semi "';'" ts
+      return (.hostCall ⟨s.start, last.span.stop⟩ name args, ts)
     | fuel + 1, _, ⟨.console, s, _⟩ :: ts => do
       let (_, ts) ← expect .dot "'.'" ts
       let (_, ts) ← expect .log "log" ts
@@ -369,6 +390,8 @@ private def statements : Nat → List Token → List Decl → List Stmt → Exce
     let (stmt, ts) ← statement n false ts
     statements n ts ds (stmt :: acc)
 
+def parseBody (ts : List Token) := statements ts.length ts [] []
+
 end Lemma.Script.Functions
 
 namespace Lemma.Script
@@ -386,7 +409,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
       | .lbracket | .nullLit | .compound _ | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
       | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
       | _ => false) then
-      return .functions (← Functions.statements ts.length ts [] [])
+      return .functions (← Functions.parseBody ts)
     throw err
 
 end Lemma.Script

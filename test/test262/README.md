@@ -42,7 +42,7 @@ group and once overall. Other contains variants without a matching group.
 
 | Report outcome | Interpretation |
 |---|---|
-| Pass | Silent normal completion or a matching expected parse-time SyntaxError. |
+| Pass | Silent normal completion or the expected exception in the expected phase. |
 | Fail | Unexpected behavior or a runner error, including a timeout or crash. |
 | Unsupported | Missing runtime, host or harness support, or a resource limit. |
 
@@ -51,15 +51,38 @@ regression checks can distinguish execution from missing prerequisites.
 
 | Runner outcome | Interpretation |
 |---|---|
-| Passed | Silent normal completion or a matching expected parse-time SyntaxError. |
+| Passed | Silent normal completion, an expected raw parse SyntaxError or a matching runtime exception. |
 | Unsupported | The executable rejected the syntax, output or budget. |
 | Failed | Unexpected output, failure phase, exception or completion. |
-| Blocked | The variant needs a module loader, async support, shared harness or host flag. Only the first blocker is counted. |
+| Blocked | A prerequisite such as strict mode, a module loader, async support, an include or a host flag is missing. Only the first blocker is counted. |
 | Error | Timeout, crash or unexpected process exit. |
 
-The runner currently executes only raw Scripts without additional requirements.
-Non-raw tests require a shared realm with the upstream `assert.js`, `sta.js`
-and requested includes. The console host cannot provide that environment yet.
+### Shared Script harness
+
+Raw scripts still run unchanged in individual CLI processes. For synchronous
+sloppy Scripts the [Lean harness](Harness.lean) creates a fresh environment
+for every variant. It runs requested includes in metadata order and the
+original test as separate scripts sharing global bindings and functions.
+The process batches requests, discarding the environment after each test.
+Each script has the runtime's 4,096-byte and 8,192-step limits.
+
+The [upstream rules](https://github.com/tc39/test262/blob/61dc4de40b466df629a796773055b825e7a9e8fe/INTERPRETING.md#host-defined-functions)
+allow native overrides. The driver checks the normalized SHA-256 digests of
+`assert.js` and `sta.js` before using the supported bindings in place of
+evaluating their JavaScript bodies. Direct statement calls support
+`assert`, `assert.sameValue`, `assert.notSameValue`, `assert.compareArray`
+and `$DONOTEVALUATE`. Arguments, including messages, run left to right.
+Comparisons preserve NaN equality and the sign of zero. Array comparison
+covers dense arrays of primitives. Failed assertions and errors in includes
+cannot satisfy a negative test. Runtime negatives require the specified
+exception type. Missing globals are unsupported.
+
+Strict mode, modules, async, non-raw parse negatives, unsupported host flags,
+`assert.throws`, object identity and the full `$262` API remain outside this
+subset. See `summary.json` for separate totals by mode and `variants.jsonl`
+for individual blockers. The parser probe uses the ordinary CLI grammar,
+so a host assertion can execute even when the probe reports unsupported.
+
 The percentage is passed variants divided by all variants. A green CI result
 means no detected regression within this scope.
 

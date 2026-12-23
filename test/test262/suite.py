@@ -1,5 +1,6 @@
-"""Inventory the upstream Git tree, probe Scripts and run eligible raw variants."""
+"""Inventory the upstream Git tree, probe Scripts and run eligible Script variants."""
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -15,6 +16,13 @@ HERE = Path(__file__).parent
 OUT = Path("coverage/test262")
 HISTORY = HERE / "history.json"
 BINS = Path(".lake/build/bin")
+
+
+# Native overrides are reviewed against exactly these upstream definitions.
+DEFAULTS = {
+    "assert.js": "206e274ca325eb8a652e3911c3fbd090e2480d11ed7579dc17a5d17a2360ed48",
+    "sta.js": "1930c54af79455c484799f43e9a28e2b2f15c40d0917c9941ca54e26db243f35",
+}
 
 
 def git(*args):
@@ -61,9 +69,14 @@ def blocker(row):
         return "module loader"
     if "async" in row["flags"]:
         return "async host"
-    if row["mode"] != "raw" or row["includes"]:
-        return "shared harness"
-    if set(row["flags"]) - {"raw", "generated"}:
+    if row["mode"] == "strict":
+        return "strict mode"
+    if row["mode"] == "raw" and row["includes"]:
+        return "raw includes"
+    if row["mode"] == "sloppy" and (row.get("negative") or {}).get("phase") == "parse":
+        return "negative parse grammar"
+    allowed = {"generated", "raw" if row["mode"] == "raw" else "noStrict"}
+    if set(row["flags"]) - allowed:
         return "host flags"
     return None
 
@@ -84,10 +97,60 @@ def classify(code, out, err, negative):
     return "error", f"process exit {code}"
 
 
+def classify_harness(result, negative):
+    include = result.startswith("include ")
+    reason = result.removeprefix("include ")
+    if reason in ("unsupported", "limit"):
+        if include:
+            return "blocked", "harness include"
+        return "unsupported", "resource limit" if reason == "limit" else "script or host"
+    if reason == "internal":
+        return "error", result
+    if reason == "assertion":
+        return "failed", result
+    if result == "normal":
+        return ("failed", "expected exception") if negative else ("passed", "normal")
+    if reason in ("ReferenceError", "TypeError", "RangeError"):
+        if not include and negative == {"phase": "runtime", "type": result}:
+            return "passed", "runtime " + result
+        return "failed", "unexpected " + result
+    raise ValueError(f"Unexpected harness response {result!r}")
+
+
+def harness_request(row):
+    paths = [ROOT / row["path"]]
+    for name in row["includes"]:
+        if not re.fullmatch(r"(?:[\w-]+/)*[\w.-]+\.js", name):
+            raise ValueError(f"Invalid harness include {name!r}")
+        paths.append(ROOT / "harness" / name)
+    if any(c in str(path) for path in paths for c in "\r\n\t"):
+        raise ValueError("Unsupported delimiter in Test262 path")
+    return "\t".join(map(str, paths)) + "\n"
+
+
+def run_harness(rows):
+    if not rows:
+        return []
+    for name, digest in DEFAULTS.items():
+        content = (ROOT / "harness" / name).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError(f"Review native overrides for changed harness/{name}")
+    # One pure, fresh realm per request. Only the executable startup is shared.
+    request = "".join(map(harness_request, rows)).encode("utf-8")
+    proc = subprocess.run([BINS / "test262-harness"], input=request, capture_output=True,
+                          timeout=600, check=True, env={})
+    if proc.stderr:
+        raise ValueError(f"Unexpected harness diagnostics {proc.stderr[:500]!r}")
+    return [classify_harness(result, row["negative"])
+            for row, result in zip(rows, proc.stdout.decode().splitlines(), strict=True)]
+
+
 def run(row):
     reason = blocker(row)
     if reason:
         return "blocked", reason
+    if row["mode"] == "sloppy":
+        return run_harness([row])[0]
     try:
         proc = subprocess.run([BINS / "lemma", "run", ROOT / row["path"]],
                               capture_output=True, timeout=10, env={})
@@ -110,14 +173,16 @@ def probe(rows):
 
 def summarize(pin, rows):
     groups = defaultdict(Counter)
+    by_mode = defaultdict(Counter)
     features = defaultdict(Counter)
     for r in rows:
         for tag in set(r["features"]):
             features[tag][r["status"]] += 1
         groups[r["path"].split("/")[1]][r["status"]] += 1
+        by_mode[r["mode"]][r["status"]] += 1
     return dict(test262=pin, lemma=git("rev-parse", "HEAD"),
                 files=len({r["path"] for r in rows}), variants=len(rows),
-                totals=dict(Counter(r["status"] for r in rows)),
+                totals=dict(Counter(r["status"] for r in rows)), modes=dict(by_mode),
                 blockers=dict(Counter(r["reason"] for r in rows if r["status"] == "blocked")),
                 reasons=dict(Counter(r["reason"] for r in rows)),
                 parser=dict(Counter(r["parser"] for r in rows)), sections=dict(groups),
@@ -147,9 +212,16 @@ def main():
     pin, files = checkout()
     print(f"Test262 {pin} · {len(files):,} files", flush=True)
     rows = list(inventory(files))
+    shared = []
     for row in rows:
         row["parser"] = "not-probed"
-        row["status"], row["reason"] = run(row)
+        if row["mode"] == "sloppy" and not blocker(row):
+            shared.append(row)
+        else:
+            row["status"], row["reason"] = run(row)
+    print(f"Running {len(shared):,} shared harness variants", flush=True)
+    for row, result in zip(shared, run_harness(shared), strict=True):
+        row["status"], row["reason"] = result
     probe(rows)
     summary = summarize(pin, rows)
     OUT.mkdir(parents=True, exist_ok=True)

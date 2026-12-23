@@ -1,6 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from suite import blocker, classify, modes, regressions
+from suite import blocker, classify, classify_harness, harness_request, modes, regressions, run_harness
 
 
 class SuiteTests(unittest.TestCase):
@@ -14,10 +17,76 @@ class SuiteTests(unittest.TestCase):
     def test_requirements(self):
         row = dict(mode="raw", flags=["raw"], includes=[])
         self.assertIsNone(blocker(row))
-        self.assertEqual(blocker(dict(row, mode="strict")), "shared harness")
+        self.assertEqual(blocker(dict(row, mode="strict")), "strict mode")
         self.assertEqual(blocker(dict(row, mode="module")), "module loader")
         self.assertEqual(blocker(dict(row, flags=["async"])), "async host")
-        self.assertEqual(blocker(dict(row, includes=["assert.js"])), "shared harness")
+        self.assertEqual(blocker(dict(row, includes=["assert.js"])), "raw includes")
+        sloppy = dict(mode="sloppy", flags=["generated", "noStrict"], includes=["compareArray.js"])
+        self.assertIsNone(blocker(sloppy))
+        self.assertEqual(blocker(dict(sloppy, flags=["CanBlockIsTrue"])), "host flags")
+        self.assertEqual(blocker(dict(sloppy, negative={"phase": "parse"})), "negative parse grammar")
+
+    def test_harness_phase_and_includes(self):
+        expected = dict(phase="runtime", type="ReferenceError")
+        self.assertEqual(classify_harness("ReferenceError", expected)[0], "passed")
+        for result in ["normal", "assertion", "TypeError", "include ReferenceError"]:
+            self.assertEqual(classify_harness(result, expected)[0], "failed")
+        self.assertEqual(classify_harness("ReferenceError", dict(expected, phase="parse"))[0], "failed")
+        self.assertEqual(classify_harness("include unsupported", expected)[0], "blocked")
+        self.assertEqual(classify_harness("limit", None)[0], "unsupported")
+        with self.assertRaises(ValueError):
+            classify_harness("unknown", None)
+        for name in ["../escape.js", "/outside.js", "x.js\ny.js", "x.js\ty.js"]:
+            with self.assertRaises(ValueError):
+                harness_request(dict(path="test/x.js", includes=[name]))
+
+    def test_default_harness_drift(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)):
+            folder = Path(tmp) / "harness"
+            folder.mkdir()
+            (folder / "assert.js").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "Review native overrides"):
+                run_harness([{}])
+
+    def test_native_harness(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
+            folder = Path(tmp) / "harness"
+            folder.mkdir()
+            (folder / "one.js").write_text("let total=1;function bump(x){return total+=x;}")
+            (folder / "two.js").write_text("assert.sameValue(bump(2),3);")
+            (folder / "bad.js").write_text("let x=x;")
+            rows = []
+
+            def case(source, includes=(), negative=None):
+                path = f"test-{len(rows)}.js"
+                (Path(tmp) / path).write_text(source)
+                rows.append(dict(path=path, includes=includes, negative=negative))
+
+            expected = dict(phase="runtime", type="ReferenceError")
+            case("assert.sameValue(total,3);assert.sameValue(bump(1),4);", ["one.js", "two.js"])
+            case("assert.sameValue(total,1);", ["one.js"])
+            case("assert.sameValue(total,4);", negative=expected)
+            case("assert(1);")
+            case("assert.sameValue(1,2);")
+            case("assert.notSameValue(true,true);")
+            case("assert.compareArray([1,2],[1,2]);")
+            case("assert.compareArray([1,2],[1,3]);")
+            case("let n=0;n/=0;let z=0;z*=1;let m=0;m-=1;z*=m;"
+                 "assert.sameValue(n,n);assert.notSameValue(z,0);")
+            case("let n=0;assert.sameValue(n+=1,1,n+=1);assert.sameValue(n,2);")
+            case("if(false)assert(false);assert(true);")
+            case("assert.sameValue({},{});")
+            case("assert.throws(TypeError,missing);")
+            case("$DONOTEVALUATE();")
+            case("let x=x;", negative=expected)
+            case("let x=x;", ["bad.js"], expected)
+            case("let assert=1;assert(true);")
+            case("const x=1;x=2;", negative=dict(phase="runtime", type="TypeError"))
+            self.assertEqual([status for status, _ in run_harness(rows)], [
+                "passed", "passed", "unsupported", "failed", "failed", "failed",
+                "passed", "failed", "passed", "passed", "passed", "unsupported",
+                "unsupported", "failed", "passed", "failed", "unsupported", "passed",
+            ])
 
     def test_wrong_phase_and_unsupported_are_never_passes(self):
         syntax = b"file.js:1:1: syntax error: misplaced hashbang"

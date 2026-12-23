@@ -12,7 +12,7 @@ structure Scope where
   locals : Bindings
   globals : Bindings
 
-private def declarations (body : List Stmt) : List (String × Bool) :=
+def declarations (body : List Stmt) : List (String × Bool) :=
   body.flatMap fun
     | .declare _ target writable _ => (names target).map (·, writable)
     | _ => []
@@ -24,7 +24,7 @@ private def bound (name : String) : Bindings → Bool
   | .bind key _ _ rest => key == name || bound name rest
   | .scope rest | .vector _ _ rest => bound name rest
 
-private def Scope.lookup (env : Scope) (name : String) : Option (Except Fault Datum) :=
+def Scope.lookup (env : Scope) (name : String) : Option (Except Fault Datum) :=
   if bound name env.locals then some (env.locals.read name)
   else if bound name env.globals then some (env.globals.read name)
   else if name == "undefined" then some (.ok (.primitive .undefined))
@@ -37,6 +37,7 @@ private def Scope.store (env : Scope) (name : String) (v : Datum) (initializing 
   return { env with globals := ← env.globals.update name v initializing }
 
 inductive Kont where
+  | hostArgs (name : String) (pending : List Term) (rev : List Datum) (next : List Stmt)
   | neg
   | choose (yes no : List Stmt)
   | print (span : Span) (next : List Stmt)
@@ -53,6 +54,7 @@ inductive Kont where
   | resume (caller : Bindings)
 
 inductive Control where
+  | hostCall (name : String) (args : List Datum) (next : List Stmt) (env : Scope) (stack : List Kont)
   | ready (body : List Stmt) (env : Scope) (stack : List Kont)
   | eval (term : Term) (env : Scope) (stack : List Kont)
   | value (v : Datum) (env : Scope) (stack : List Kont)
@@ -119,7 +121,7 @@ private def collect (array : Bool) (pending : List (String × Term))
   | (key, expr) :: tail => .eval expr env (.collect array key tail rev :: k)
 
 def step (host : Host) (ds : List Decl) : Control → Option (List Event × Control)
-  | .done | .threw _ | .rejected _ => none
+  | .done | .threw _ | .rejected _ | .hostCall .. => none
   | .ready [] _ [] => some ([], .done)
   | .ready [] env (.leave next :: rest) =>
     some ([], .ready next { env with locals := env.locals.leave } rest)
@@ -149,6 +151,9 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | none => some ([], .ready [] env caller)
       | some e => some ([], .eval e env caller)
     | .discard _ call => some ([], .eval call env (.discard next :: k))
+    | .hostCall _ name [] => some ([], .hostCall name [] next env k)
+    | .hostCall _ name (arg :: args) =>
+      some ([], .eval arg env (.hostArgs name args [] next :: k))
     | .print span arg =>
       match host with
       | .missing => some ([], .threw .referenceError)
@@ -206,6 +211,10 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         | some d => some ([], .eval arg env (.invoke (some d) :: k))
   | .value v env k =>
     match k with
+    | .hostArgs name [] rev next :: rest =>
+      some ([], .hostCall name (v :: rev).reverse next env rest)
+    | .hostArgs name (arg :: args) rev next :: rest =>
+      some ([], .eval arg env (.hostArgs name args (v :: rev) next :: rest))
     | .unpack actions initializing parents :: rest =>
       some ([], unpack v env rest initializing parents actions)
     | .collect array key tail rev :: rest =>

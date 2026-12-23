@@ -18,6 +18,8 @@ inductive Kind where
   | boolean (b : Bool)
   | stringLiteral (units : List UInt16) (escaped : Bool)
   | ident (name : String)
+  -- Only an embedding can reserve a name as a statement-level host call.
+  | hostFn (name : String)
   deriving Repr, DecidableEq
 
 structure Token where

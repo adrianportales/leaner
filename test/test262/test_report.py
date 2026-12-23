@@ -14,6 +14,13 @@ def variant(status, path="test/built-ins/Object/keys/a.js", mode="strict", flags
 
 
 class ReportTests(unittest.TestCase):
+    def test_raw_and_harness_results_remain_separate(self):
+        summary = summarize("pin", [variant("passed", mode="raw"), variant("passed", mode="sloppy"),
+                                    variant("blocked", mode="strict")])
+        self.assertEqual(summary["modes"], {
+            "raw": {"passed": 1}, "sloppy": {"passed": 1}, "strict": {"blocked": 1},
+        })
+
     def test_feature_sources_and_overlap(self):
         row = variant("blocked", mode="module", flags=["module", "async"],
                       features=["Object.is", "Object.is", "async-functions"])

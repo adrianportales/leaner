@@ -13,3 +13,8 @@ root = "Main"
 name = "test262-parse"
 srcDir = "test/test262"
 root = "Probe"
+
+[[lean_exe]]
+name = "test262-harness"
+srcDir = "test/test262"
+root = "Harness"
