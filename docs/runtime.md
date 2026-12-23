@@ -18,7 +18,11 @@ scripts without the build tools.
 ```text
 Script     ::= Statement*
 Statement  ::= ";" | "{" "}" | "console" "." "log" "(" Sum ")" ";"
-             | "function" Name "(" Name ")" "{" "return" Sum ";" "}"
+             | "function" Name "(" Name ")" "{" Body "}"
+Body       ::= Arm | "if" "(" Sum ")" Arm Body
+             | "if" "(" Sum ")" Arm "else" Body
+Arm        ::= "return" Sum ";" | "{" Body "}"
+             | "if" "(" Sum ")" Arm "else" Arm
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom
@@ -45,10 +49,20 @@ are unsupported. Semicolons are explicit.
 [flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
 Top-level functions are available throughout the script, with the last
 declaration of a name taking precedence. Each call binds one primitive
-argument in a fresh scope. The body contains one return statement whose
-expression must start on the same line as `return`. Only direct calls are
+argument in a fresh scope. Each path must return a value. Its expression
+must start on the same line as `return`. Only direct calls are
 supported. There are no closures, assignments or first-class function values.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
+
+[choose.js](../examples/runtime/choose.js) prints `hello` and then `fallback`.
+The [ECMA-262 IfStatement](https://tc39.es/ecma262/2025/#sec-if-statement)
+evaluates its condition once. Zero, NaN, false and the empty string select
+the false path. Both paths must parse, but only the chosen path executes.
+For example, `function f(x){ if (x) return 1; else return missing; }`
+returns 1 for `f(true)` and throws a reference error for `f(false)`.
+An early return can precede a fallback return in the same block.
+An `else` binds to the nearest unmatched `if`. Top-level conditionals and
+functions that can fall through without returning are unsupported.
 
 [Strings](../Lemma/Script/Strings.lean) use single or double quotes.
 Escapes include `\n`, `\xHH`, `\uHHHH`, `\u{...}` and backslash line

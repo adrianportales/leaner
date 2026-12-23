@@ -40,6 +40,16 @@ example : file "function f(f){return f(missing);}console.log(f(false));" =
 example : file "function f(f){return missing(f(true));}console.log(f(false));" =
     some ⟨[], .threw .referenceError⟩ := by decide +kernel
 
+-- Both paths return, but only the selected path may read a missing name.
+example : file "function f(x){if(x)return x;else return missing;}console.log(f(true));" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+example : file "function f(x){if(x){return missing;}return !x;}console.log(f(0));" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+example : file "function f(x){if(x)return missing;return x;}console.log(f(true));" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+example : file "function f(x){if(missing)return x;else return x;}console.log(f(0));" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+
 -- Strings are code units in the language, including isolated surrogates.
 example : file "console.log('\\uD800');" =
     some ⟨[.string [0xd800]], .normal⟩ := by decide +kernel

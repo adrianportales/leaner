@@ -5,7 +5,7 @@ namespace Lemma.Script
 inductive Kind where
   | lbrace | rbrace | console | log | dot | lparen | rparen | plus | star | semi | eof
   | number (n : Nat)
-  | functionKw | returnKw | bang
+  | functionKw | returnKw | ifKw | elseKw | bang
   | boolean (b : Bool)
   | stringLiteral (units : List UInt16) (escaped : Bool)
   | ident (name : String)
@@ -23,7 +23,7 @@ private def word (c : UInt8) : Bool :=
 
 private def identifierKind (s : Span) (name : String) (escaped property : Bool) :
     Except Diagnostic Kind := do
-  if escaped && !property && ["function", "return", "true", "false"].contains name then
+  if escaped && !property && ["function", "return", "if", "else", "true", "false"].contains name then
     throw ⟨.syntaxError, s, "reserved word cannot contain escapes"⟩
   if property && name != "log" then return .ident name
   match name with
@@ -31,12 +31,14 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "log" => return .log
   | "function" => return .functionKw
   | "return" => return .returnKw
+  | "if" => return .ifKw
+  | "else" => return .elseKw
   | "true" => return .boolean true
   | "false" => return .boolean false
   | _ =>
     if ["await", "break", "case", "catch", "class", "const", "continue", "debugger",
-        "default", "delete", "do", "else", "enum", "export", "extends", "finally",
-        "for", "if", "import", "in", "instanceof", "let", "new", "null", "super",
+        "default", "delete", "do", "enum", "export", "extends", "finally",
+        "for", "import", "in", "instanceof", "let", "new", "null", "super",
         "switch", "this", "throw", "try", "typeof", "var", "void", "while", "with",
         "yield", "arguments", "eval", "undefined", "NaN", "Infinity"].contains name then
       throw ⟨.unsupported, s, "unsupported keyword or binding"⟩

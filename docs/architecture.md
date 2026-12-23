@@ -6,7 +6,7 @@ Lean proofs describe what the evaluator does with specific bytes and a modeled
 host.
 
 **Current milestone** — R0 runs a bounded arithmetic script. R1 proves its
-behavior, including the execution budget for the accepted grammar. [R2](#first-r2-function) now covers direct calls and a Boolean function proof.
+behavior, including the execution budget for the accepted grammar. [R2](#first-r2-function) now covers direct calls, conditional returns and a Boolean function proof.
 
 ## Follow one script
 
@@ -114,6 +114,13 @@ the argument. The invoke frame binds the parameter in a fresh
 [environment](../Lemma/Source/Env.lean). A resume frame restores the caller
 when the return expression finishes. Repeated calls can run the same body
 many times, so the arithmetic step bound does not extend to calls.
+
+For [conditional returns](../examples/runtime/choose.js), the parser turns
+each `if` into a branch with two return paths. The evaluator saves both
+paths while evaluating the condition. The `run_choose` theorem shows that
+once the condition yields a value, one step selects the corresponding path
+and the remaining run is identical to evaluating just that path. The theorem
+assumes a parsed branch and the model's truthiness rules.
 
 [Flip.lean](../Lemma/Script/Flip.lean) proves the two log events and normal
 completion for both Boolean inputs using the same byte entry point as the

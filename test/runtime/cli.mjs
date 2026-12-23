@@ -38,6 +38,27 @@ test('the standalone executable reads scripts with an empty environment', t => {
 
   script(hello, '7\n');
   script(readFileSync(join(root, 'examples/runtime/flip.js')), 'false\ntrue\n');
+  script(readFileSync(join(root, 'examples/runtime/choose.js')), 'hello\nfallback\n');
+  script('function f(x){if(x) return 1; else return 2;}console.log(f(""));console.log(f("0"));',
+    '2\n1\n');
+  script('function f(x){if(!x){return 1;}else if(x){return 2;}else{return missing;}}' +
+    'console.log(f(false));console.log(f(true));', '1\n2\n');
+  script('function id(y){return y;}function f(x){if(id(x))return x+1;return f(x);}' +
+    'console.log(f(2));', '3\n');
+  script('function f(x){if(x)return 1;else return missing;}console.log(f(false));',
+    '', 1, /referenceError/);
+  script('console.log(1);function f(x){if(x)return 1;else return 2+;}console.log(f(true));',
+    '', 1, /syntax error/);
+  script('function f(x){if()return 1;return 2;}', '', 1, /syntax error/);
+  script('function f(x){if(x)else return 2;}', '', 1, /syntax error/);
+  script('function f(x){if(x)return 1;else}', '', 1, /syntax error/);
+  script('function f(x){if(x)if(!x)return 1;else return 2;return 3;}' +
+    'console.log(f(true));console.log(f(false));', '2\n3\n');
+  script('function f(x){if(x)return 1;}', '', 2, /unsupported/);
+  script('function f(x){if(x)return\n1;else return 2;}', '', 2, /unsupported/);
+  script('function f(x){if(x)if(x)return 1;return 2;else return 3;}', '', 2, /unsupported/);
+  script('if(true) console.log(1);', '', 2, /unsupported/);
+  script('function f(x){\\u0069f(x)return 1;return 2;}', '', 1, /syntax error/);
   script(String.raw`function \u{10400}(π) { return !\u03C0; } c\u006Fnsole.lo\u0067(𐐀(false));`, 'true\n');
   script(String.raw`function f\u200D(a\u0031){return a1;}console.log(f\u{200d}(42));`, '42\n');
   script('\ufeff\u1680console\u2009.\u00a0log(\u205f7\u3000)\u202f;', '7\n');

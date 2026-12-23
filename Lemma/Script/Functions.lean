@@ -14,11 +14,12 @@ inductive Term where
   | neg (span : Span) (inner : Term)
   | call (span : Span) (name : String) (arg : Term)
   | binary (span : Span) (op : Op) (left right : Term)
+  | branch (span : Span) (condition yes no : Term)
   deriving Repr
 
 def Term.span : Term → Span
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
-  | .call s .. | .binary s .. => s
+  | .call s .. | .binary s .. | .branch s .. => s
 
 structure Decl where
   span : Span
@@ -83,6 +84,38 @@ mutual
       more fuel prec (.binary ⟨left.span.start, right.span.stop⟩ op left right) rest
 end
 
+-- Lower a function body with a return on every path to a single term.
+-- Only a statement list can supply a fallback after an if without an else.
+-- A bare nested arm must not consume the following statement as its own.
+private def returning : Nat → Bool → List Token → Except Diagnostic (Term × List Token)
+  | 0, _, ts => .error (exhausted ts)
+  | fuel + 1, _, ⟨.returnKw, _, _⟩ :: ts => do
+    if (peek ts).lineBreakBefore || (peek ts).kind == .semi then
+      throw ⟨.unsupported, (peek ts).span, "return requires a same-line expression"⟩
+    let (value, ts) ← term (2 * fuel) 0 ts
+    let (_, ts) ← expect .semi "';'" ts
+    return (value, ts)
+  | fuel + 1, _, ⟨.lbrace, _, _⟩ :: ts => do
+    let (body, ts) ← returning fuel true ts
+    let (_, ts) ← expect .rbrace "'}'" ts
+    return (body, ts)
+  | fuel + 1, allowTail, ⟨.ifKw, start, _⟩ :: ts => do
+    let (_, ts) ← expect .lparen "'('" ts
+    let (condition, ts) ← term (2 * fuel) 0 ts
+    let (_, ts) ← expect .rparen "')'" ts
+    if (peek ts).kind matches .elseKw | .rbrace | .eof then
+      throw ⟨.syntaxError, (peek ts).span, "expected statement after condition"⟩
+    let (yes, ts) ← returning fuel false ts
+    let hasElse := (peek ts).kind == .elseKw
+    unless hasElse || allowTail do
+      throw ⟨.unsupported, (peek ts).span, "conditional arm must return on both paths"⟩
+    let ts := if hasElse then ts.drop 1 else ts
+    if hasElse && ((peek ts).kind matches .elseKw | .rbrace | .eof) then
+      throw ⟨.syntaxError, (peek ts).span, "expected statement after else"⟩
+    let (no, ts) ← returning fuel allowTail ts
+    return (.branch ⟨start.start, no.span.stop⟩ condition yes no, ts)
+  | _ + 1, _, ts => .error ⟨.unsupported, (peek ts).span, "expected a return on every path"⟩
+
 private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
     Except Diagnostic (Decl × List Token) := do
   let (name, ts) ← identifier ts
@@ -92,13 +125,7 @@ private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
   let (param, ts) ← identifier ts
   let (_, ts) ← expect .rparen "')'" ts
   let (_, ts) ← expect .lbrace "'{'" ts
-  unless (peek ts).kind == .returnKw do
-    throw ⟨.unsupported, (peek ts).span, "expected a single return statement"⟩
-  let ts := ts.drop 1
-  if (peek ts).lineBreakBefore || (peek ts).kind == .semi then
-    throw ⟨.unsupported, (peek ts).span, "return requires a same-line expression"⟩
-  let (body, ts) ← term (2 * fuel) 0 ts
-  let (_, ts) ← expect .semi "';'" ts
+  let (body, ts) ← returning fuel true ts
   let (close, ts) ← expect .rbrace "'}'" ts
   return (⟨⟨start.start, close.span.stop⟩, name, param, body⟩, ts)
 
@@ -141,7 +168,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
   | .ok p => return .arithmetic p
   | .error err =>
     if ts.any (fun t => match t.kind with
-      | .ident _ | .boolean _ | .stringLiteral .. | .functionKw | .returnKw | .bang => true
+      | .ident _ | .boolean _ | .stringLiteral .. | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
       | _ => false) then
       return .functions (← Functions.statements ts.length ts [] [])
     throw err
