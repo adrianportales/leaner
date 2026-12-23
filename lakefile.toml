@@ -9,6 +9,10 @@ name = "Lemma"
 name = "lemma"
 root = "Main"
 
+[[lean_lib]]
+name = "Test262Sources"
+srcDir = "test/test262"
+
 [[lean_exe]]
 name = "test262-parse"
 srcDir = "test/test262"

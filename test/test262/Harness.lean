@@ -1,4 +1,5 @@
 import Lemma.Script.Run
+import Test262Sources
 
 /-! Synchronous Script host for Test262. The driver checks the upstream
 assert.js and sta.js versions before using these native overrides. Includes
@@ -106,27 +107,24 @@ def runScript (realm : Realm) (bytes : List UInt8) : Except String Realm := do
   let env : Scope := ⟨.empty, realm.globals.enter cells⟩
   execute (body.decls ++ realm.functions) defaultFuel (.ready body.body env [])
 
-private def load (path : String) : IO (List UInt8) := do
-  let data ← IO.FS.withFile path .read fun file => file.read (maxBytes + 1).toUSize
-  return data.data.toList
-
-def runCase (test : String) (includes : List String) : IO String := do
+def runCase (readSource : Test262Sources.Reader) (test : String) (includes : List String) : IO String := do
   let mut realm : Realm := {}
   for path in includes do
-    match runScript realm (← load path) with
+    match runScript realm (← readSource path).data.toList with
     | .ok updated => realm := updated
     | .error why => return "include " ++ why
-  match runScript realm (← load test) with
+  match runScript realm (← readSource test).data.toList with
   | .ok _ => return "normal"
   | .error why => return why
 
 end Test262
 
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
+  let readSource ← Test262Sources.reader args
   let input ← IO.getStdin
   repeat
     let line ← input.getLine
     if line.isEmpty then break
     let test :: includes := (line.dropRight 1).splitOn "\t"
       | throw (IO.userError "expected a test path")
-    IO.println (← Test262.runCase test includes)
+    IO.println (← Test262.runCase readSource test includes)

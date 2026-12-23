@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from suite import blocker, classify, classify_harness, harness_request, modes, regressions, run_harness
+from suite import (Sources, blocker, classify, classify_harness, harness_request, modes,
+                   probe, regressions, run_harness)
 
 
 class SuiteTests(unittest.TestCase):
@@ -39,6 +40,16 @@ class SuiteTests(unittest.TestCase):
         for name in ["../escape.js", "/outside.js", "x.js\ny.js", "x.js\ty.js"]:
             with self.assertRaises(ValueError):
                 harness_request(dict(path="test/x.js", includes=[name]))
+
+    def test_pinned_source_ranges(self):
+        files = ["examples/runtime/hello.js", "examples/runtime/flip.js"]
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(".")):
+            sources = Sources().pack("HEAD", files, tmp)
+            for path in files:
+                self.assertEqual(sources.read(path), Path(path).read_bytes().replace(b"\r\n", b"\n"))
+            rows = [dict(path=p, mode="sloppy") for p in files]
+            probe(rows, sources)
+            self.assertEqual([row["parser"] for row in rows], ["accepted", "accepted"])
 
     def test_default_harness_drift(self):
         with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)):

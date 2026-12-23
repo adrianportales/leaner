@@ -6,6 +6,11 @@ commit selects the upstream version. The [driver](suite.py) reads the original
 files and YAML metadata and requires a clean checkout matching that pin.
 A normal runtime build does not need the suite.
 
+The full run reads pinned Git blobs in a single batch. Metadata, the
+parser probe and the shared harness use the same byte ranges in a
+temporary file, including original line endings. Raw CLI executions
+continue to use the files in the clean checkout.
+
 ## Reproduce the graph
 
 From the repository root, use the pinned Lean toolchain, Make and Python 3.10+

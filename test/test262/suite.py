@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -42,6 +43,54 @@ def checkout():
     return pin, tests
 
 
+class Sources:
+    """Path requests for focused tests, byte ranges for a clean pinned inventory."""
+
+    def __init__(self):
+        self.args = []
+        self.ranges = {}
+        self.data = None
+
+    def pack(self, pin, files, folder):
+        helpers = git("-C", ROOT, "ls-files", "-z", "harness").split("\0")
+        paths = files + [p for p in helpers if p.endswith(".js")]
+        if any("\n" in path or "\r" in path for path in paths):
+            raise ValueError("Line break in Git source name")
+        requests = "".join(f"{pin}:{path}\n" for path in paths).encode()
+        target = Path(folder) / "sources.bin"
+        with target.open("w+b") as stream:
+            subprocess.run(["git", "-C", ROOT, "cat-file", "--batch"], input=requests,
+                           stdout=stream, check=True)
+            stream.seek(0)
+            for path in paths:
+                header = stream.readline().split()
+                if len(header) != 3 or header[1] != b"blob":
+                    raise ValueError(f"Missing pinned source {path}")
+                size = int(header[2])
+                self.ranges[path] = (stream.tell(), size)
+                stream.seek(size, 1)
+                if stream.read(1) != b"\n":
+                    raise ValueError(f"Invalid Git batch boundary for {path}")
+        self.args = ["--sources", target]
+        self.data = target.read_bytes()
+        return self
+
+    def ref(self, path):
+        if self.args:
+            start, size = self.ranges[path]
+            return f"{start}:{size}"
+        return str(ROOT / path)
+
+    def read(self, path):
+        if self.data is None:
+            return (ROOT / path).read_bytes()
+        start, size = self.ranges[path]
+        return self.data[start:start + size]
+
+
+LOCAL = Sources()
+
+
 def modes(flags):
     for flag, mode in (("module", "module"), ("raw", "raw"),
                        ("onlyStrict", "strict"), ("noStrict", "sloppy")):
@@ -50,10 +99,10 @@ def modes(flags):
     return ["sloppy", "strict"]
 
 
-def inventory(files):
+def inventory(files, sources=LOCAL):
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     for path in files:
-        match = re.search(rb"/\*---(.*?)---\*/", (ROOT / path).read_bytes(), re.S)
+        match = re.search(rb"/\*---(.*?)---\*/", sources.read(path), re.S)
         if not match:
             raise ValueError(f"Missing Test262 metadata in {path}")
         meta = yaml.load(match[1], Loader=loader)
@@ -117,27 +166,27 @@ def classify_harness(result, negative):
     raise ValueError(f"Unexpected harness response {result!r}")
 
 
-def harness_request(row):
-    paths = [ROOT / row["path"]]
+def harness_request(row, sources=LOCAL):
+    paths = [sources.ref(row["path"])]
     for name in row["includes"]:
         if not re.fullmatch(r"(?:[\w-]+/)*[\w.-]+\.js", name):
             raise ValueError(f"Invalid harness include {name!r}")
-        paths.append(ROOT / "harness" / name)
+        paths.append(sources.ref("harness/" + name))
     if any(c in str(path) for path in paths for c in "\r\n\t"):
         raise ValueError("Unsupported delimiter in Test262 path")
     return "\t".join(map(str, paths)) + "\n"
 
 
-def run_harness(rows):
+def run_harness(rows, sources=LOCAL):
     if not rows:
         return []
     for name, digest in DEFAULTS.items():
-        content = (ROOT / "harness" / name).read_bytes().replace(b"\r\n", b"\n")
+        content = sources.read("harness/" + name).replace(b"\r\n", b"\n")
         if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError(f"Review native overrides for changed harness/{name}")
     # One pure, fresh realm per request. Only the executable startup is shared.
-    request = "".join(map(harness_request, rows)).encode("utf-8")
-    proc = subprocess.run([BINS / "test262-harness"], input=request, capture_output=True,
+    request = "".join(harness_request(row, sources) for row in rows).encode("utf-8")
+    proc = subprocess.run([BINS / "test262-harness", *sources.args], input=request, capture_output=True,
                           timeout=600, check=True, env={})
     if proc.stderr:
         raise ValueError(f"Unexpected harness diagnostics {proc.stderr[:500]!r}")
@@ -159,11 +208,11 @@ def run(row):
     return classify(proc.returncode, proc.stdout, proc.stderr, row["negative"])
 
 
-def probe(rows):
+def probe(rows, sources=LOCAL):
     scripts = [r for r in rows if r["mode"] != "module"]
-    requests = "".join(f"{r['mode']}\t{ROOT / r['path']}\n" for r in scripts)
+    requests = "".join(f"{r['mode']}\t{sources.ref(r['path'])}\n" for r in scripts)
     # Probe.lean removes exactly one LF. Text-mode pipes add a CR on Windows.
-    result = subprocess.run([BINS / "test262-parse"], input=requests.encode("utf-8"),
+    result = subprocess.run([BINS / "test262-parse", *sources.args], input=requests.encode("utf-8"),
                             stdout=subprocess.PIPE, timeout=600, check=True)
     for row, diagnostic in zip(scripts, result.stdout.decode("utf-8").splitlines(), strict=True):
         if diagnostic not in ("accepted", "syntax-error", "unsupported", "limit", "invalid-utf8"):
@@ -211,18 +260,21 @@ def main():
     args = parser.parse_args()
     pin, files = checkout()
     print(f"Test262 {pin} · {len(files):,} files", flush=True)
-    rows = list(inventory(files))
-    shared = []
-    for row in rows:
-        row["parser"] = "not-probed"
-        if row["mode"] == "sloppy" and not blocker(row):
-            shared.append(row)
-        else:
-            row["status"], row["reason"] = run(row)
-    print(f"Running {len(shared):,} shared harness variants", flush=True)
-    for row, result in zip(shared, run_harness(shared), strict=True):
-        row["status"], row["reason"] = result
-    probe(rows)
+    with tempfile.TemporaryDirectory() as folder:
+        sources = Sources().pack(pin, files, folder)
+        rows = list(inventory(files, sources))
+        shared = []
+        for row in rows:
+            row["parser"] = "not-probed"
+            if row["mode"] == "sloppy" and not blocker(row):
+                shared.append(row)
+            else:
+                row["status"], row["reason"] = run(row)
+        print(f"Running {len(shared):,} shared harness variants", flush=True)
+        for row, result in zip(shared, run_harness(shared, sources), strict=True):
+            row["status"], row["reason"] = result
+        probe(rows, sources)
+    del sources
     summary = summarize(pin, rows)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
