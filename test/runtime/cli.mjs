@@ -60,6 +60,24 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('function f(x){if(x)if(x)return 1;return 2;else return 3;}', '', 1, /syntax error/);
   script(readFileSync(join(root, 'examples/runtime/announce.js')), 'empty\nhello\nundefined\n');
   script(readFileSync(join(root, 'examples/runtime/bindings.js')), '3\n14\n');
+  script(readFileSync(join(root, 'examples/runtime/patterns.js')), '19\n');
+  script('let a=2,b=3;[a,b]=[b,a];console.log(a);console.log(b);' +
+    '({x:a,b}={x:1,b:5});console.log(a+=b);', '3\n2\n6\n');
+  script('const src={x:[1,2],y:3};const {x:[a,,b=a],...r}=src;' +
+    'console.log(b);console.log(r.x);console.log(r.y);', '1\nundefined\n3\n');
+  script('let a=1;function f({b=a,c=b}){let a=5;return c;}console.log(f({}));', '1\n');
+  script('let n=0;const [a=n+=1,b=missing,c=n+=2]=[null,false];' +
+    'console.log(a);console.log(b);console.log(c);console.log(n);', 'null\nfalse\n2\n2\n');
+  script('let [first,...rest]="😀ab";console.log(first);console.log(rest.length);console.log(rest[1]);',
+    '😀\n2\nb\n');
+  script('let [a=b,b]=[];', '', 1, /referenceError/);
+  script('const x=1;[x]=[2];', '', 1, /typeError/);
+  script('let []={};', '', 1, /typeError/);
+  script('let {}=null;', '', 1, /typeError/);
+  for (const bad of ['let [x];', 'let {x,y:x}={};', 'let [...x,]=[];', 'let {...x,y}={};',
+    'function f([x,x]){}', 'if(false){let [x]=[];let x;}']) {
+    script('console.log(7);'+bad, '', 1, /syntax error/);
+  }
   script('let x=2; x+=3;x*=4;x-=2;x/=3;x%=4;x**=3;console.log(x);' +
     'x|=3;x&=7;x^=6;x<<=2;x>>=1;x>>>=1;console.log(x);', '8\n5\n');
   script('let x=1,y=3;console.log(x+=y*=2);console.log(y);console.log(x);', '7\n6\n7\n');

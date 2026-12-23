@@ -6,8 +6,8 @@ Both use the same [parser and evaluator](Lemma.lean).
 
 The runtime supports a small [subset of JavaScript](docs/runtime.md#accepted-language).
 You can use integer arithmetic with `+` and `*`, string concatenation, Boolean
-negation, block-scoped `let` and `const`, simple assignment, `if`/`else`, and
-calls to single-parameter functions. Loops and imports are still unsupported.
+negation, block-scoped `let` and `const`, destructuring, compound assignment,
+`if`/`else`, and single-parameter functions. Loops and imports are still unsupported.
 
 ## Run a script
 
@@ -49,6 +49,13 @@ The function uses the outer `price` of 7, so the final total is 14.
 
 ```sh
 .lake/build/bin/lemma run examples/runtime/bindings.js
+```
+
+[patterns.js](examples/runtime/patterns.js) extracts a price and quantities
+from a function argument. It uses a default fee of 1 and prints `19`.
+
+```sh
+.lake/build/bin/lemma run examples/runtime/patterns.js
 ```
 
 Once built, the native executable runs without Lean, Lake, or a separate

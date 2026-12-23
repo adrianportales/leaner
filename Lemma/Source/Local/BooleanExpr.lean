@@ -511,7 +511,7 @@ theorem local_trace {p : Params} {t : Term} (valid : p.valid) (bound : t.bound p
     have ev := (t.evaluates (p.pair a)).target valid bound
     cases p with
     | one x =>
-      let initial := Env.bind x true none (.scope .empty)
+      let initial : Env := Env.bind x true none (.scope .empty)
       have first : initial.init x (.bool a) = .ok (frame (.one x) (a, false)) := by
         simp [initial, frame, Env.init, Env.update]
       have ok : (target (.one x) t [.bool a]).valid false = true := by rfl
@@ -527,8 +527,8 @@ theorem local_trace {p : Params} {t : Term} (valid : p.valid) (bound : t.bound p
       have ok : (target (.two x y) t [.bool a.1, .bool a.2]).valid false = true := by
         change (decide ([x, y].Nodup) && true && true) = true
         simp [distinct]
-      let initial := Env.bind x true none (.bind y true none (.scope .empty))
-      let half := Env.bind x true (some (.bool a.1)) (.bind y true none (.scope .empty))
+      let initial : Env := Env.bind x true none (.bind y true none (.scope .empty))
+      let half : Env := Env.bind x true (some (.bool a.1)) (.bind y true none (.scope .empty))
       have first : initial.init x (.bool a.1) = .ok half := by
         simp [initial, half, Env.init, Env.update]
       have second : half.init y (.bool a.2) = .ok (frame (.two x y) a) := by

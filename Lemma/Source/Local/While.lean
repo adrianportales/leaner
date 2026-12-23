@@ -365,9 +365,9 @@ private theorem arrive {m : Program} (d : Distinct m) (n : Int) :
   let first := Expr.lit (.bigint n)
   let second := Expr.lit (.bigint m.seed)
   let rest := Stmt.seq (.declare m.acc true second) (loop m)
-  let cells := Env.bind m.acc true none (.scope .empty)
+  let cells : Env := Env.bind m.acc true none (.scope .empty)
   let uninitialized := Env.bind m.counter true none cells
-  let half := Env.bind m.counter true (some (.bigint n)) cells
+  let half : Env := Env.bind m.counter true (some (.bigint n)) cells
   have p : uninitialized.init m.counter (.bigint n) = .ok half := by
     simp [uninitialized, half, Env.init, Env.update]
   have q : half.init m.acc (.bigint m.seed) = .ok (env m n m.seed) := by

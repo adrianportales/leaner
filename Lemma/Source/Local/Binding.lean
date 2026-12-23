@@ -303,9 +303,9 @@ theorem local_trace {x y z : String} (h : [x, y, z].Nodup) (init : Term false)
     apply (observes_iff ..).mpr
     refine ⟨12, ?_⟩
     rw [start, if_pos valid]
-    let cells := Env.bind y true none (.bind z false none (.scope .empty))
+    let cells : Env := Env.bind y true none (.bind z false none (.scope .empty))
     let initial := Env.bind x true none cells
-    let half := Env.bind x true (some (.bigint a.first)) cells
+    let half : Env := Env.bind x true (some (.bigint a.first)) cells
     have first : initial.init x (.bigint a.first) = .ok half := by
       simp [initial, half, Env.init, Env.update]
     have second : half.init y (.bigint a.second) = .ok (frame x y z a (ready := false) ()) := by

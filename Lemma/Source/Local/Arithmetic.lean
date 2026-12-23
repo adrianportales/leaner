@@ -371,7 +371,7 @@ theorem local_trace {x : String} {y : Option String} {t : Term}
     let r := args[1]?.getD .undefined
     cases y with
     | none =>
-      let initial := Env.bind x true none (.scope .empty)
+      let initial : Env := Env.bind x true none (.scope .empty)
       have first : initial.init x l = .ok (frame x none args) := by
         simp [initial, frame, Env.init, Env.update, l]
       have ok : (target x none t args).valid false = true := rfl
@@ -386,8 +386,8 @@ theorem local_trace {x : String} {y : Option String} {t : Term}
       have ok : (target x (some z) t args).valid false = true := by
         change (decide ([x, z].Nodup) && true && true) = true
         simp [ne]
-      let initial := Env.bind x true none (.bind z true none (.scope .empty))
-      let half := Env.bind x true (some l) (.bind z true none (.scope .empty))
+      let initial : Env := Env.bind x true none (.bind z true none (.scope .empty))
+      let half : Env := Env.bind x true (some l) (.bind z true none (.scope .empty))
       have first : initial.init x l = .ok half := by
         simp [initial, half, Env.init, Env.update]
       have second : half.init z r = .ok (frame x (some z) args) := by

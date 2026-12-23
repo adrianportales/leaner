@@ -241,8 +241,8 @@ private theorem with_parameters {x y : String} (distinct : x ≠ y) (a : BigInt.
     (valid : (parameters x y s [.bigint a.first, .bigint a.second]).valid false = true)
     (run : machine.run n (.exec (frame x y a) s (.scope .halt)) = (ys, .done)) :
     Local.Observes (parameters x y s [.bigint a.first, .bigint a.second]) ys := by
-  let initial := Env.bind x true none (.bind y true none (.scope .empty))
-  let half := Env.bind x true (some (.bigint a.first)) (.bind y true none (.scope .empty))
+  let initial : Env := Env.bind x true none (.bind y true none (.scope .empty))
+  let half : Env := Env.bind x true (some (.bigint a.first)) (.bind y true none (.scope .empty))
   let args := [Value.bigint a.first, Value.bigint a.second]
   have entered : enter .empty (parameters x y s args) .halt =
       .exec initial (parameters x y s args) (.scope .halt) := by

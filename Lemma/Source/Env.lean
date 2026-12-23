@@ -8,29 +8,33 @@ This stack represents uncaptured locals. No closure outlives its frame.
 -/
 namespace Lemma.Source
 
-inductive Env where
+-- Reduced operations use primitive values. The file machine also stores
+-- aggregate data, with the same initialization, update and lookup rules.
+inductive Env (α : Type := Value) where
   | empty
-  | scope (outer : Env)
-  | bind (name : String) (writable : Bool) (value : Option Value) (rest : Env)
+  | scope (outer : Env α)
+  | bind (name : String) (writable : Bool) (value : Option α) (rest : Env α)
   /-- Private dense data, addressed only by compiler-generated names.
   This cell never participates in source identifier resolution. -/
-  | vector (name : String) (values : List Value) (rest : Env)
+  | vector (name : String) (values : List α) (rest : Env α)
   deriving Repr, DecidableEq
 
 namespace Env
 
+variable {α : Type}
+
 /-- The static check rejects duplicate names before entry. Instantiate all
 bindings before any initializer runs. True denotes let, false denotes const. -/
-def enter (env : Env) (decls : List (String × Bool)) : Env :=
+def enter (env : Env α) (decls : List (String × Bool)) : Env α :=
   decls.foldr (fun d rest => .bind d.1 d.2 none rest) (.scope env)
 
-def leave : Env → Env
+def leave : Env α → Env α
   | .empty => .empty
   | .scope outer => outer
   | .bind _ _ _ rest => rest.leave
   | .vector _ _ rest => rest.leave
 
-def read (env : Env) (name : String) : Except Fault Value :=
+def read (env : Env α) (name : String) : Except Fault α :=
   match env with
   | .empty => .error .referenceError
   | .scope outer => outer.read name
@@ -44,7 +48,7 @@ def read (env : Env) (name : String) : Except Fault Value :=
 
 /-- Initialization is confined to this frame. Assignment follows outer
 links only on a miss. An uninitialized shadow stops both reads and writes. -/
-def update (env : Env) (name : String) (v : Value) (initializing : Bool) : Except Fault Env :=
+def update (env : Env α) (name : String) (v : α) (initializing : Bool) : Except Fault (Env α) :=
   match env with
   | .empty => .error .referenceError
   | .scope outer =>
@@ -63,17 +67,17 @@ def update (env : Env) (name : String) (v : Value) (initializing : Bool) : Excep
         else .ok (.bind key writable (some v) rest)
     else Except.map (.bind key writable cell) (rest.update name v initializing)
 
-def init (env : Env) (name : String) (v : Value) := env.update name v true
+def init (env : Env α) (name : String) (v : α) := env.update name v true
 
-def write (env : Env) (name : String) (v : Value) := env.update name v false
+def write (env : Env α) (name : String) (v : α) := env.update name v false
 
-@[simp] theorem leave_enter (env : Env) (decls : List (String × Bool)) :
+@[simp] theorem leave_enter (env : Env α) (decls : List (String × Bool)) :
     (env.enter decls).leave = env := by
   induction decls with
   | nil => rfl
   | cons _ _ ih => exact ih
 
-theorem read_enter (env : Env) (decls : List (String × Bool)) (name : String) :
+theorem read_enter (env : Env α) (decls : List (String × Bool)) (name : String) :
     (env.enter decls).read name =
       if name ∈ decls.map Prod.fst then .error .referenceError else env.read name := by
   induction decls with
@@ -84,7 +88,7 @@ theorem read_enter (env : Env) (decls : List (String × Bool)) (name : String) :
     · simp [read, h]
     · simp [read, ih, h, Ne.symm h]
 
-variable {env next : Env} {name : String} {v : Value}
+variable {env next : Env α} {name : String} {v : α}
 
 /-- A successful update changes exactly the visible binding of its name. -/
 theorem read_update {initializing : Bool} (h : env.update name v initializing = .ok next)
@@ -125,13 +129,13 @@ theorem read_init (h : env.init name v = .ok next) : next.read name = .ok v :=
 
 -- Initialization cannot accidentally target the enclosing scope. Assignment
 -- to an unshadowed outer binding survives leaving the inner block.
-private def outer := bind "x" true (some (.bigint 9)) (scope empty)
+private def outer : Env := bind "x" true (some (.bigint 9)) (scope empty)
 private def inner := outer.enter [("x", false)]
 
 example : (outer.enter []).init "x" .undefined = .error .referenceError := rfl
 example : (outer.enter []).write "x" (.bool true) =
     .ok (scope (bind "x" true (some (.bool true)) (scope empty))) := rfl
-example : empty.write "x" (.bool true) = .error .referenceError := rfl
+example : (empty : Env).write "x" (.bool true) = .error .referenceError := rfl
 example : inner.read "x" = .error .referenceError := rfl
 example : inner.write "x" .undefined = .error .referenceError := rfl
 

@@ -1,6 +1,6 @@
 import Lemma.Script.Eval
 import Lemma.Script.Functions
-import Lemma.Source.Env
+import Lemma.Script.Data
 import Lemma.Source.Operators
 
 namespace Lemma.Script.Functions
@@ -9,28 +9,28 @@ open Source
 -- A top-level function sees the script's live bindings, never the caller's
 -- parameters or block locals. Save only the locals when suspending a call.
 structure Scope where
-  locals : Env
-  globals : Env
+  locals : Bindings
+  globals : Bindings
 
 private def declarations (body : List Stmt) : List (String × Bool) :=
-  body.filterMap fun
-    | .declare _ name writable _ => some (name, writable)
-    | _ => none
+  body.flatMap fun
+    | .declare _ target writable _ => (names target).map (·, writable)
+    | _ => []
 
 -- Env.read reports ReferenceError for both missing names and uninitialized
 -- cells. Only a genuinely absent name can resolve to a declared function.
-private def bound (name : String) : Env → Bool
+private def bound (name : String) : Bindings → Bool
   | .empty => false
   | .bind key _ _ rest => key == name || bound name rest
   | .scope rest | .vector _ _ rest => bound name rest
 
-private def Scope.lookup (env : Scope) (name : String) : Option (Except Fault Value) :=
+private def Scope.lookup (env : Scope) (name : String) : Option (Except Fault Datum) :=
   if bound name env.locals then some (env.locals.read name)
   else if bound name env.globals then some (env.globals.read name)
-  else if name == "undefined" then some (.ok .undefined)
+  else if name == "undefined" then some (.ok (.primitive .undefined))
   else none
 
-private def Scope.store (env : Scope) (name : String) (v : Value) (initializing : Bool) :
+private def Scope.store (env : Scope) (name : String) (v : Datum) (initializing : Bool) :
     Except Fault Scope := do
   if bound name env.locals then
     return { env with locals := ← env.locals.update name v initializing }
@@ -39,20 +39,23 @@ private def Scope.store (env : Scope) (name : String) (v : Value) (initializing 
 inductive Kont where
   | neg
   | choose (yes no : List Stmt)
-  | print (next : List Stmt)
+  | print (span : Span) (next : List Stmt)
   | discard (next : List Stmt)
-  | store (name : String) (initializing : Bool) (next : List Stmt)
+  | unpack (actions : Pattern) (initializing : Bool) (parents : List Datum)
+  | beginBody (body : List Stmt)
+  | collect (array : Bool) (key : String) (tail : List (String × Term)) (rev : List (String × Datum))
+  | property (span : Span) (key : String)
   | write (name : String)
   | leave (next : List Stmt)
   | right (span : Span) (op : Op) (rhs : Term)
-  | apply (span : Span) (op : BinOp) (lhs : Value)
+  | apply (span : Span) (op : BinOp) (lhs : Datum)
   | invoke (callee : Option Decl)
-  | resume (caller : Env)
+  | resume (caller : Bindings)
 
 inductive Control where
   | ready (body : List Stmt) (env : Scope) (stack : List Kont)
   | eval (term : Term) (env : Scope) (stack : List Kont)
-  | value (v : Value) (env : Scope) (stack : List Kont)
+  | value (v : Datum) (env : Scope) (stack : List Kont)
   | done
   | threw (fault : Fault)
   | rejected (diagnostic : Diagnostic)
@@ -61,13 +64,67 @@ inductive Control where
 -- step budget. Check every computed value before passing it to a caller.
 def maxStringUnits := 16384
 
+-- Each selection keeps its source until pop. A default runs in the current
+-- environment, after earlier bindings and before later initializations.
+private def unpack (v : Datum) (env : Scope) (rest : List Kont) (initializing : Bool)
+    (parents : List Datum) (actions : Pattern) : Control :=
+  match actions with
+  | [] => .value v env rest
+  | action :: tail =>
+    let next := Kont.unpack tail initializing parents :: rest
+    let select := fun child =>
+      Control.value child env (.unpack tail initializing (v :: parents) :: rest)
+    match action with
+    | .bind span name =>
+      if !initializing && !(bound name env.locals || bound name env.globals) then
+        .rejected ⟨.unsupported, span, "assignment requires a lexical binding"⟩
+      else
+        match env.store name v initializing with
+        | .ok updated => .value v updated next
+        | .error err => .threw err
+    | .fallback expr =>
+      if v matches .primitive .undefined then .eval expr env next else .value v env next
+    | .iterate =>
+      match v.elements? with
+      | some xs => .value (.array xs) env next
+      | none => .threw .typeError
+    | .requireObject =>
+      if v.nullish then .threw .typeError else .value v env next
+    | .element i =>
+      match v with
+      | .array xs => select (xs[i]?.getD (.primitive .undefined))
+      | _ => .threw .typeError
+    | .get span key =>
+      match v.property key with
+      | some child => select child
+      | none => .rejected ⟨.unsupported, span, "unsupported property lookup"⟩
+    | .arrayRest i =>
+      match v with
+      | .array xs => select (.array (xs.drop i))
+      | _ => .threw .typeError
+    | .objectRest keys => select (v.excluding keys)
+    | .pop =>
+      match parents with
+      | p :: ps => .value p env (.unpack tail initializing ps :: rest)
+      | [] => .threw .typeError
+
+-- Evaluate every literal element before the first pattern write. Reversed
+-- object fields also make the final definition of a duplicate key win.
+private def collect (array : Bool) (pending : List (String × Term))
+    (rev : List (String × Datum)) (env : Scope) (k : List Kont) : Control :=
+  match pending with
+  | [] =>
+    let result := if array then Datum.array (rev.reverse.map Prod.snd) else Datum.object rev
+    .value result env k
+  | (key, expr) :: tail => .eval expr env (.collect array key tail rev :: k)
+
 def step (host : Host) (ds : List Decl) : Control → Option (List Event × Control)
   | .done | .threw _ | .rejected _ => none
   | .ready [] _ [] => some ([], .done)
   | .ready [] env (.leave next :: rest) =>
     some ([], .ready next { env with locals := env.locals.leave } rest)
   | .ready [] env (.resume caller :: rest) =>
-    some ([], .value .undefined { env with locals := caller } rest)
+    some ([], .value (.primitive .undefined) { env with locals := caller } rest)
   | .ready [] _ _ => none
   | .ready (stmt :: next) env k =>
     match stmt with
@@ -75,10 +132,12 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .block _ body =>
       let locals := env.locals.enter (declarations body)
       some ([], .ready body { env with locals } (.leave next :: k))
-    | .declare _ name _ init =>
-      let stack := Kont.store name true next :: k
+    | .unpack _ target rhs =>
+      some ([], .eval rhs env (.unpack target false [] :: .discard next :: k))
+    | .declare _ target _ init =>
+      let stack := Kont.unpack target true [] :: .discard next :: k
       match init with
-      | none => some ([], .value .undefined env stack)
+      | none => some ([], .value (.primitive .undefined) env stack)
       | some e => some ([], .eval e env stack)
     | .branch _ condition yes no =>
       let alternatives := Kont.choose (yes :: next) (no.toList ++ next)
@@ -90,16 +149,18 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | none => some ([], .ready [] env caller)
       | some e => some ([], .eval e env caller)
     | .discard _ call => some ([], .eval call env (.discard next :: k))
-    | .print _ arg =>
+    | .print span arg =>
       match host with
       | .missing => some ([], .threw .referenceError)
-      | .console => some ([], .eval arg env (.print next :: k))
+      | .console => some ([], .eval arg env (.print span next :: k))
   | .eval e env k =>
     match e with
-    | .number _ n => some ([], .value (.number (.ofNat n)) env k)
-    | .string _ units => some ([], .value (.string units) env k)
-    | .boolean _ b => some ([], .value (.bool b) env k)
-    | .nullLit _ => some ([], .value .null env k)
+    | .number _ n => some ([], .value (.primitive (.number (.ofNat n))) env k)
+    | .string _ units => some ([], .value (.primitive (.string units)) env k)
+    | .boolean _ b => some ([], .value (.primitive (.bool b)) env k)
+    | .nullLit _ => some ([], .value (.primitive .null) env k)
+    | .literal _ array items => some ([], collect array items [] env k)
+    | .property span base key => some ([], .eval base env (.property span key :: k))
     | .assign span name op rhs =>
       let write := Kont.write name :: k
       if !(bound name env.locals || bound name env.globals) then
@@ -145,7 +206,16 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         | some d => some ([], .eval arg env (.invoke (some d) :: k))
   | .value v env k =>
     match k with
-    | .neg :: rest => some ([], .value (.bool (!v.truthy)) env rest)
+    | .unpack actions initializing parents :: rest =>
+      some ([], unpack v env rest initializing parents actions)
+    | .collect array key tail rev :: rest =>
+      some ([], collect array tail ((key, v) :: rev) env rest)
+    | .property span key :: rest =>
+      if v.nullish then some ([], .threw .typeError)
+      else match v.property key with
+        | some result => some ([], .value result env rest)
+        | none => some ([], .rejected ⟨.unsupported, span, "unsupported property lookup"⟩)
+    | .neg :: rest => some ([], .value (.primitive (.bool (!v.truthy))) env rest)
     | .choose yes no :: rest => some ([], .ready (if v.truthy then yes else no) env rest)
     | .right span op r :: rest =>
       let fn : BinOp := match op with | .add => .add | .mul => .mul
@@ -155,38 +225,41 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | .ok updated => some ([], .value v updated rest)
       | .error err => some ([], .threw err)
     | .apply span fn l :: rest =>
-      match binary fn l v with
-      | .error err => some ([], .threw err)
-      | .ok (.string units) =>
-        if units.length > maxStringUnits then
-          some ([], .rejected ⟨.limit, span, "string exceeds 16384 code units"⟩)
-        else some ([], .value (.string units) env rest)
-      | .ok result => some ([], .value result env rest)
+      match l, v with
+      | .primitive a, .primitive b =>
+        match binary fn a b with
+        | .error err => some ([], .threw err)
+        | .ok (.string units) =>
+          if units.length > maxStringUnits then
+            some ([], .rejected ⟨.limit, span, "string exceeds 16384 code units"⟩)
+          else some ([], .value (.primitive (.string units)) env rest)
+        | .ok result => some ([], .value (.primitive result) env rest)
+      | _, _ => some ([], .rejected ⟨.unsupported, span, "aggregate coercion"⟩)
     | .invoke none :: _ => some ([], .threw .typeError)
     | .invoke (some d) :: rest =>
-      let param := Env.bind d.param true (some v) .empty
-      let locals := param.enter (declarations d.body)
-      some ([], .ready d.body { env with locals } (.resume env.locals :: rest))
+      let locals := (Env.empty : Bindings).enter ((names d.param).map (·, true))
+      let next := Kont.unpack d.param true [] :: .beginBody d.body :: .resume env.locals :: rest
+      some ([], .value v { env with locals } next)
+    | .beginBody body :: rest =>
+      let locals := env.locals.enter (declarations body)
+      some ([], .ready body { env with locals } rest)
     | .resume caller :: rest => some ([], .value v { env with locals := caller } rest)
-    | .store name initializing next :: rest =>
-      match env.store name v initializing with
-      | .ok updated => some ([], .ready next updated rest)
-      | .error err => some ([], .threw err)
     | .discard next :: rest => some ([], .ready next env rest)
-    | .print next :: rest =>
+    | .print span next :: rest =>
       let resume := Control.ready next env rest
       match v with
-      | .undefined => some ([.undefined], resume)
-      | .string units => some ([.string units], resume)
-      | .bool b => some ([.boolean b], resume)
-      | .number n => some ([.log n], resume)
-      | _ => some ([], .threw .typeError)
+      | .primitive .undefined => some ([.undefined], resume)
+      | .primitive .null => some ([.null], resume)
+      | .primitive (.string units) => some ([.string units], resume)
+      | .primitive (.bool b) => some ([.boolean b], resume)
+      | .primitive (.number n) => some ([.log n], resume)
+      | _ => some ([], .rejected ⟨.unsupported, span, "aggregate console output"⟩)
     | .leave _ :: _ | [] => none
 
 def machine (host : Host) (ds : List Decl) : Machine Control Event :=
   ⟨step host ds, .done, rfl⟩
 
-private theorem bound_enter (outer : Env) (names : List (String × Bool)) (name : String)
+private theorem bound_enter (outer : Bindings) (names : List (String × Bool)) (name : String)
     (h : name ∈ names.map Prod.fst) : bound name (outer.enter names) = true := by
   induction names with
   | nil => simp at h
@@ -199,7 +272,7 @@ private theorem bound_enter (outer : Env) (names : List (String × Bool)) (name 
 
 /-- A read immediately after scope entry cannot fall back to a global or
 function of the same name, regardless of the outer environment. -/
-theorem step_temporal_dead_zone (host : Host) (ds : List Decl) (outer globals : Env)
+theorem step_temporal_dead_zone (host : Host) (ds : List Decl) (outer globals : Bindings)
     (names : List (String × Bool)) (name : String) (span : Span) (k : List Kont)
     (h : name ∈ names.map Prod.fst) :
     step host ds (.eval (.ref span name) ⟨outer.enter names, globals⟩ k) =
@@ -208,7 +281,7 @@ theorem step_temporal_dead_zone (host : Host) (ds : List Decl) (outer globals : 
 
 /-- Once the condition has a value, selecting a branch consumes one step.
 The remaining run depends only on the selected arm, even if fuel runs out. -/
-theorem run_choose (host : Host) (ds : List Decl) (fuel : Nat) (v : Value)
+theorem run_choose (host : Host) (ds : List Decl) (fuel : Nat) (v : Datum)
     (env : Scope) (yes no : List Stmt) (rest : List Kont) :
     (machine host ds).run (fuel + 1) (.value v env (.choose yes no :: rest)) =
     (machine host ds).run fuel (.ready (if v.truthy then yes else no) env rest) := by
@@ -216,13 +289,13 @@ theorem run_choose (host : Host) (ds : List Decl) (fuel : Nat) (v : Value)
 
 /-- Finishing a function body restores the caller and supplies undefined. -/
 theorem run_fallthrough (host : Host) (ds : List Decl) (fuel : Nat)
-    (env : Scope) (caller : Env) (rest : List Kont) :
+    (env : Scope) (caller : Bindings) (rest : List Kont) :
     (machine host ds).run (fuel + 1) (.ready [] env (.resume caller :: rest)) =
-    (machine host ds).run fuel (.value .undefined { env with locals := caller } rest) := by
+    (machine host ds).run fuel (.value (.primitive .undefined) { env with locals := caller } rest) := by
   rfl
 
 def evaluate (host : Host) (fuel : Nat) (script : ScriptBody) : Except Diagnostic Outcome :=
-  let env : Scope := ⟨.empty, Env.empty.enter (declarations script.body)⟩
+  let env : Scope := ⟨.empty, (Env.empty : Bindings).enter (declarations script.body)⟩
   let (events, state) := (machine host script.decls).run fuel (.ready script.body env [])
   match state with
   | .done => .ok ⟨events, .normal⟩

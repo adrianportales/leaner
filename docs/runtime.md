@@ -17,21 +17,27 @@ scripts without the build tools.
 
 ```text
 Script     ::= (Declaration | Lexical | Statement)*
-Declaration ::= "function" Name "(" Name ")" Block
+Declaration ::= "function" Name "(" Target ")" Block
 Block      ::= "{" (Lexical | Statement)* "}"
 Lexical    ::= "let" Binding ("," Binding)* ";"
              | "const" Init ("," Init)* ";"
 Binding    ::= Name | Init
-Init       ::= Name "=" Sum
-Statement  ::= ";" | Block | "console" "." "log" "(" Sum ")" ";"
-             | Name "(" Sum ")" ";" | Name "=" Sum ";"
-             | "if" "(" Sum ")" Statement ("else" Statement)?
-             | "return" Sum? ";"  (inside a function only)
+Init       ::= Target "=" Expr
+Target     ::= Name | ArrayPattern | ObjectPattern
+Statement  ::= ";" | Block | "console" "." "log" "(" Expr ")" ";"
+             | Name "(" Expr ")" ";" | Name AssignOp Expr ";"
+             | ArrayPattern "=" Expr ";" | "(" Target "=" Expr ")" ";"
+             | "if" "(" Expr ")" Statement ("else" Statement)?
+             | "return" Expr? ";"  (inside a function only)
+Expr       ::= Name AssignOp Expr | Sum
+AssignOp   ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
+             | "<<=" | ">>=" | ">>>=" | "&=" | "|=" | "^=" | "&&=" | "||=" | "??="
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
-Unary      ::= "!" Unary | Atom
-Atom       ::= Decimal | StringLiteral | "(" Sum ")" | "true" | "false"
-             | Name | Name "(" Sum ")"
+Unary      ::= "!" Unary | Atom Access*
+Access     ::= "." Name | "[" (Decimal | StringLiteral) "]"
+Atom       ::= Decimal | StringLiteral | "(" Expr ")" | "true" | "false" | "null"
+             | Name | Name "(" Expr ")" | ArrayLiteral | ObjectLiteral
 Name       ::= IdentifierStart IdentifierPart*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
@@ -52,7 +58,7 @@ are unsupported. Semicolons are explicit.
 
 [flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
 Top-level functions are available throughout the script, with the last
-declaration of a name taking precedence. Each call binds one primitive
+declaration of a name taking precedence. Each call binds one
 argument in a fresh scope. A call used as a statement runs for its side
 effects and discards its result. Only direct calls are supported.
 Nested function declarations and first-class function values are unsupported.
@@ -68,16 +74,52 @@ For example, `let x = 1; { let x = x; }` reads the uninitialized inner `x`.
 
 `let x;` initializes `x` to `undefined`. Each `const` requires an initializer.
 The parser rejects duplicate lexical names in the same scope before execution.
-An assignment statement evaluates its right side before updating the
-nearest binding. Reassigning a constant throws a `TypeError`.
+Assignments associate to the right and yield the assigned value. For
+`x += f(1)`, the machine saves the old value of `x` before calling `f`.
+Logical assignments evaluate the right side and write only when the old
+value is truthy (`&&=`), falsy (`||=`) or nullish (`??=`). A skipped write
+leaves a constant untouched. An attempted write to a constant throws a
+`TypeError`. Assignments require an existing lexical binding or parameter.
 [bindings.js](../examples/runtime/bindings.js) shows a function updating
 `total` using the script's `price`, even though the calling block shadows `price`.
-Destructuring, compound assignment, assignment expressions and implicit
-globals are unsupported.
+
+### Destructuring
+
+[patterns.js](../examples/runtime/patterns.js) combines nested parameter
+patterns, rest, defaults and compound assignments. Patterns also work in
+initialized declarations and standalone assignments.
+
+```js
+let a = 2, b = 3;
+[a, b] = [b, a];
+const {price: cost, units = 1, ...details} = {price: 4, name: "tea"};
+({price: a} = {price: cost});
+console.log(details.name);
+console.log(a *= units);
+```
+
+Array patterns consume dense arrays or strings. Commas can skip elements,
+and a final `...target` collects the remainder. Strings iterate by Unicode
+code point, while indexed reads use UTF-16 code units. Object patterns
+support shorthand names, aliases, nested patterns and a final `...name`
+for remaining own fields. Defaults run only for `undefined`, in order,
+so a later default can use an earlier binding. All source elements are
+evaluated before any pattern assignment. Parameter defaults run before
+the function's body scope is entered.
+
+Array literals contain comma-separated expressions. Plain object literals
+accept shorthand names or static keys followed by a colon and expression.
+Keys can be names, decimal integers or strings without surrogate units.
+The machine supports static reads of plain fields, indices and length.
+It excludes sparse and spread literals, computed keys, custom iterators,
+prototype lookup, property writes, implicit object conversion, aggregate
+console output and destructuring embedded in a larger expression.
+
+### Control flow
 
 [choose.js](../examples/runtime/choose.js) prints `hello` and then `fallback`.
 The [ECMA-262 IfStatement](https://tc39.es/ecma262/2025/#sec-if-statement)
-evaluates its condition once. Zero, NaN, false, undefined and the empty string select
+evaluates its condition once. Zero, NaN, false, null, undefined and the empty string select
 the false path. Both paths must parse, but only the chosen path executes.
 For example, `function f(x){ if (x) return 1; else return missing; }`
 returns 1 for `f(true)` and throws a reference error for `f(false)`.
@@ -111,7 +153,7 @@ show one-based line and byte column. CRLF counts as one line break.
 
 | Status | Observation |
 | ---: | --- |
-| 0 | One LF after each decimal, Boolean, string or undefined value in execution order. The empty script is silent. |
+| 0 | One LF after each decimal, Boolean, string, null or undefined value in execution order. The empty script is silent. |
 | 1 | Malformed input in the grammar, invalid UTF-8 at the scanned token or a modeled throw. |
 | 2 | Unsupported construct or output outside the safe integer range. |
 | 3 | Input, string or execution limit reached. |
@@ -128,7 +170,7 @@ Import `Lemma.Script.Run` to use `Lemma.Script.runFileBytes bytes host fuel`.
 It returns a diagnostic or a sequence of log events and a completion.
 For arithmetic scripts the [step function](../Lemma/Script/Eval.lean) resolves the console
 binding, evaluates the argument left to right and emits a Number event.
-The [extended machine](../Lemma/Script/Run.lean) also emits Boolean, string and undefined events.
+The [extended machine](../Lemma/Script/Run.lean) also emits Boolean, string, null and undefined events.
 The model provides two hosts. The executable uses `.console`. The
 `.missing` host throws a reference error on lookup. A depleted budget
 preserves the event prefix and reports `.exhausted`. The CLI supplies
@@ -239,6 +281,8 @@ rounding at 2^53, throws and exhaustion using kernel decisions.
 [CLI tests](../test/runtime/cli.mjs) copy the executable into a temporary
 directory, clear its environment and compare raw output and status.
 They also check 128 small arithmetic results independently with BigInts.
+The [assignment tests](../test/runtime/assignments.mjs) compare 100 calls
+with Node and check diagnostics for unsupported property operations.
 
 The reference is [ECMA-262 2025](../specs/04-ecmascript-runtime.md),
 particularly the lexical grammar, primary and arithmetic expressions,

@@ -40,14 +40,24 @@ example : file "function f(f){return f(missing);}console.log(f(false));" =
 example : file "function f(f){return missing(f(true));}console.log(f(false));" =
     some ⟨[], .threw .referenceError⟩ := by decide +kernel
 
--- Lexical cells exist before their initializer. A shadow hides the outer
--- binding throughout the block, including during evaluation of its own RHS.
+-- A compound read precedes its RHS, and logical assignment can skip a write.
 example : file "let x=1;console.log(x+=(x=2));" =
     some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
 example : file "const x=false;console.log(x&&=missing);" =
     some ⟨[.boolean false], .normal⟩ := by decide +kernel
 example : file "function f(x){console.log(x);return x;}a+=f(1);let a;" =
     some ⟨[], .threw .referenceError⟩ := by decide +kernel
+
+-- Defaults can read earlier bindings. Later bindings are still uninitialized.
+example : file "let [x,y=x]=[3];console.log(y);" =
+    some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "let {x:y=1}={x:null};console.log(y);" =
+    some ⟨[.null], .normal⟩ := by decide +kernel
+example : file "let [x=y,y]=[];" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+
+-- Lexical cells exist before their initializer. A shadow hides the outer
+-- binding throughout the block, including during evaluation of its own RHS.
 example : file "let x;console.log(x);x=true;console.log(x);" =
     some ⟨[.undefined, .boolean true], .normal⟩ := by decide +kernel
 example : file "let x=true;{let x=x;}" =

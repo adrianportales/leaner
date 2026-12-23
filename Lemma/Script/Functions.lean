@@ -9,6 +9,8 @@ inductive Term where
   | number (span : Span) (n : Nat)
   | boolean (span : Span) (b : Bool)
   | string (span : Span) (units : List UInt16)
+  | literal (span : Span) (array : Bool) (items : List (String × Term))
+  | property (span : Span) (base : Term) (key : String)
   | nullLit (span : Span)
   | assign (span : Span) (name : String) (op : AssignOp) (rhs : Term)
   | ref (span : Span) (name : String)
@@ -20,26 +22,48 @@ inductive Term where
 
 def Term.span : Term → Span
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
+  | .literal s .. | .property s ..
   | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
+
+-- Patterns compile to an ordered sequence. A selection saves its source
+-- until pop, so nested defaults can suspend evaluation for a function call.
+inductive Action where
+  | bind (span : Span) (name : String)
+  | fallback (expr : Term)
+  | iterate | requireObject
+  | element (index : Nat)
+  | get (span : Span) (key : String)
+  | arrayRest (index : Nat)
+  | objectRest (keys : List String)
+  | pop
+  deriving Repr
+
+abbrev Pattern := List Action
+
+def names (p : Pattern) : List String :=
+  p.filterMap fun
+    | .bind _ name => some name
+    | _ => none
 
 inductive Stmt where
   | empty (span : Span)
   | block (span : Span) (body : List Stmt)
   | branch (span : Span) (condition : Term) (yes : Stmt) (no : Option Stmt)
   | ret (span : Span) (value : Option Term)
-  | declare (span : Span) (name : String) (writable : Bool) (init : Option Term)
+  | unpack (span : Span) (target : Pattern) (rhs : Term)
+  | declare (span : Span) (target : Pattern) (writable : Bool) (init : Option Term)
   | print (span : Span) (arg : Term)
   | discard (span : Span) (call : Term)
   deriving Repr
 
 def Stmt.span : Stmt → Span
   | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
-  | .declare s .. => s
+  | .unpack s .. | .declare s .. => s
 
 structure Decl where
   span : Span
   name : String
-  param : String
+  param : Pattern
   body : List Stmt
   deriving Repr
 
@@ -55,6 +79,19 @@ private def identifier (ts : List Token) : Except Diagnostic (String × List Tok
   | .console | .log => throw ⟨.unsupported, (peek ts).span, "reserved host name"⟩
   | _ => throw ⟨.syntaxError, (peek ts).span, "expected identifier"⟩
 
+private def staticKey (t : Token) : Except Diagnostic String := do
+  match t.kind with
+  | .ident name => return name
+  | .number n => return toString n
+  | .stringLiteral units _ =>
+    if units.any (fun u => 0xd800 ≤ u && u ≤ 0xdfff) then
+      throw ⟨.unsupported, t.span, "surrogate in property key"⟩
+    return Strings.display units
+  | .lbracket => throw ⟨.unsupported, t.span, "computed property"⟩
+  | _ => throw ⟨.syntaxError, t.span, "expected property name"⟩
+
+private def closeKind (array : Bool) := if array then Kind.rbracket else Kind.rbrace
+
 mutual
   private def term : Nat → Nat → List Token → Except Diagnostic (Term × List Token)
     | 0, _, ts => .error (exhausted ts)
@@ -64,6 +101,7 @@ mutual
       let (left, rest) ← match t.kind with
         | .number n => pure (Term.number t.span n, rest)
         | .stringLiteral units _ => pure (.string t.span units, rest)
+        | .lbracket | .lbrace => items fuel t.span (t.kind == .lbracket) rest []
         | .nullLit => pure (.nullLit t.span, rest)
         | .boolean b => pure (.boolean t.span b, rest)
         | .bang => do
@@ -89,16 +127,101 @@ mutual
   private def more : Nat → Nat → Term → List Token → Except Diagnostic (Term × List Token)
     | 0, _, _, ts => .error (exhausted ts)
     | fuel + 1, prec, left, ts => do
-      if prec == 0 then
-        if let some op := (peek ts).kind.assignment? then
-          let .ref _ name := left
-            | throw ⟨.syntaxError, left.span, "invalid assignment target"⟩
-          let (rhs, rest) ← term fuel 0 (ts.drop 1)
-          return (.assign ⟨left.span.start, rhs.span.stop⟩ name op rhs, rest)
-      let some (op, level) := infixOp (peek ts).kind | return (left, ts)
-      if level < prec then return (left, ts)
-      let (right, rest) ← term fuel (level + 1) (ts.drop 1)
-      more fuel prec (.binary ⟨left.span.start, right.span.stop⟩ op left right) rest
+      if (peek ts).kind == .dot || (peek ts).kind == .lbracket then
+        let key := peek (ts.drop 1)
+        let dot := (peek ts).kind == .dot
+        unless (if dot then key.kind matches .ident _ else key.kind matches .number _ | .stringLiteral ..) do
+          throw ⟨.unsupported, key.span, "expected static member name"⟩
+        let (last, tail) ← if dot then pure (key, ts.drop 2)
+          else expect .rbracket "']'" (ts.drop 2)
+        let access := Term.property ⟨left.span.start, last.span.stop⟩ left (← staticKey key)
+        if (peek tail).kind == .lparen then
+          throw ⟨.unsupported, access.span, "method call"⟩
+        more fuel prec access tail
+      else if prec == 0 && (peek ts).kind.assignment?.isSome then
+        let op := (peek ts).kind.assignment?.getD .set
+        if left matches .property .. then
+          throw ⟨.unsupported, left.span, "property assignment"⟩
+        let .ref _ name := left
+          | throw ⟨.syntaxError, left.span, "invalid assignment target"⟩
+        let (rhs, rest) ← term fuel 0 (ts.drop 1)
+        return (.assign ⟨left.span.start, rhs.span.stop⟩ name op rhs, rest)
+      else
+        let some (op, level) := infixOp (peek ts).kind | return (left, ts)
+        if level < prec then return (left, ts)
+        let (right, rest) ← term fuel (level + 1) (ts.drop 1)
+        more fuel prec (.binary ⟨left.span.start, right.span.stop⟩ op left right) rest
+
+  private def items : Nat → Span → Bool → List Token → List (String × Term) →
+      Except Diagnostic (Term × List Token)
+    | 0, _, _, ts, _ => .error (exhausted ts)
+    | fuel + 1, start, array, ts, acc => do
+      let t := peek ts
+      if t.kind == closeKind array then
+        return (.literal ⟨start.start, t.span.stop⟩ array acc.reverse, ts.drop 1)
+      if t.kind == .spread || (array && t.kind == .comma) then
+        throw ⟨.unsupported, t.span, "spread or sparse literal"⟩
+      let key ← if array then pure "" else staticKey t
+      let (value, rest) ← if array then term fuel 0 ts
+        else if (peek (ts.drop 1)).kind == .colon then do
+          if key == "__proto__" then
+            throw ⟨.unsupported, t.span, "prototype setter"⟩
+          term fuel 0 (ts.drop 2)
+        else do
+          let (name, rest) ← identifier ts
+          pure (.ref t.span name, rest)
+      let sep := peek rest
+      unless sep.kind == .comma || sep.kind == closeKind array do
+        throw ⟨.syntaxError, sep.span, "expected comma or end of literal"⟩
+      items fuel start array (if sep.kind == .comma then rest.drop 1 else rest) ((key, value) :: acc)
+end
+
+mutual
+  private def pattern : Nat → List Token → Except Diagnostic (Pattern × List Token)
+    | 0, ts => .error (exhausted ts)
+    | fuel + 1, ts => do
+      let t := peek ts
+      let array := t.kind == .lbracket
+      if array || t.kind == .lbrace then
+        let first := if array then Action.iterate else Action.requireObject
+        entries fuel array (ts.drop 1) 0 [] [first]
+      else
+        let (name, rest) ← identifier ts
+        return ([.bind t.span name], rest)
+
+  private def entries : Nat → Bool → List Token → Nat → List String → Pattern →
+      Except Diagnostic (Pattern × List Token)
+    | 0, _, ts, _, _, _ => .error (exhausted ts)
+    | fuel + 1, array, ts, index, keys, rev => do
+      let t := peek ts
+      if t.kind == closeKind array then return (rev.reverse, ts.drop 1)
+      if array && t.kind == .comma then
+        return ← entries fuel array (ts.drop 1) (index + 1) keys rev
+      if t.kind == .spread then
+        let action := if array then Action.arrayRest index else Action.objectRest keys
+        let (target, rest) ← pattern fuel (ts.drop 1)
+        unless array || (target matches [.bind ..]) do
+          throw ⟨.syntaxError, t.span, "expected object rest identifier"⟩
+        unless (peek rest).kind == closeKind array do
+          throw ⟨.syntaxError, (peek rest).span, "rest must be last without an initializer or comma"⟩
+        return ((action :: rev).reverse ++ target ++ [.pop], rest.drop 1)
+      let key ← if array then pure "" else staticKey t
+      let (target, rest) ← if array then pattern fuel ts
+        else if (peek (ts.drop 1)).kind == .colon then pattern fuel (ts.drop 2)
+        else do
+          let (name, rest) ← identifier ts
+          pure ([Action.bind t.span name], rest)
+      let rev := (if array then Action.element index else Action.get t.span key) :: rev
+      let (rev, rest) ← if (peek rest).kind == .assign then do
+          let (expr, rest) ← term (2 * fuel) 0 (rest.drop 1)
+          pure (Action.fallback expr :: rev, rest)
+        else pure (rev, rest)
+      let rev := Action.pop :: target.reverse ++ rev
+      let sep := peek rest
+      unless sep.kind == .comma || sep.kind == closeKind array do
+        throw ⟨.syntaxError, sep.span, "expected comma or end of pattern"⟩
+      entries fuel array (if sep.kind == .comma then rest.drop 1 else rest)
+        (index + 1) (if array then keys else key :: keys) rev
 end
 
 -- A binding list contributes one initialization step per name, in source
@@ -108,18 +231,16 @@ private def bindings (writable : Bool) : Nat → List Token → List Stmt →
   | 0, ts, _ => .error (exhausted ts)
   | fuel + 1, ts, acc => do
     let token := peek ts
-    if token.kind == .lbrace then
-      throw ⟨.unsupported, token.span, "destructuring declaration"⟩
-    let (name, ts) ← identifier ts
+    let (target, ts) ← pattern (2 * fuel) ts
     let (init, ts) ← if (peek ts).kind == .assign then do
         let (rhs, ts) ← term (2 * fuel) 0 (ts.drop 1)
         pure (some rhs, ts)
       else do
-        unless writable do
-          throw ⟨.syntaxError, token.span, "const requires an initializer"⟩
+        unless writable && (target matches [.bind ..]) do
+          throw ⟨.syntaxError, token.span, "declaration requires an initializer"⟩
         pure (none, ts)
     let span : Span := ⟨token.span.start, (init.map (·.span.stop)).getD token.span.stop⟩
-    let acc := Stmt.declare span name writable init :: acc
+    let acc := Stmt.declare span target writable init :: acc
     if (peek ts).kind == .comma then
       bindings writable fuel (ts.drop 1) acc
     else
@@ -132,10 +253,12 @@ private def checkBindings (body : List Stmt) (reserved : List String) :
     Except Diagnostic Unit := do
   let mut names := reserved
   for stmt in body do
-    if let .declare span name .. := stmt then
-      if names.contains name then
-        throw ⟨.syntaxError, span, "duplicate binding " ++ name⟩
-      names := name :: names
+    if let .declare _ target .. := stmt then
+      for action in target do
+        if let .bind span name := action then
+          if names.contains name then
+            throw ⟨.syntaxError, span, "duplicate binding " ++ name⟩
+          names := name :: names
 
 -- Parse both arms before execution. Recursing on the whole then statement
 -- makes an else bind to the nearest unmatched if.
@@ -178,6 +301,16 @@ mutual
       let (_, ts) ← expect .rparen "')'" ts
       let (last, ts) ← expect .semi "';'" ts
       return (.print ⟨s.start, last.span.stop⟩ arg, ts)
+    | fuel + 1, _, ts@(⟨.lbracket, _, _⟩ :: _)
+    | fuel + 1, _, ts@(⟨.lparen, _, _⟩ :: _) => do
+      let start := peek ts
+      let grouped := start.kind == .lparen
+      let (target, ts) ← pattern (2 * fuel) (if grouped then ts.drop 1 else ts)
+      let (_, ts) ← expect .assign "'='" ts
+      let (rhs, ts) ← term (2 * fuel) 0 ts
+      let ts ← if grouped then do pure (← expect .rparen "')'" ts).2 else pure ts
+      let (last, ts) ← expect .semi "';'" ts
+      return (.unpack ⟨start.span.start, last.span.stop⟩ target rhs, ts)
     | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: _) => do
       let (call, ts) ← term (2 * fuel) 0 ts
       unless call matches .call .. | .assign .. do
@@ -210,12 +343,14 @@ private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
   let (_, ts) ← expect .lparen "'('" ts
   if (peek ts).kind == .rparen then
     throw ⟨.unsupported, (peek ts).span, "expected one parameter"⟩
-  let (param, ts) ← identifier ts
+  let (param, ts) ← pattern (2 * fuel) ts
+  unless (names param).Nodup do
+    throw ⟨.syntaxError, start, "duplicate parameter binding"⟩
   let (_, ts) ← expect .rparen "')'" ts
   let (_, ts) ← expect .lbrace "'{'" ts
   let (body, ts) ← blockBody fuel true ts []
   let (close, ts) ← expect .rbrace "'}'" ts
-  checkBindings body [param]
+  checkBindings body (names param)
   return (⟨⟨start.start, close.span.stop⟩, name, param, body⟩, ts)
 
 private def statements : Nat → List Token → List Decl → List Stmt → Except Diagnostic ScriptBody
@@ -248,7 +383,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
   | .ok p => return .arithmetic p
   | .error err =>
     if ts.any (fun t => match t.kind with
-      | .nullLit | .compound _ | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
+      | .lbracket | .nullLit | .compound _ | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
       | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
       | _ => false) then
       return .functions (← Functions.statements ts.length ts [] [])

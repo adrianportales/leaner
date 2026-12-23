@@ -174,8 +174,8 @@ private theorem returning_trace {x y : String} (distinct : x ≠ y)
   have valid : (returning x y e [.bigint a.first, .bigint a.second]).valid false = true := by
     change (decide ([x, y].Nodup) && true && true) = true
     simp [distinct]
-  let initial := Env.bind x true none (.bind y true none (.scope .empty))
-  let half := Env.bind x true (some (.bigint a.first)) (.bind y true none (.scope .empty))
+  let initial : Env := Env.bind x true none (.bind y true none (.scope .empty))
+  let half : Env := Env.bind x true (some (.bigint a.first)) (.bind y true none (.scope .empty))
   have first : initial.init x (.bigint a.first) = .ok half := by
     simp [initial, half, Env.init, Env.update]
   have second : half.init y (.bigint a.second) = .ok (frame x y a) := by

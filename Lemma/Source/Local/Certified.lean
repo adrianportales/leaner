@@ -79,7 +79,7 @@ private theorem finish (env : Env) (e : Expr) (r : Except Unit Int)
 private theorem compute_run (op : BigInt.Op) (x y : Int) :
     (start (bigintBody (.compute op) [.bigint x, .bigint y])).map (machine.run 9) =
       some ([bigIntEvent (BigInt.applyOp op x y)], .done) := by
-  let env := Env.bind "a" true (some (.bigint x))
+  let env : Env := Env.bind "a" true (some (.bigint x))
     (.bind "b" true (some (.bigint y)) (.scope .empty))
   change some (machine.run 3 (.exec env (.ret (term (.binary op .first .second)))
       (.scope .halt))) = _
@@ -98,7 +98,7 @@ private theorem le_eval (env : Env) (l r : Expr) (x y : Int)
 private theorem grant_run (x y : Int) :
     (start (bigintBody .grant [.bigint x, .bigint y])).map (machine.run 14) =
       some ([bigIntEvent (BigInt.Form.grant.tree.body.eval ⟨x, y⟩)], .done) := by
-  let env := Env.bind "available" true (some (.bigint x))
+  let env : Env := Env.bind "available" true (some (.bigint x))
     (.bind "requested" true (some (.bigint y)) (.scope .empty))
   let l := Expr.read "available"
   let r := Expr.read "requested"

@@ -17,7 +17,7 @@ operations: build
 runtime: build
 	lake env lean test/runtime/Parse.lean
 	lake env lean test/runtime/Eval.lean
-	node --test test/runtime/cli.mjs
+	node --test test/runtime/cli.mjs test/runtime/assignments.mjs
 
 proof: build
 	lake env lean test/runtime/Proofs.lean

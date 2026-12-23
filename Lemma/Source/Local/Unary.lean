@@ -388,7 +388,7 @@ theorem local_trace (param : String) (op : Op) (v : Value) (ys : List Local.Even
   have ran : Local.Observes (target param op [v]) [.returned (op.result v)] := by
     apply (observes_iff ..).mpr
     refine ⟨6, ?_⟩
-    let initial := Env.bind param true none (.scope .empty)
+    let initial : Env := Env.bind param true none (.scope .empty)
     let k := Kont.next (.ret (op.expr param)) (.scope .halt)
     have init : initial.init param v = .ok (frame param v) := by
       simp [initial, Env.init, Env.update, frame]

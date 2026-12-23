@@ -1,5 +1,4 @@
 import Lemma.Script.Strings
-
 import Lemma.Source.Operators
 
 namespace Lemma.Script
@@ -14,6 +13,7 @@ inductive Kind where
   | functionKw | returnKw | ifKw | elseKw | bang
   | lexical (writable : Bool)
   | assign | comma | nullLit
+  | lbracket | rbracket | colon | spread
   | compound (op : AssignOp)
   | boolean (b : Bool)
   | stringLiteral (units : List UInt16) (escaped : Bool)
@@ -92,6 +92,9 @@ private def punctuator (s : Span) (c : UInt8) (rest : List UInt8) : Except Diagn
     throw ⟨.unsupported, ⟨s.start, s.stop + 1⟩, "operator outside the script grammar"⟩
   match c.toNat with
   | 33 => return .bang
+  | 91 => return .lbracket
+  | 93 => return .rbracket
+  | 58 => return .colon
   | 123 => return .lbrace
   | 125 => return .rbrace
   | 40 => return .lparen
@@ -157,6 +160,8 @@ private def nextToken (fuel pos : Nat) (c : UInt8) (rest : List UInt8) (ch : Cha
     let id ← Characters.identifier (fuel + 1) pos (c :: rest) [] false
     let kind ← identifierKind ⟨pos, id.stop⟩ id.name id.escaped property
     return (kind, id.stop, id.rest)
+  if c == 46 && rest.take 2 == [46, 46] then
+    return (.spread, pos + 3, rest.drop 2)
   if let some (op, size) := compound (c :: rest) then
     return (.compound op, pos + size, rest.drop (size - 1))
   let kind ← punctuator ⟨pos, pos + 1⟩ c rest
