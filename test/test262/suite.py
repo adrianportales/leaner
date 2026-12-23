@@ -99,9 +99,10 @@ def run(row):
 def probe(rows):
     scripts = [r for r in rows if r["mode"] != "module"]
     requests = "".join(f"{r['mode']}\t{ROOT / r['path']}\n" for r in scripts)
-    result = subprocess.run([BINS / "test262-parse"], input=requests, text=True,
+    # Probe.lean removes exactly one LF. Text-mode pipes add a CR on Windows.
+    result = subprocess.run([BINS / "test262-parse"], input=requests.encode("utf-8"),
                             stdout=subprocess.PIPE, timeout=600, check=True)
-    for row, diagnostic in zip(scripts, result.stdout.splitlines(), strict=True):
+    for row, diagnostic in zip(scripts, result.stdout.decode("utf-8").splitlines(), strict=True):
         if diagnostic not in ("accepted", "syntax-error", "unsupported", "limit", "invalid-utf8"):
             raise ValueError(f"Unexpected parser response {diagnostic}")
         row["parser"] = diagnostic

@@ -19,9 +19,9 @@ make test262
 
 ![Recorded Test262 results](coverage.svg)
 
-Open `coverage/test262/index.html` locally. The offline report includes a
-progress chart, section totals, search by path, feature and blocker, and filters
-for exact feature tags, execution and parsing. Feature tags overlap. Each result links to the exact upstream file.
+Open `coverage/test262/index.html` locally. Select a feature from the graph
+in the feature filter, then narrow the results by exact Test262 tag, outcome,
+parser diagnostic or search text. Each result links to the exact upstream file.
 The same directory contains `coverage.svg`, `summary.json` and one record per
 variant in `variants.jsonl`. Download the **test262-coverage** artifact from CI
 to inspect another run.
@@ -34,7 +34,22 @@ the inventory includes every tracked JavaScript file under `test/` except
 unless the flags select one mode. Modules use a separate goal. Raw scripts
 run once with unchanged bytes in a fresh lemma process.
 
-| Outcome | Interpretation |
+The [graph and explorer](report.py) group variants by directory, feature
+tags, flags and execution mode. For example, Object includes the Object
+built-ins, object literals and tags such as `Object.is`. An async module
+appears in both Async and Modules. Each variant counts once per matching
+group and once overall. Other contains variants without a matching group.
+
+| Report outcome | Interpretation |
+|---|---|
+| Pass | Silent normal completion or a matching expected parse-time SyntaxError. |
+| Fail | Unexpected behavior or a runner error, including a timeout or crash. |
+| Unsupported | Missing runtime, host or harness support, or a resource limit. |
+
+The JSON files keep the original runner outcomes and reasons so that
+regression checks can distinguish execution from missing prerequisites.
+
+| Runner outcome | Interpretation |
 |---|---|
 | Passed | Silent normal completion or a matching expected parse-time SyntaxError. |
 | Unsupported | The executable rejected the syntax, output or budget. |

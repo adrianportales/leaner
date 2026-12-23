@@ -62,11 +62,11 @@ make test262
 
 Open `coverage/test262/index.html` to search the complete inventory, inspect
 individual outcomes and compare recorded revisions. CI publishes the same
-report as the **test262-coverage** artifact. The graph below shows the latest
-reviewed baseline. The pass percentage uses every required variant, including
-those blocked by missing host or harness support.
+report as the **test262-coverage** artifact. The graph groups variants by
+feature. A test can cover several features, but the overall pass rate counts
+each variant once. Unsupported includes missing host and harness support.
 
-![Test262 progress and current blockers](test/test262/coverage.svg)
+![Test262 pass, fail and unsupported counts by feature](test/test262/coverage.svg)
 
 `make test` also checks reduced operation fixtures, the isolated CLI, Lean
 examples and proof replay.

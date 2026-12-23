@@ -9,19 +9,21 @@ td:first-child,th:first-child{text-align:left;overflow-wrap:anywhere}section{ove
 input,select,button{font:inherit;color:inherit;padding:6px;background:white;border:1px solid #adc0d0;border-radius:6px}
 button:disabled{opacity:.45}button:enabled{cursor:pointer}input{flex:1;min-width:180px}
 select{max-width:100%}nav{display:flex;flex-wrap:wrap;gap:8px}#count{margin-right:auto}progress{accent-color:#00856f}
-.passed{color:#00705a}.failed,.error{color:#aa3020}.unsupported{color:#985909}
+.Pass{color:#00785d}.Fail{color:#b63b3b}.Unsupported{color:#506989}
 </style>
 <!--chart-->
 <h2>Progress on this Test262 revision</h2>
 <div id="trend"></div>
 <h2>Results by section</h2>
-<section><table><thead><tr><th>Section<th>Passed<th>Unsupported<th>Blocked<th>Failed<th>Error<th>Total</tr></thead><tbody id="groups"></tbody></table></section>
+<section><table><thead><tr><th>Section<th>Pass<th>Fail<th>Unsupported<th>Total</tr></thead><tbody id="groups"></tbody></table></section>
 <h2>Explore variants</h2>
-<p>Search by path, feature or blocker. Feature tags overlap, so their counts do not add up to the suite total. Click a path for the original upstream file.
+<p>Choose a feature from the graph or an exact Test262 tag. Click a path for the original upstream file.
+Unsupported includes missing host or harness support. Fail includes runner errors.
 Parser diagnostics describe the source alone. A syntax error passes only when the executed test expects it at parse time.</p>
 <nav>
 <input id="query" aria-label="Search" placeholder="e.g. hashbang, Temporal, shared harness">
-<select id="featureFilter" aria-label="Feature"><option value="">All features</option></select>
+<select id="groupFilter" aria-label="Feature"><option value="">All features</option></select>
+<select id="featureFilter" aria-label="Test262 tag"><option value="">All tags</option></select>
 <select id="statusFilter" aria-label="Outcome"><option value="">All outcomes</option></select>
 <select id="parseFilter" aria-label="Parser"><option value="">All parser results</option></select>
 </nav>
@@ -32,7 +34,7 @@ Parser diagnostics describe the source alone. A syntax error passes only when th
 // JSON.parse preserves the upstream "__proto__" feature as an ordinary key.
 const [summary, history, rows] = JSON.parse(document.getElementById('data').textContent);
 const el = id => document.getElementById(id);
-const states = ['passed','unsupported','blocked','failed','error'];
+const states = ['Pass','Fail','Unsupported'];
 function line(target, cells){
   const tr=el(target).insertRow();
   for(const value of cells) tr.insertCell().textContent=value;
@@ -41,9 +43,11 @@ function line(target, cells){
 for(const [name,group] of Object.entries(summary.sections)){
   line('groups',[name,...states.map(k=>group[k]||0),Object.values(group).reduce((a,b)=>a+b,0)]);
 }
-for(const [feature,group] of Object.entries(summary.features)){
-  const total=Object.values(group).reduce((a,b)=>a+b,0);
-  el('featureFilter').add(new Option(feature+' · '+(group.passed||0)+'/'+total+' passed',feature));
+for(const name of Object.keys(summary.groups).sort()){
+  el('groupFilter').add(new Option(name,name));
+}
+for(const [feature,[passed,total]] of Object.entries(summary.features)){
+  el('featureFilter').add(new Option(feature+' · '+passed+'/'+total+' passed',feature));
 }
 for(const state of states) el('statusFilter').add(new Option(state,state));
 for(const key of Object.keys(summary.parser)) el('parseFilter').add(new Option(key,key));
@@ -71,11 +75,12 @@ function draw(){
 }
 function filter(){
   const q=el('query').value.toLowerCase(), s=el('statusFilter').value, p=el('parseFilter').value;
-  const feature=el('featureFilter').value;
-  matches=rows.filter(r=>(!feature||r[5].includes(feature))&&(!s||s===r[2])&&(!p||p===r[4])&&(!q||r.join(' ').toLowerCase().includes(q)));
+  const group=el('groupFilter').value, feature=el('featureFilter').value;
+  matches=rows.filter(r=>(!group||r[6].includes(group))&&(!feature||r[5].includes(feature))&&
+    (!s||s===r[2])&&(!p||p===r[4])&&(!q||r.join(' ').toLowerCase().includes(q)));
   page=0; draw();
 }
-for(const id of ['query','featureFilter','statusFilter','parseFilter']) el(id).oninput=filter;
+for(const id of ['query','groupFilter','featureFilter','statusFilter','parseFilter']) el(id).oninput=filter;
 el('prev').onclick=()=>{page-=50;draw()};
 el('next').onclick=()=>{page+=50;draw()};
 draw();
