@@ -6,8 +6,8 @@ Both use the same [parser and evaluator](Lemma.lean).
 
 The runtime supports a small [subset of JavaScript](docs/runtime.md#accepted-language).
 You can use integer arithmetic with `+` and `*`, string concatenation, Boolean
-negation, and single-parameter functions with conditional returns. Variables declared with
-`let` or `const`, loops, and imports are still unsupported.
+negation, blocks, `if`/`else`, and calls to single-parameter functions.
+Variables declared with `let` or `const`, loops, and imports are still unsupported.
 
 ## Run a script
 
@@ -33,8 +33,18 @@ Try [flip.js](examples/runtime/flip.js) to see nested function calls.
 
 It prints `false` and then `true` on separate lines. For an early return,
 run [choose.js](examples/runtime/choose.js) with the same command. It prints
-`hello` for a nonempty string and `fallback` for zero. Once built, the native
-executable runs without Lean, Lake, or a separate JavaScript engine.
+`hello` for a nonempty string and `fallback` for zero.
+
+[announce.js](examples/runtime/announce.js) calls a function that logs a
+message and then reaches the end of its body. The outer `console.log`
+prints the return value, `undefined`, after the message.
+
+```sh
+.lake/build/bin/lemma run examples/runtime/announce.js
+```
+
+Once built, the native executable runs without Lean, Lake, or a separate
+JavaScript engine.
 
 ## Check the example proof
 

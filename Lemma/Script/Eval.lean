@@ -15,6 +15,7 @@ inductive Host where
   deriving Repr, DecidableEq
 
 inductive Event where
+  | undefined
   | log (value : JS.Number)
   | boolean (value : Bool)
   | string (units : List UInt16)

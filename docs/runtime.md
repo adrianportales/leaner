@@ -16,13 +16,13 @@ scripts without the build tools.
 ## Accepted language
 
 ```text
-Script     ::= Statement*
-Statement  ::= ";" | "{" "}" | "console" "." "log" "(" Sum ")" ";"
-             | "function" Name "(" Name ")" "{" Body "}"
-Body       ::= Arm | "if" "(" Sum ")" Arm Body
-             | "if" "(" Sum ")" Arm "else" Body
-Arm        ::= "return" Sum ";" | "{" Body "}"
-             | "if" "(" Sum ")" Arm "else" Arm
+Script     ::= (Declaration | Statement)*
+Declaration ::= "function" Name "(" Name ")" Block
+Block      ::= "{" Statement* "}"
+Statement  ::= ";" | Block | "console" "." "log" "(" Sum ")" ";"
+             | Name "(" Sum ")" ";"
+             | "if" "(" Sum ")" Statement ("else" Statement)?
+             | "return" Sum? ";"  (inside a function only)
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom
@@ -49,20 +49,29 @@ are unsupported. Semicolons are explicit.
 [flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
 Top-level functions are available throughout the script, with the last
 declaration of a name taking precedence. Each call binds one primitive
-argument in a fresh scope. Each path must return a value. Its expression
-must start on the same line as `return`. Only direct calls are
-supported. There are no closures, assignments or first-class function values.
+argument in a fresh scope. A call used as a statement runs for its side
+effects and discards its result. Only direct calls are supported.
+There are no nested declarations, closures, assignments or first-class function values.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
 
 [choose.js](../examples/runtime/choose.js) prints `hello` and then `fallback`.
 The [ECMA-262 IfStatement](https://tc39.es/ecma262/2025/#sec-if-statement)
-evaluates its condition once. Zero, NaN, false and the empty string select
+evaluates its condition once. Zero, NaN, false, undefined and the empty string select
 the false path. Both paths must parse, but only the chosen path executes.
 For example, `function f(x){ if (x) return 1; else return missing; }`
 returns 1 for `f(true)` and throws a reference error for `f(false)`.
-An early return can precede a fallback return in the same block.
-An `else` binds to the nearest unmatched `if`. Top-level conditionals and
-functions that can fall through without returning are unsupported.
+An `else` binds to the nearest unmatched `if`. Blocks and conditionals can
+appear both at the top level and inside functions.
+
+Statements in a [block](https://tc39.es/ecma262/2025/#sec-block) run in
+source order. A [return](https://tc39.es/ecma262/2025/#sec-return-statement)
+exits the current function, skipping the rest of its body even across nested
+blocks. A return expression must start on the same line as `return`.
+Both `return;` and reaching the end of the function yield `undefined`.
+That value can be printed, passed to another function or used in an
+expression. The global name `undefined` remains unsupported.
+[announce.js](../examples/runtime/announce.js) prints `empty`, `hello` and
+`undefined` on separate lines.
 
 [Strings](../Lemma/Script/Strings.lean) use single or double quotes.
 Escapes include `\n`, `\xHH`, `\uHHHH`, `\u{...}` and backslash line
@@ -81,7 +90,7 @@ show one-based line and byte column. CRLF counts as one line break.
 
 | Status | Observation |
 | ---: | --- |
-| 0 | One LF after each decimal, Boolean or string argument in source order. The empty script is silent. |
+| 0 | One LF after each decimal, Boolean, string or undefined value in execution order. The empty script is silent. |
 | 1 | Malformed input in the grammar, invalid UTF-8 at the scanned token or a modeled throw. |
 | 2 | Unsupported construct or output outside the safe integer range. |
 | 3 | Input, string or execution limit reached. |
@@ -98,7 +107,7 @@ Import `Lemma.Script.Run` to use `Lemma.Script.runFileBytes bytes host fuel`.
 It returns a diagnostic or a sequence of log events and a completion.
 For arithmetic scripts the [step function](../Lemma/Script/Eval.lean) resolves the console
 binding, evaluates the argument left to right and emits a Number event.
-The [extended machine](../Lemma/Script/Run.lean) also emits Boolean and string events.
+The [extended machine](../Lemma/Script/Run.lean) also emits Boolean, string and undefined events.
 The model provides two hosts. The executable uses `.console`. The
 `.missing` host throws a reference error on lookup. A depleted budget
 preserves the event prefix and reports `.exhausted`. The CLI supplies

@@ -54,10 +54,23 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('function f(x){if(x)return 1;else}', '', 1, /syntax error/);
   script('function f(x){if(x)if(!x)return 1;else return 2;return 3;}' +
     'console.log(f(true));console.log(f(false));', '2\n3\n');
-  script('function f(x){if(x)return 1;}', '', 2, /unsupported/);
+  script('function f(x){if(x)return 1;}console.log(f(false));console.log(f(true));',
+    'undefined\n1\n');
   script('function f(x){if(x)return\n1;else return 2;}', '', 2, /unsupported/);
-  script('function f(x){if(x)if(x)return 1;return 2;else return 3;}', '', 2, /unsupported/);
-  script('if(true) console.log(1);', '', 2, /unsupported/);
+  script('function f(x){if(x)if(x)return 1;return 2;else return 3;}', '', 1, /syntax error/);
+  script(readFileSync(join(root, 'examples/runtime/announce.js')), 'empty\nhello\nundefined\n');
+  script('if(true) if(false) console.log(1);else console.log(2);console.log(3);', '2\n3\n');
+  script('{console.log(1);{};console.log(2);}', '1\n2\n');
+  script('function empty(x){}console.log(!empty(1));console.log("result: "+empty(2));',
+    'true\nresult: undefined\n');
+  script('function g(x){console.log(x);return x+1;}function f(x){g(7);return g(x)+x;}' +
+    'console.log(f(2));', '7\n2\n5\n');
+  script('function f(x){if(x){return;missing(x);}return 5;}console.log(f(true));', 'undefined\n');
+  script('function f(x){if(x){console.log(x);}console.log(2);}f(1);f(0);', '1\n2\n2\n');
+  script('function f(x){if(x)return 1; console.log(2+);}console.log(f(true));', '', 1, /syntax error/);
+  script('if(false){return 1;}', '', 1, /return outside function/);
+  script('if(true){console.log(1);', '', 1, /syntax error/);
+  script('function f(x){function nested(y){}return 1;}', '', 2, /unsupported/);
   script('function f(x){\\u0069f(x)return 1;return 2;}', '', 1, /syntax error/);
   script(String.raw`function \u{10400}(π) { return !\u03C0; } c\u006Fnsole.lo\u0067(𐐀(false));`, 'true\n');
   script(String.raw`function f\u200D(a\u0031){return a1;}console.log(f\u{200d}(42));`, '42\n');

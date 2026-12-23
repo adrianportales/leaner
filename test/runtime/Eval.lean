@@ -40,6 +40,24 @@ example : file "function f(f){return f(missing);}console.log(f(false));" =
 example : file "function f(f){return missing(f(true));}console.log(f(false));" =
     some ⟨[], .threw .referenceError⟩ := by decide +kernel
 
+-- Statement lists resume after a call or block, but not after return.
+example : file "function f(x){}console.log(f(0));" =
+    some ⟨[.undefined], .normal⟩ := by decide +kernel
+example : file "function f(x){return;}console.log(f(1));" =
+    some ⟨[.undefined], .normal⟩ := by decide +kernel
+example : file "function g(x){}function f(x){g(false);return x;}console.log(f(true));" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+example : file "if(1);else missing(0);" =
+    some ⟨[], .normal⟩ := by decide +kernel
+example : file "function f(x){if(x){return;missing(x);}return 1;}console.log(!f(true));" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+example : file "function f(x){console.log(x);}f(true);console.log(false);" =
+    some ⟨[.boolean true, .boolean false], .normal⟩ := by decide +kernel
+example : file "function f(x){console.log(x);missing(x);}f(true);console.log(false);" =
+    some ⟨[.boolean true], .threw .referenceError⟩ := by decide +kernel
+example : file "function f(x){console.log(x);return x;}if(f(true))console.log(false);" =
+    some ⟨[.boolean true, .boolean false], .normal⟩ := by decide +kernel
+
 -- Both paths return, but only the selected path may read a missing name.
 example : file "function f(x){if(x)return x;else return missing;}console.log(f(true));" =
     some ⟨[.boolean true], .normal⟩ := by decide +kernel

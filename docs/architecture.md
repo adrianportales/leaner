@@ -107,7 +107,7 @@ the next argument.
 [parseFile](../Lemma/Script/Functions.lean) tokenizes once. It retains
 successful arithmetic parses and retries with the extended grammar when
 a new token requires it. The extended parser collects declarations before
-execution and keeps the logs in source order.
+execution and keeps the executable statements in source order.
 
 [Run.lean](../Lemma/Script/Run.lean) resolves the callee before evaluating
 the argument. The invoke frame binds the parameter in a fresh
@@ -115,12 +115,18 @@ the argument. The invoke frame binds the parameter in a fresh
 when the return expression finishes. Repeated calls can run the same body
 many times, so the arithmetic step bound does not extend to calls.
 
-For [conditional returns](../examples/runtime/choose.js), the parser turns
-each `if` into a branch with two return paths. The evaluator saves both
-paths while evaluating the condition. The `run_choose` theorem shows that
+For [conditional returns](../examples/runtime/choose.js), the evaluator
+saves two possible statement lists while evaluating the condition. Both
+include the statements following the `if`. The `run_choose` theorem shows that
 once the condition yields a value, one step selects the corresponding path
 and the remaining run is identical to evaluating just that path. The theorem
 assumes a parsed branch and the model's truthiness rules.
+
+Blocks prepend their statements to the current list. A `return` discards
+that list, leaving the caller's continuation intact. The `run_fallthrough`
+theorem checks that an empty function body with a pending caller resumes
+that caller with `undefined`. A standalone call discards the value, while a
+log statement emits it as an event. See [announce.js](../examples/runtime/announce.js).
 
 [Flip.lean](../Lemma/Script/Flip.lean) proves the two log events and normal
 completion for both Boolean inputs using the same byte entry point as the

@@ -14,29 +14,35 @@ inductive Term where
   | neg (span : Span) (inner : Term)
   | call (span : Span) (name : String) (arg : Term)
   | binary (span : Span) (op : Op) (left right : Term)
-  | branch (span : Span) (condition yes no : Term)
   deriving Repr
 
 def Term.span : Term → Span
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
-  | .call s .. | .binary s .. | .branch s .. => s
+  | .call s .. | .binary s .. => s
+
+inductive Stmt where
+  | empty (span : Span)
+  | block (span : Span) (body : List Stmt)
+  | branch (span : Span) (condition : Term) (yes : Stmt) (no : Option Stmt)
+  | ret (span : Span) (value : Option Term)
+  | print (span : Span) (arg : Term)
+  | discard (span : Span) (call : Term)
+  deriving Repr
+
+def Stmt.span : Stmt → Span
+  | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
 
 structure Decl where
   span : Span
   name : String
   param : String
-  body : Term
-  deriving Repr
-
-structure Print where
-  span : Span
-  arg : Term
+  body : List Stmt
   deriving Repr
 
 structure ScriptBody where
-  -- Last declaration wins. Logs remain in source order.
+  -- Last declaration wins. Executable statements remain in source order.
   decls : List Decl
-  logs : List Print
+  body : List Stmt
   deriving Repr
 
 private def identifier (ts : List Token) : Except Diagnostic (String × List Token) := do
@@ -84,37 +90,64 @@ mutual
       more fuel prec (.binary ⟨left.span.start, right.span.stop⟩ op left right) rest
 end
 
--- Lower a function body with a return on every path to a single term.
--- Only a statement list can supply a fallback after an if without an else.
--- A bare nested arm must not consume the following statement as its own.
-private def returning : Nat → Bool → List Token → Except Diagnostic (Term × List Token)
-  | 0, _, ts => .error (exhausted ts)
-  | fuel + 1, _, ⟨.returnKw, _, _⟩ :: ts => do
-    if (peek ts).lineBreakBefore || (peek ts).kind == .semi then
-      throw ⟨.unsupported, (peek ts).span, "return requires a same-line expression"⟩
-    let (value, ts) ← term (2 * fuel) 0 ts
-    let (_, ts) ← expect .semi "';'" ts
-    return (value, ts)
-  | fuel + 1, _, ⟨.lbrace, _, _⟩ :: ts => do
-    let (body, ts) ← returning fuel true ts
-    let (_, ts) ← expect .rbrace "'}'" ts
-    return (body, ts)
-  | fuel + 1, allowTail, ⟨.ifKw, start, _⟩ :: ts => do
-    let (_, ts) ← expect .lparen "'('" ts
-    let (condition, ts) ← term (2 * fuel) 0 ts
-    let (_, ts) ← expect .rparen "')'" ts
-    if (peek ts).kind matches .elseKw | .rbrace | .eof then
-      throw ⟨.syntaxError, (peek ts).span, "expected statement after condition"⟩
-    let (yes, ts) ← returning fuel false ts
-    let hasElse := (peek ts).kind == .elseKw
-    unless hasElse || allowTail do
-      throw ⟨.unsupported, (peek ts).span, "conditional arm must return on both paths"⟩
-    let ts := if hasElse then ts.drop 1 else ts
-    if hasElse && ((peek ts).kind matches .elseKw | .rbrace | .eof) then
-      throw ⟨.syntaxError, (peek ts).span, "expected statement after else"⟩
-    let (no, ts) ← returning fuel allowTail ts
-    return (.branch ⟨start.start, no.span.stop⟩ condition yes no, ts)
-  | _ + 1, _, ts => .error ⟨.unsupported, (peek ts).span, "expected a return on every path"⟩
+-- Parse both arms before execution. Recursing on the whole then statement
+-- makes an else bind to the nearest unmatched if.
+mutual
+  private def statement : Nat → Bool → List Token → Except Diagnostic (Stmt × List Token)
+    | 0, _, ts => .error (exhausted ts)
+    | _ + 1, _, ⟨.semi, s, _⟩ :: ts => .ok (.empty s, ts)
+    | fuel + 1, inFunction, ⟨.lbrace, s, _⟩ :: ts => do
+      let (body, ts) ← blockBody fuel inFunction ts []
+      let (close, ts) ← expect .rbrace "'}'" ts
+      return (.block ⟨s.start, close.span.stop⟩ body, ts)
+    | fuel + 1, inFunction, ⟨.ifKw, s, _⟩ :: ts => do
+      let (_, ts) ← expect .lparen "'('" ts
+      let (condition, ts) ← term (2 * fuel) 0 ts
+      let (_, ts) ← expect .rparen "')'" ts
+      let (yes, ts) ← statement fuel inFunction ts
+      if (peek ts).kind != .elseKw then
+        return (.branch ⟨s.start, yes.span.stop⟩ condition yes none, ts)
+      let (no, ts) ← statement fuel inFunction (ts.drop 1)
+      return (.branch ⟨s.start, no.span.stop⟩ condition yes (some no), ts)
+    | fuel + 1, inFunction, ⟨.returnKw, s, _⟩ :: ts => do
+      unless inFunction do throw ⟨.syntaxError, s, "return outside function"⟩
+      if (peek ts).kind == .semi then
+        return (.ret ⟨s.start, (peek ts).span.stop⟩ none, ts.drop 1)
+      if (peek ts).lineBreakBefore || (peek ts).kind == .rbrace then
+        throw ⟨.unsupported, (peek ts).span, "return requires a same-line expression or ';'"⟩
+      let (value, ts) ← term (2 * fuel) 0 ts
+      let (last, ts) ← expect .semi "';'" ts
+      return (.ret ⟨s.start, last.span.stop⟩ (some value), ts)
+    | fuel + 1, _, ⟨.console, s, _⟩ :: ts => do
+      let (_, ts) ← expect .dot "'.'" ts
+      let (_, ts) ← expect .log "log" ts
+      let (_, ts) ← expect .lparen "'('" ts
+      if (peek ts).kind == .rparen then
+        throw ⟨.unsupported, (peek ts).span, "console.log requires one argument"⟩
+      let (arg, ts) ← term (2 * fuel) 0 ts
+      let (_, ts) ← expect .rparen "')'" ts
+      let (last, ts) ← expect .semi "';'" ts
+      return (.print ⟨s.start, last.span.stop⟩ arg, ts)
+    | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: ⟨.lparen, _, _⟩ :: _) => do
+      let (call, ts) ← term (2 * fuel) 0 ts
+      unless call matches .call .. do
+        throw ⟨.unsupported, s, "expected a direct call statement"⟩
+      let (last, ts) ← expect .semi "';'" ts
+      return (.discard ⟨s.start, last.span.stop⟩ call, ts)
+    | _ + 1, _, ts =>
+      let t := peek ts
+      if t.kind matches .elseKw | .rparen | .rbrace | .eof then
+        .error ⟨.syntaxError, t.span, "expected statement"⟩
+      else .error ⟨.unsupported, t.span, "unsupported statement"⟩
+
+  private def blockBody : Nat → Bool → List Token → List Stmt →
+      Except Diagnostic (List Stmt × List Token)
+    | 0, _, ts, _ => .error (exhausted ts)
+    | fuel + 1, inFunction, ts, acc => do
+      if (peek ts).kind == .rbrace then return (acc.reverse, ts)
+      let (stmt, ts) ← statement fuel inFunction ts
+      blockBody fuel inFunction ts (stmt :: acc)
+end
 
 private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
     Except Diagnostic (Decl × List Token) := do
@@ -125,34 +158,19 @@ private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
   let (param, ts) ← identifier ts
   let (_, ts) ← expect .rparen "')'" ts
   let (_, ts) ← expect .lbrace "'{'" ts
-  let (body, ts) ← returning fuel true ts
+  let (body, ts) ← blockBody fuel true ts []
   let (close, ts) ← expect .rbrace "'}'" ts
   return (⟨⟨start.start, close.span.stop⟩, name, param, body⟩, ts)
 
-private def statements : Nat → List Token → List Decl → List Print → Except Diagnostic ScriptBody
+private def statements : Nat → List Token → List Decl → List Stmt → Except Diagnostic ScriptBody
   | 0, ts, _, _ => .error (exhausted ts)
-  | _ + 1, [⟨.eof, _, _⟩], ds, logs => .ok ⟨ds, logs.reverse⟩
-  | n + 1, ⟨.semi, _, _⟩ :: ts, ds, logs
-  | n + 1, ⟨.lbrace, _, _⟩ :: ⟨.rbrace, _, _⟩ :: ts, ds, logs => statements n ts ds logs
-  | n + 1, ⟨.functionKw, s, _⟩ :: ts, ds, logs => do
+  | _ + 1, [⟨.eof, _, _⟩], ds, acc => .ok ⟨ds, acc.reverse⟩
+  | n + 1, ⟨.functionKw, s, _⟩ :: ts, ds, acc => do
     let (d, ts) ← declaration n s ts
-    statements n ts (d :: ds) logs
-  | n + 1, ⟨.console, s, _⟩ :: ts, ds, logs => do
-    let (_, ts) ← expect .dot "'.'" ts
-    let (_, ts) ← expect .log "log" ts
-    let (_, ts) ← expect .lparen "'('" ts
-    if (peek ts).kind == .rparen then
-      throw ⟨.unsupported, (peek ts).span, "console.log requires one argument"⟩
-    let (arg, ts) ← term (2 * n) 0 ts
-    let (_, ts) ← expect .rparen "')'" ts
-    let (last, ts) ← expect .semi "';'" ts
-    statements n ts ds (⟨⟨s.start, last.span.stop⟩, arg⟩ :: logs)
-  | _ + 1, ⟨.returnKw, s, _⟩ :: _, _, _ =>
-    .error ⟨.syntaxError, s, "return outside function"⟩
-  | _ + 1, ⟨.rparen, s, _⟩ :: _, _, _
-  | _ + 1, ⟨.rbrace, s, _⟩ :: _, _, _ =>
-    .error ⟨.syntaxError, s, "unexpected closing delimiter"⟩
-  | _ + 1, ts, _, _ => .error ⟨.unsupported, (peek ts).span, "unsupported statement"⟩
+    statements n ts (d :: ds) acc
+  | n + 1, ts, ds, acc => do
+    let (stmt, ts) ← statement n false ts
+    statements n ts ds (stmt :: acc)
 
 end Lemma.Script.Functions
 
@@ -168,7 +186,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
   | .ok p => return .arithmetic p
   | .error err =>
     if ts.any (fun t => match t.kind with
-      | .ident _ | .boolean _ | .stringLiteral .. | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
+      | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
       | _ => false) then
       return .functions (← Functions.statements ts.length ts [] [])
     throw err
