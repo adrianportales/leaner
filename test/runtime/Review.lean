@@ -40,6 +40,7 @@ run_cmd do
       (``Functions.flip_twice, [``runFileBytes, ``parseFile, ``Functions.step, ``Lemma.Source.Env.read]),
       (``Functions.run_choose, [``Functions.step, ``Lemma.Source.Value.truthy, ``Lemma.Source.Machine.run]),
       (``Functions.run_fallthrough, [``Functions.step, ``Lemma.Source.Machine.run]),
+      (``Functions.step_temporal_dead_zone, [``Functions.step, ``Lemma.Source.Env.read_enter]),
       (``Executes.exact_trace, [``Lemma.Source.Machine.Executes.unique]),
       (``executes_iff, [``run_sound, ``Executes.replay, ``Lemma.Source.Machine.Executes.replay])] do
     let some (.thmInfo root) := env.checked.get.find? name

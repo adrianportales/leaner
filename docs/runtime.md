@@ -16,11 +16,15 @@ scripts without the build tools.
 ## Accepted language
 
 ```text
-Script     ::= (Declaration | Statement)*
+Script     ::= (Declaration | Lexical | Statement)*
 Declaration ::= "function" Name "(" Name ")" Block
-Block      ::= "{" Statement* "}"
+Block      ::= "{" (Lexical | Statement)* "}"
+Lexical    ::= "let" Binding ("," Binding)* ";"
+             | "const" Init ("," Init)* ";"
+Binding    ::= Name | Init
+Init       ::= Name "=" Sum
 Statement  ::= ";" | Block | "console" "." "log" "(" Sum ")" ";"
-             | Name "(" Sum ")" ";"
+             | Name "(" Sum ")" ";" | Name "=" Sum ";"
              | "if" "(" Sum ")" Statement ("else" Statement)?
              | "return" Sum? ";"  (inside a function only)
 Sum        ::= Product ("+" Product)*
@@ -51,8 +55,25 @@ Top-level functions are available throughout the script, with the last
 declaration of a name taking precedence. Each call binds one primitive
 argument in a fresh scope. A call used as a statement runs for its side
 effects and discards its result. Only direct calls are supported.
-There are no nested declarations, closures, assignments or first-class function values.
+Nested function declarations and first-class function values are unsupported.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
+
+[Lexical declarations](https://tc39.es/ecma262/2025/#sec-let-and-const-declarations)
+can appear in scripts, function bodies and blocks. Use braces around a
+declaration in an `if` arm. Every name in a scope is reserved on entry.
+Initializers run from left to right, so `let x = 1, y = x + 1;` works.
+Reading or writing a name before its declaration initializes it throws a
+`ReferenceError`, even when an outer binding has the same name.
+For example, `let x = 1; { let x = x; }` reads the uninitialized inner `x`.
+
+`let x;` initializes `x` to `undefined`. Each `const` requires an initializer.
+The parser rejects duplicate lexical names in the same scope before execution.
+An assignment statement evaluates its right side before updating the
+nearest binding. Reassigning a constant throws a `TypeError`.
+[bindings.js](../examples/runtime/bindings.js) shows a function updating
+`total` using the script's `price`, even though the calling block shadows `price`.
+Destructuring, compound assignment, assignment expressions and implicit
+globals are unsupported.
 
 [choose.js](../examples/runtime/choose.js) prints `hello` and then `fallback`.
 The [ECMA-262 IfStatement](https://tc39.es/ecma262/2025/#sec-if-statement)
@@ -69,7 +90,7 @@ exits the current function, skipping the rest of its body even across nested
 blocks. A return expression must start on the same line as `return`.
 Both `return;` and reaching the end of the function yield `undefined`.
 That value can be printed, passed to another function or used in an
-expression. The global name `undefined` remains unsupported.
+expression. The global name `undefined` also denotes this value unless shadowed.
 [announce.js](../examples/runtime/announce.js) prints `empty`, `hello` and
 `undefined` on separate lines.
 

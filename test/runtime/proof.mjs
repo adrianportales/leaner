@@ -58,6 +58,7 @@ test('generate and independently replay the exact hello.js claim', t => {
   assert.match(log, /Checked Lemma\.Script\.Functions\.flip_twice/);
   assert.match(log, /Checked Lemma\.Script\.Functions\.run_choose/);
   assert.match(log, /Checked Lemma\.Script\.Functions\.run_fallthrough/);
+  assert.match(log, /Checked Lemma\.Script\.Functions\.step_temporal_dead_zone/);
   t.diagnostic('Declaration SHA-256 ' + hash(generated));
   for (const line of log.trim().split(/\r?\n/)) t.diagnostic(line);
 

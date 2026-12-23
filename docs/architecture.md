@@ -6,7 +6,8 @@ Lean proofs describe what the evaluator does with specific bytes and a modeled
 host.
 
 **Current milestone** — R0 runs a bounded arithmetic script. R1 proves its
-behavior, including the execution budget for the accepted grammar. [R2](#first-r2-function) now covers direct calls, conditional returns and a Boolean function proof.
+behavior, including the execution budget for the accepted grammar. [R2](#first-r2-function)
+now covers direct calls, conditional returns and lexical bindings.
 
 ## Follow one script
 
@@ -122,11 +123,21 @@ once the condition yields a value, one step selects the corresponding path
 and the remaining run is identical to evaluating just that path. The theorem
 assumes a parsed branch and the model's truthiness rules.
 
-Blocks prepend their statements to the current list. A `return` discards
-that list, leaving the caller's continuation intact. The `run_fallthrough`
+Blocks enter a lexical environment and save the remaining statements.
+A normal block exit removes its bindings. A `return` skips the pending block
+exits, evaluates its result in the current scope and restores the caller's
+locals. The `run_fallthrough`
 theorem checks that an empty function body with a pending caller resumes
 that caller with `undefined`. A standalone call discards the value, while a
 log statement emits it as an event. See [announce.js](../examples/runtime/announce.js).
+
+The [binding example](../examples/runtime/bindings.js) uses separate local
+and script environments. Each call gets fresh locals and shares the current
+script bindings. On return, changes to those bindings remain visible.
+`Env.enter` reserves the names declared directly in a scope before any
+initializer runs. The `step_temporal_dead_zone` theorem uses `Env.read_enter`
+to show that reading one of those new locals immediately after entry throws a
+reference error, even when the name also identifies a global or a function.
 
 [Flip.lean](../Lemma/Script/Flip.lean) proves the two log events and normal
 completion for both Boolean inputs using the same byte entry point as the

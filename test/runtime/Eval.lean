@@ -40,6 +40,28 @@ example : file "function f(f){return f(missing);}console.log(f(false));" =
 example : file "function f(f){return missing(f(true));}console.log(f(false));" =
     some ⟨[], .threw .referenceError⟩ := by decide +kernel
 
+-- Lexical cells exist before their initializer. A shadow hides the outer
+-- binding throughout the block, including during evaluation of its own RHS.
+example : file "let x;console.log(x);x=true;console.log(x);" =
+    some ⟨[.undefined, .boolean true], .normal⟩ := by decide +kernel
+example : file "let x=true;{let x=x;}" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+example : file "const x=true;console.log(x);x=false;" =
+    some ⟨[.boolean true], .threw .typeError⟩ := by decide +kernel
+example : file "let x=true;{x=false;}console.log(x);" =
+    some ⟨[.boolean false], .normal⟩ := by decide +kernel
+example : file "let x=true;function f(y){return x;}{let x=false;console.log(f(1));}" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+example : file "function read(x){return y;}let y=read(1);" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+example : file "function f(x){x=true;let x;}" = none := by decide +kernel
+example : file "function f(x){let y=x;{let x=!y;return x;}}console.log(f(false));" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+example : file "const a=undefined;{let undefined=true;console.log(undefined);}console.log(a);" =
+    some ⟨[.boolean true, .undefined], .normal⟩ := by decide +kernel
+example : file "let x=false;function f(y){x=y;}f(true);console.log(x);" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+
 -- Statement lists resume after a call or block, but not after return.
 example : file "function f(x){}console.log(f(0));" =
     some ⟨[.undefined], .normal⟩ := by decide +kernel

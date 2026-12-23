@@ -15,6 +15,8 @@ def peek (ts : List Token) := ts.headD ⟨.eof, ⟨0, 0⟩, false⟩
 def expect (wanted : Kind) (desc : String) (ts : List Token) : Except Diagnostic (Token × List Token) := do
   let t := peek ts
   if t.kind = wanted then return (t, ts.drop 1)
+  if t.kind == .comma || t.kind == .assign then
+    throw ⟨.unsupported, t.span, "unexpected comma or assignment outside the supported grammar"⟩
   if wanted = .semi && (t.kind = .eof || t.kind = .rbrace || t.lineBreakBefore) then
     throw ⟨.unsupported, t.span, "explicit semicolon required"⟩
   if wanted = .log && (t.kind matches .ident _) then

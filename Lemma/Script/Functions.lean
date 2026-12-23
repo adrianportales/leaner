@@ -25,12 +25,15 @@ inductive Stmt where
   | block (span : Span) (body : List Stmt)
   | branch (span : Span) (condition : Term) (yes : Stmt) (no : Option Stmt)
   | ret (span : Span) (value : Option Term)
+  | declare (span : Span) (name : String) (writable : Bool) (init : Option Term)
+  | assign (span : Span) (name : String) (value : Term)
   | print (span : Span) (arg : Term)
   | discard (span : Span) (call : Term)
   deriving Repr
 
 def Stmt.span : Stmt → Span
   | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
+  | .declare s .. | .assign s .. => s
 
 structure Decl where
   span : Span
@@ -90,6 +93,42 @@ mutual
       more fuel prec (.binary ⟨left.span.start, right.span.stop⟩ op left right) rest
 end
 
+-- A binding list contributes one initialization step per name, in source
+-- order. The surrounding statement list accumulates these in reverse.
+private def bindings (writable : Bool) : Nat → List Token → List Stmt →
+    Except Diagnostic (List Stmt × List Token)
+  | 0, ts, _ => .error (exhausted ts)
+  | fuel + 1, ts, acc => do
+    let token := peek ts
+    if token.kind == .lbrace then
+      throw ⟨.unsupported, token.span, "destructuring declaration"⟩
+    let (name, ts) ← identifier ts
+    let (init, ts) ← if (peek ts).kind == .assign then do
+        let (rhs, ts) ← term (2 * fuel) 0 (ts.drop 1)
+        pure (some rhs, ts)
+      else do
+        unless writable do
+          throw ⟨.syntaxError, token.span, "const requires an initializer"⟩
+        pure (none, ts)
+    let span : Span := ⟨token.span.start, (init.map (·.span.stop)).getD token.span.stop⟩
+    let acc := Stmt.declare span name writable init :: acc
+    if (peek ts).kind == .comma then
+      bindings writable fuel (ts.drop 1) acc
+    else
+      let (_, ts) ← expect .semi "';'" ts
+      return (acc, ts)
+
+-- Check the entire scope, including declarations following a return or in
+-- a block that will never run. Nested blocks validate their own names.
+private def checkBindings (body : List Stmt) (reserved : List String) :
+    Except Diagnostic Unit := do
+  let mut names := reserved
+  for stmt in body do
+    if let .declare span name .. := stmt then
+      if names.contains name then
+        throw ⟨.syntaxError, span, "duplicate binding " ++ name⟩
+      names := name :: names
+
 -- Parse both arms before execution. Recursing on the whole then statement
 -- makes an else bind to the nearest unmatched if.
 mutual
@@ -99,7 +138,14 @@ mutual
     | fuel + 1, inFunction, ⟨.lbrace, s, _⟩ :: ts => do
       let (body, ts) ← blockBody fuel inFunction ts []
       let (close, ts) ← expect .rbrace "'}'" ts
+      checkBindings body []
       return (.block ⟨s.start, close.span.stop⟩ body, ts)
+    | _ + 1, _, ⟨.lexical _, s, _⟩ :: _ =>
+      .error ⟨.syntaxError, s, "lexical declaration requires a block here"⟩
+    | fuel + 1, _, ⟨.ident name, s, _⟩ :: ⟨.assign, _, _⟩ :: ts => do
+      let (rhs, ts) ← term (2 * fuel) 0 ts
+      let (last, ts) ← expect .semi "';'" ts
+      return (.assign ⟨s.start, last.span.stop⟩ name rhs, ts)
     | fuel + 1, inFunction, ⟨.ifKw, s, _⟩ :: ts => do
       let (_, ts) ← expect .lparen "'('" ts
       let (condition, ts) ← term (2 * fuel) 0 ts
@@ -143,6 +189,9 @@ mutual
   private def blockBody : Nat → Bool → List Token → List Stmt →
       Except Diagnostic (List Stmt × List Token)
     | 0, _, ts, _ => .error (exhausted ts)
+    | fuel + 1, inFunction, ⟨.lexical writable, _, _⟩ :: ts, acc => do
+      let (acc, ts) ← bindings writable fuel ts acc
+      blockBody fuel inFunction ts acc
     | fuel + 1, inFunction, ts, acc => do
       if (peek ts).kind == .rbrace then return (acc.reverse, ts)
       let (stmt, ts) ← statement fuel inFunction ts
@@ -152,6 +201,8 @@ end
 private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
     Except Diagnostic (Decl × List Token) := do
   let (name, ts) ← identifier ts
+  if name == "undefined" then
+    throw ⟨.unsupported, start, "restricted global function name"⟩
   let (_, ts) ← expect .lparen "'('" ts
   if (peek ts).kind == .rparen then
     throw ⟨.unsupported, (peek ts).span, "expected one parameter"⟩
@@ -160,11 +211,18 @@ private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
   let (_, ts) ← expect .lbrace "'{'" ts
   let (body, ts) ← blockBody fuel true ts []
   let (close, ts) ← expect .rbrace "'}'" ts
+  checkBindings body [param]
   return (⟨⟨start.start, close.span.stop⟩, name, param, body⟩, ts)
 
 private def statements : Nat → List Token → List Decl → List Stmt → Except Diagnostic ScriptBody
   | 0, ts, _, _ => .error (exhausted ts)
-  | _ + 1, [⟨.eof, _, _⟩], ds, acc => .ok ⟨ds, acc.reverse⟩
+  | _ + 1, [⟨.eof, _, _⟩], ds, acc => do
+    let body := acc.reverse
+    checkBindings body ("undefined" :: ds.map (·.name))
+    return ⟨ds, body⟩
+  | n + 1, ⟨.lexical writable, _, _⟩ :: ts, ds, acc => do
+    let (acc, ts) ← bindings writable n ts acc
+    statements n ts ds acc
   | n + 1, ⟨.functionKw, s, _⟩ :: ts, ds, acc => do
     let (d, ts) ← declaration n s ts
     statements n ts (d :: ds) acc
@@ -186,7 +244,8 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
   | .ok p => return .arithmetic p
   | .error err =>
     if ts.any (fun t => match t.kind with
-      | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
+      | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
+      | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
       | _ => false) then
       return .functions (← Functions.statements ts.length ts [] [])
     throw err
