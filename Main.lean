@@ -31,6 +31,7 @@ private def readSource (path : String) : IO (List UInt8) :=
     return bytes.data.toList
 
 private def render : Event → Option String
+  | .null => some "null\n"
   | .undefined => some "undefined\n"
   | .log n => if n.isSafeInteger then some (toString n.truncInt ++ "\n") else none
   | .string units => some (Strings.display units ++ "\n")

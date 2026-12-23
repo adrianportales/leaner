@@ -42,6 +42,12 @@ example : file "function f(f){return missing(f(true));}console.log(f(false));" =
 
 -- Lexical cells exist before their initializer. A shadow hides the outer
 -- binding throughout the block, including during evaluation of its own RHS.
+example : file "let x=1;console.log(x+=(x=2));" =
+    some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "const x=false;console.log(x&&=missing);" =
+    some ⟨[.boolean false], .normal⟩ := by decide +kernel
+example : file "function f(x){console.log(x);return x;}a+=f(1);let a;" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
 example : file "let x;console.log(x);x=true;console.log(x);" =
     some ⟨[.undefined, .boolean true], .normal⟩ := by decide +kernel
 example : file "let x=true;{let x=x;}" =

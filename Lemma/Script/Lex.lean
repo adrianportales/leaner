@@ -1,13 +1,20 @@
 import Lemma.Script.Strings
 
+import Lemma.Source.Operators
+
 namespace Lemma.Script
+
+inductive AssignOp where
+  | set | binary (op : Source.BinOp) | logicalAnd | logicalOr | nullish
+  deriving Repr, DecidableEq
 
 inductive Kind where
   | lbrace | rbrace | console | log | dot | lparen | rparen | plus | star | semi | eof
   | number (n : Nat)
   | functionKw | returnKw | ifKw | elseKw | bang
   | lexical (writable : Bool)
-  | assign | comma
+  | assign | comma | nullLit
+  | compound (op : AssignOp)
   | boolean (b : Bool)
   | stringLiteral (units : List UInt16) (escaped : Bool)
   | ident (name : String)
@@ -25,7 +32,7 @@ private def word (c : UInt8) : Bool :=
 
 private def identifierKind (s : Span) (name : String) (escaped property : Bool) :
     Except Diagnostic Kind := do
-  if escaped && !property && ["function", "return", "if", "else", "const", "true", "false"].contains name then
+  if escaped && !property && ["function", "return", "if", "else", "const", "null", "true", "false"].contains name then
     throw ⟨.syntaxError, s, "reserved word cannot contain escapes"⟩
   if property && name != "log" then return .ident name
   match name with
@@ -39,23 +46,48 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
     if escaped then throw ⟨.unsupported, s, "escaped contextual keyword"⟩
     return .lexical true
   | "const" => return .lexical false
+  | "null" => return .nullLit
   | "true" => return .boolean true
   | "false" => return .boolean false
   | _ =>
     if ["await", "break", "case", "catch", "class", "continue", "debugger",
         "default", "delete", "do", "enum", "export", "extends", "finally",
-        "for", "import", "in", "instanceof", "new", "null", "super",
+        "for", "import", "in", "instanceof", "new", "super",
         "switch", "this", "throw", "try", "typeof", "var", "void", "while", "with",
         "yield", "arguments", "eval", "NaN", "Infinity"].contains name then
       throw ⟨.unsupported, s, "unsupported keyword or binding"⟩
     return .ident name
+
+def Kind.assignment? : Kind → Option AssignOp
+  | .assign => some .set
+  | .compound op => some op
+  | _ => none
+
+-- Match the longest assignment first, leaving ** and ++ outside the grammar.
+private def compound : List UInt8 → Option (AssignOp × Nat)
+  | 62 :: 62 :: 62 :: 61 :: _ => some (.binary .ushr, 4)
+  | 62 :: 62 :: 61 :: _ => some (.binary .shr, 3)
+  | 60 :: 60 :: 61 :: _ => some (.binary .shl, 3)
+  | 42 :: 42 :: 61 :: _ => some (.binary .power, 3)
+  | 38 :: 38 :: 61 :: _ => some (.logicalAnd, 3)
+  | 124 :: 124 :: 61 :: _ => some (.logicalOr, 3)
+  | 63 :: 63 :: 61 :: _ => some (.nullish, 3)
+  | 43 :: 61 :: _ => some (.binary .add, 2)
+  | 45 :: 61 :: _ => some (.binary .sub, 2)
+  | 42 :: 61 :: _ => some (.binary .mul, 2)
+  | 47 :: 61 :: _ => some (.binary .div, 2)
+  | 37 :: 61 :: _ => some (.binary .rem, 2)
+  | 38 :: 61 :: _ => some (.binary .bitAnd, 2)
+  | 124 :: 61 :: _ => some (.binary .bitOr, 2)
+  | 94 :: 61 :: _ => some (.binary .bitXor, 2)
+  | _ => none
 
 private def punctuator (s : Span) (c : UInt8) (rest : List UInt8) : Except Diagnostic Kind := do
   if c == 46 && digit (rest.headD 0) then
     throw ⟨.unsupported, s, "fractional literal"⟩
   if (c == 42 || c == 43) && rest.head? == some c then
     throw ⟨.unsupported, ⟨s.start, s.stop + 1⟩, "operator outside the script grammar"⟩
-  if (rest.head? == some 61 && [33, 42, 43, 61].contains c) ||
+  if (rest.head? == some 61 && [33, 61].contains c) ||
       (c == 61 && rest.head? == some 62) then
     throw ⟨.unsupported, ⟨s.start, s.stop + 1⟩, "operator outside the script grammar"⟩
   match c.toNat with
@@ -125,6 +157,8 @@ private def nextToken (fuel pos : Nat) (c : UInt8) (rest : List UInt8) (ch : Cha
     let id ← Characters.identifier (fuel + 1) pos (c :: rest) [] false
     let kind ← identifierKind ⟨pos, id.stop⟩ id.name id.escaped property
     return (kind, id.stop, id.rest)
+  if let some (op, size) := compound (c :: rest) then
+    return (.compound op, pos + size, rest.drop (size - 1))
   let kind ← punctuator ⟨pos, pos + 1⟩ c rest
   return (kind, pos + 1, rest)
 

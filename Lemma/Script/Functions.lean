@@ -9,6 +9,8 @@ inductive Term where
   | number (span : Span) (n : Nat)
   | boolean (span : Span) (b : Bool)
   | string (span : Span) (units : List UInt16)
+  | nullLit (span : Span)
+  | assign (span : Span) (name : String) (op : AssignOp) (rhs : Term)
   | ref (span : Span) (name : String)
   | group (span : Span) (inner : Term)
   | neg (span : Span) (inner : Term)
@@ -18,7 +20,7 @@ inductive Term where
 
 def Term.span : Term → Span
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
-  | .call s .. | .binary s .. => s
+  | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
 
 inductive Stmt where
   | empty (span : Span)
@@ -26,14 +28,13 @@ inductive Stmt where
   | branch (span : Span) (condition : Term) (yes : Stmt) (no : Option Stmt)
   | ret (span : Span) (value : Option Term)
   | declare (span : Span) (name : String) (writable : Bool) (init : Option Term)
-  | assign (span : Span) (name : String) (value : Term)
   | print (span : Span) (arg : Term)
   | discard (span : Span) (call : Term)
   deriving Repr
 
 def Stmt.span : Stmt → Span
   | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
-  | .declare s .. | .assign s .. => s
+  | .declare s .. => s
 
 structure Decl where
   span : Span
@@ -63,6 +64,7 @@ mutual
       let (left, rest) ← match t.kind with
         | .number n => pure (Term.number t.span n, rest)
         | .stringLiteral units _ => pure (.string t.span units, rest)
+        | .nullLit => pure (.nullLit t.span, rest)
         | .boolean b => pure (.boolean t.span b, rest)
         | .bang => do
           let (arg, rest) ← term fuel 3 rest
@@ -87,6 +89,12 @@ mutual
   private def more : Nat → Nat → Term → List Token → Except Diagnostic (Term × List Token)
     | 0, _, _, ts => .error (exhausted ts)
     | fuel + 1, prec, left, ts => do
+      if prec == 0 then
+        if let some op := (peek ts).kind.assignment? then
+          let .ref _ name := left
+            | throw ⟨.syntaxError, left.span, "invalid assignment target"⟩
+          let (rhs, rest) ← term fuel 0 (ts.drop 1)
+          return (.assign ⟨left.span.start, rhs.span.stop⟩ name op rhs, rest)
       let some (op, level) := infixOp (peek ts).kind | return (left, ts)
       if level < prec then return (left, ts)
       let (right, rest) ← term fuel (level + 1) (ts.drop 1)
@@ -142,10 +150,6 @@ mutual
       return (.block ⟨s.start, close.span.stop⟩ body, ts)
     | _ + 1, _, ⟨.lexical _, s, _⟩ :: _ =>
       .error ⟨.syntaxError, s, "lexical declaration requires a block here"⟩
-    | fuel + 1, _, ⟨.ident name, s, _⟩ :: ⟨.assign, _, _⟩ :: ts => do
-      let (rhs, ts) ← term (2 * fuel) 0 ts
-      let (last, ts) ← expect .semi "';'" ts
-      return (.assign ⟨s.start, last.span.stop⟩ name rhs, ts)
     | fuel + 1, inFunction, ⟨.ifKw, s, _⟩ :: ts => do
       let (_, ts) ← expect .lparen "'('" ts
       let (condition, ts) ← term (2 * fuel) 0 ts
@@ -174,10 +178,10 @@ mutual
       let (_, ts) ← expect .rparen "')'" ts
       let (last, ts) ← expect .semi "';'" ts
       return (.print ⟨s.start, last.span.stop⟩ arg, ts)
-    | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: ⟨.lparen, _, _⟩ :: _) => do
+    | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: _) => do
       let (call, ts) ← term (2 * fuel) 0 ts
-      unless call matches .call .. do
-        throw ⟨.unsupported, s, "expected a direct call statement"⟩
+      unless call matches .call .. | .assign .. do
+        throw ⟨.unsupported, s, "expected a direct call or assignment"⟩
       let (last, ts) ← expect .semi "';'" ts
       return (.discard ⟨s.start, last.span.stop⟩ call, ts)
     | _ + 1, _, ts =>
@@ -244,7 +248,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
   | .ok p => return .arithmetic p
   | .error err =>
     if ts.any (fun t => match t.kind with
-      | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
+      | .nullLit | .compound _ | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
       | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
       | _ => false) then
       return .functions (← Functions.statements ts.length ts [] [])

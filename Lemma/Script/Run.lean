@@ -42,9 +42,10 @@ inductive Kont where
   | print (next : List Stmt)
   | discard (next : List Stmt)
   | store (name : String) (initializing : Bool) (next : List Stmt)
+  | write (name : String)
   | leave (next : List Stmt)
   | right (span : Span) (op : Op) (rhs : Term)
-  | apply (span : Span) (op : Op) (lhs : Value)
+  | apply (span : Span) (op : BinOp) (lhs : Value)
   | invoke (callee : Option Decl)
   | resume (caller : Env)
 
@@ -79,10 +80,6 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       match init with
       | none => some ([], .value .undefined env stack)
       | some e => some ([], .eval e env stack)
-    | .assign span name rhs =>
-      if bound name env.locals || bound name env.globals then
-        some ([], .eval rhs env (.store name false next :: k))
-      else some ([], .rejected ⟨.unsupported, span, "assignment requires a lexical binding"⟩)
     | .branch _ condition yes no =>
       let alternatives := Kont.choose (yes :: next) (no.toList ++ next)
       some ([], .eval condition env (alternatives :: k))
@@ -102,6 +99,29 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .number _ n => some ([], .value (.number (.ofNat n)) env k)
     | .string _ units => some ([], .value (.string units) env k)
     | .boolean _ b => some ([], .value (.bool b) env k)
+    | .nullLit _ => some ([], .value .null env k)
+    | .assign span name op rhs =>
+      let write := Kont.write name :: k
+      if !(bound name env.locals || bound name env.globals) then
+        if op != .set && name != "undefined" && !ds.any (·.name == name) then
+          some ([], .threw .referenceError)
+        else some ([], .rejected ⟨.unsupported, span, "assignment requires a lexical binding"⟩)
+      else if op == .set then some ([], .eval rhs env write)
+      else
+        -- Capture the left value before evaluating any RHS side effects.
+        match env.lookup name with
+        | some (.ok old) =>
+          match op with
+          | .binary fn => some ([], .eval rhs env (.apply span fn old :: write))
+          | _ =>
+            let skip := match op with
+              | .logicalAnd => !old.truthy
+              | .logicalOr => old.truthy
+              | .nullish => !old.nullish
+              | _ => false
+            if skip then some ([], .value old env k)
+            else some ([], .eval rhs env write)
+        | _ => some ([], .threw .referenceError)
     | .group _ arg => some ([], .eval arg env k)
     | .neg _ arg => some ([], .eval arg env (.neg :: k))
     | .binary span op l r => some ([], .eval l env (.right span op r :: k))
@@ -127,9 +147,14 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     match k with
     | .neg :: rest => some ([], .value (.bool (!v.truthy)) env rest)
     | .choose yes no :: rest => some ([], .ready (if v.truthy then yes else no) env rest)
-    | .right span op r :: rest => some ([], .eval r env (.apply span op v :: rest))
-    | .apply span op l :: rest =>
+    | .right span op r :: rest =>
       let fn : BinOp := match op with | .add => .add | .mul => .mul
+      some ([], .eval r env (.apply span fn v :: rest))
+    | .write name :: rest =>
+      match env.store name v false with
+      | .ok updated => some ([], .value v updated rest)
+      | .error err => some ([], .threw err)
+    | .apply span fn l :: rest =>
       match binary fn l v with
       | .error err => some ([], .threw err)
       | .ok (.string units) =>

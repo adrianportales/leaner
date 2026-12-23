@@ -60,6 +60,16 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('function f(x){if(x)if(x)return 1;return 2;else return 3;}', '', 1, /syntax error/);
   script(readFileSync(join(root, 'examples/runtime/announce.js')), 'empty\nhello\nundefined\n');
   script(readFileSync(join(root, 'examples/runtime/bindings.js')), '3\n14\n');
+  script('let x=2; x+=3;x*=4;x-=2;x/=3;x%=4;x**=3;console.log(x);' +
+    'x|=3;x&=7;x^=6;x<<=2;x>>=1;x>>>=1;console.log(x);', '8\n5\n');
+  script('let x=1,y=3;console.log(x+=y*=2);console.log(y);console.log(x);', '7\n6\n7\n');
+  script('let x=2;function f(y){x=20;return y;}x+=f(3);console.log(x);', '5\n');
+  script('let s="a";s+=2*3;console.log(s);let n=0;n-=1;n>>>=1;console.log(n);', 'a6\n2147483647\n');
+  script('const a=false,b=true,c=0;a&&=missing(1);b||=missing(1);c??=missing(1);' +
+    'let x;x??=2;x&&=3;let y="";y||="ok";console.log(x);console.log(y);', '3\nok\n');
+  script('const x=1;x+=1;', '', 1, /typeError/);
+  script('const x=1;x+=missing;', '', 1, /referenceError/);
+  script('x+=1;let x;', '', 1, /referenceError/);
   script('let x, y=2;console.log(x);x=y+1;const a=x,b=a*2;console.log(b);', 'undefined\n6\n');
   script('let x=1;{x=2;{const x=3;console.log(x);}console.log(x);}console.log(x);', '3\n2\n2\n');
   script('function f(x){let y=x;{const x=5;return x+y;}}console.log(f(2));', '7\n');
