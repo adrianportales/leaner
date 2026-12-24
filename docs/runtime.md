@@ -18,7 +18,14 @@ scripts without the build tools.
 ```text
 Script     ::= (Declaration | Lexical | Statement)*
 Declaration ::= "function" Name "(" Target? ")" Block
-             | "class" Name "extends" Name "{" "}"
+             | "class" Name ("extends" Name)? "{" Member* "}"
+Member     ::= ";" | "static" Block
+             | "static"? Key ("=" Expr)? ";"
+             | "static"? ("get" | "set")? Key "(" Parameters? ")" Block
+Parameters ::= Parameter ("," Parameter)* ","?
+Parameter  ::= Target ("=" Expr)?
+Arguments  ::= "(" (Expr ("," Expr)* ","?)? ")"
+Key        ::= Name | Decimal | StringLiteral
 Block      ::= "{" (Lexical | Statement)* "}"
 Lexical    ::= "let" Binding ("," Binding)* ";"
              | "const" Init ("," Init)* ";"
@@ -29,21 +36,23 @@ Statement  ::= ";" | Block | "console" "." "log" "(" Expr ")" ";"
              | Name "(" Expr? ")" ";" | Name AssignOp Expr ";"
              | Name ";" | StringLiteral ";" | "throw" Expr ";"
              | "try" Block (Catch Finally? | Finally)
-             | "new" Name ("(" Expr? ")")? ";" | "this" "." Name "=" Expr ";"
+             | "new" Name Arguments? ";" | "super" Arguments ";"
+             | Atom Access+ ";" | Atom Access+ AssignOp Expr ";"
              | ArrayPattern "=" Expr ";" | "(" Target "=" Expr ")" ";"
              | "if" "(" Expr ")" Statement ("else" Statement)?
              | "return" Expr? ";"  (inside a function only)
 Catch      ::= "catch" ("(" Target ")")? Block
 Finally    ::= "finally" Block
-Expr       ::= Name AssignOp Expr | Sum ("instanceof" Sum)*
+Expr       ::= (Name | Atom Access+) AssignOp Expr | Sum ("instanceof" Sum)*
 AssignOp   ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
              | "<<=" | ">>=" | ">>>=" | "&=" | "|=" | "^=" | "&&=" | "||=" | "??="
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom Access*
-Access     ::= "." Name | "[" (Decimal | StringLiteral) "]"
+Access     ::= ("." Name | "[" (Decimal | StringLiteral) "]") Arguments?
 Atom       ::= Decimal | StringLiteral | "(" Expr ")" | "true" | "false" | "null"
-             | Name | Name "(" Expr? ")" | "new" Name ("(" Expr? ")")? | ArrayLiteral | ObjectLiteral
+             | Name | Name "(" Expr? ")" | "new" Name Arguments? | ArrayLiteral | ObjectLiteral
+             | "this" | "super" Arguments | "super" "." Name Arguments?
 Name       ::= IdentifierStart IdentifierPart*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
@@ -65,11 +74,11 @@ are unsupported. Semicolons are explicit.
 [flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
 Top-level functions are available throughout the script, with the last
 declaration of a name taking precedence. Each call has a fresh scope.
-Functions accept zero or one parameter. A missing argument supplies
+Ordinary functions accept zero or one parameter. A missing argument supplies
 `undefined`. A call used as a statement runs for its side
 effects and discards its result. Only direct calls are supported.
 A binding can hold a reference to a top-level function or error constructor.
-Nested declarations, general function expressions and method calls are unsupported.
+Nested declarations and general function expressions remain unsupported.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
 
 ### Strict mode and errors
@@ -128,8 +137,49 @@ Calling a class without `new` throws a TypeError.
 
 A function invoked with `new` can assign fields using `this.key = expression;`.
 Returning an object replaces the receiver. Returning a primitive keeps it.
-The subset excludes general receiver access, prototype mutation, arbitrary
-class bodies and chains of user-defined subclasses.
+
+### Classes and inheritance
+
+[classes.js](../examples/runtime/classes.js) creates a counter with a step
+of two. The subclass forwards the starting value to its parent, calls
+the parent method with the same receiver, and reads a getter. It prints
+`5`, `10` and `1` on separate lines.
+
+Top-level named classes support a named base, a single constructor,
+public fields, methods, getters, setters and static blocks. Class code is
+strict. The outer class binding stays uninitialized until definition
+finishes. Static fields and blocks run in source order. Class methods and
+constructors accept multiple parameters, destructuring and defaults.
+Instance methods share field updates with aliases of the same object.
+
+```js
+class InvalidPort extends RangeError {
+  constructor(port) {
+    super("Invalid port " + port);
+    this.name = "InvalidPort";
+    this.port = port;
+  }
+}
+const error = new InvalidPort(0);
+console.log(error.message);
+console.log(error instanceof RangeError);
+```
+
+Base fields run before the base constructor's parameters and body.
+Derived fields run immediately after the parent constructor succeeds
+and binds `this`. The default derived constructor forwards all arguments.
+An explicit derived constructor that reads `this` before `super()`,
+initializes it twice or falls through without initializing it throws a
+`ReferenceError`. It may instead return an object. Returning any primitive
+other than `undefined` from a derived constructor throws a `TypeError`.
+`super.method()` starts lookup at the declaring class's parent, keeping
+the original receiver. A superclass call can propagate errors to a catch.
+
+The subset excludes private and computed members, class expressions,
+async and generator methods, spread arguments, rest parameters, detached
+method values, prototype mutation and writes through `super`. Field writes
+require a constructed receiver or a class. Plain object and array literals
+remain immutable. Explicit semicolons are required between fields.
 
 ### Lexical scope
 
@@ -148,7 +198,7 @@ Assignments associate to the right and yield the assigned value. For
 Logical assignments evaluate the right side and write only when the old
 value is truthy (`&&=`), falsy (`||=`) or nullish (`??=`). A skipped write
 leaves a constant untouched. An attempted write to a constant throws a
-`TypeError`. Assignments require an existing lexical binding or parameter.
+`TypeError`. Name assignments require an existing lexical binding or parameter.
 [bindings.js](../examples/runtime/bindings.js) shows a function updating
 `total` using the script's `price`, even though the calling block shadows `price`.
 
@@ -181,7 +231,7 @@ accept shorthand names or static keys followed by a colon and expression.
 Keys can be names, decimal integers or strings without surrogate units.
 The machine supports static reads of plain fields, indices and length.
 It excludes sparse and spread literals, computed keys, custom iterators,
-prototype lookup, property writes, implicit object conversion, aggregate
+general prototype lookup, writes to literal properties, implicit object conversion, aggregate
 console output and destructuring embedded in a larger expression.
 
 ### Control flow

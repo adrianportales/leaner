@@ -8,17 +8,18 @@ open Source
 inductive Constructor where
   | native (fault : Fault)
   | declared (name : String)
-  | derived (name : String) (base : Fault)
+  | classId (name : String) (base : Option Fault)
   | test262
   deriving DecidableEq
 
 def Constructor.name : Constructor → String
   | .native fault => fault.constructorName
-  | .declared name | .derived name _ => name
+  | .declared name | .classId name _ => name
   | .test262 => "Test262Error"
 
 def Constructor.nativeBase : Constructor → Option Fault
-  | .native fault | .derived _ fault => some fault
+  | .native fault => some fault
+  | .classId _ base => base
   | _ => none
 
 -- Immutable aggregate values for literal sources and rest bindings. Property

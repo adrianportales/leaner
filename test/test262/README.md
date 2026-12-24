@@ -89,7 +89,10 @@ Errors in includes cannot satisfy a negative test.
 `assert.throws` accepts a declared function by name, an anonymous
 zero-parameter function or a zero-parameter arrow. The runner invokes it
 with no arguments and checks the exact constructor, including declared
-functions, default error subclasses and the native `Test262Error` override.
+functions, classes with explicit or default constructors and the native
+`Test262Error` override. Class definitions, instance identity and field
+updates persist across includes in one variant. Each new variant starts
+with an empty class store.
 Built-ins include `Error`, `EvalError`, `RangeError`, `ReferenceError`,
 `SyntaxError`, `TypeError` and `URIError`. A custom function named
 `TypeError` has a different identity from the built-in. The script's own

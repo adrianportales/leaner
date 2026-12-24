@@ -78,6 +78,21 @@ example : file "function E(){return new RangeError();}throw new E();" =
     some ⟨[], .threw .rangeError⟩ := by decide +kernel
 example : file "try{throw 1;}catch([e,e]){}" = none := by decide +kernel
 
+-- Fields use the instance selected by the most-derived new expression.
+-- Derived fields are initialized only after a successful super call.
+example : file "class A{x=2;}class B extends A{y=this.x+1;}console.log(new B().y);" =
+    some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "class A{}class B extends A{constructor(){this.x=missing();}}new B();" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+example : file "class A{}class B extends A{constructor(){return null;}}new B();" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
+example : file "class E extends Error{constructor(x){super(x);}}console.log(new E(2).message);" =
+    some ⟨[.string [50]], .normal⟩ := by decide +kernel
+example : file "class A{f(){return this.x;}}class B extends A{x=3;f(){return super.f();}}console.log(new B().f());" =
+    some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "class A{constructor(){super();}}" = none := by decide +kernel
+example : file "class A{f(x,x){}}" = none := by decide +kernel
+
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =
     some ⟨[.boolean true], .exhausted⟩ := by decide +kernel

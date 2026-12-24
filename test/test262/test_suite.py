@@ -191,6 +191,71 @@ class SuiteTests(unittest.TestCase):
                 with self.subTest(source=source):
                     self.assertEqual(status, expected, reason)
 
+    def test_class_state_across_includes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
+            folder = Path(tmp) / "harness"
+            folder.mkdir()
+            (folder / "base.js").write_text("class A{n=1;add(x){this.n+=x;}}let first=new A();")
+            (folder / "use.js").write_text("first.add(4);class B extends A{constructor(){super();this.n+=1;}}")
+            (Path(tmp) / "after.js").write_text(
+                "assert.sameValue(first.n,5);assert.sameValue(new B().n,2);assert.notSameValue(first,new A());")
+            (Path(tmp) / "fresh.js").write_text("assert.sameValue(first.n,1);")
+            rows = [dict(path="after.js", mode="strict", includes=["base.js", "use.js"], negative=None),
+                    dict(path="fresh.js", mode="sloppy", includes=["base.js"], negative=None)]
+            self.assertEqual([s for s, _ in run_harness(rows)], ["passed", "passed"])
+
+    def test_classes_and_super(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
+            cases = [
+                ("class A{value=3;get x(){return this.value;}set x(n){this.value=n;}}"
+                 "class B extends A{get twice(){return super.x*2;}}let b=new B();"
+                 "assert.sameValue(b.x+=1,4);assert.sameValue(b.twice,8);"),
+                ("class A{static count=0;static{this.count+=1;}constructor(){A.count+=1;}}"
+                 "let a=new A();assert.sameValue(A.count,2);"),
+                ("class A{get x(){return 1;}setX(){this.x=3;}}assert.throws(TypeError,()=>new A().setX());"),
+                ("class A{constructor(x=4){this.x=x;}scale(y=2){this.x*=y;return this.x;}}"
+                 "assert.sameValue(new A().scale(),8);"),
+                ("class A{get x(){return 4;}}class B extends A{x=7;}"
+                 "assert.sameValue(new B().x,7);"),
+                ("class A{constructor(){this.x=1;}}class B extends A{constructor(){return super();}}"
+                 "let b=new B();assert.sameValue(b.constructor,B);assert.sameValue(b.x,1);"),
+                ("class A{constructor(x,y){this.x=x;this.y=y;}sum(){return this.x+this.y;}}"
+                 "class B extends A{constructor(x){super(x,2);this.z=3;}sum(){return super.sum()+this.z;}}"
+                 "let b=new B(4);assert.sameValue(b.sum(),9);assert(b instanceof A);assert(b instanceof B);"),
+                ("class A{constructor(x){this.x=x;}set(x){this.x=x;return this;}}"
+                 "class B extends A{}class C extends B{}let a=new C(1);let b=a.set(7);"
+                 "assert.sameValue(a,b);assert.sameValue(a.x,7);assert.sameValue(new C(1).x,1);"),
+                ("class A{static id(x){return x;}static n=4;}"
+                 "class B extends A{static plus(x){return super.id(x)+this.n;}}assert.sameValue(B.plus(3),7);"),
+                ("class E extends TypeError{constructor(m){super(m);this.name='Custom';}}"
+                 "let e=new E('bad');assert.sameValue(e.name,'Custom');assert.sameValue(e.message,'bad');"
+                 "assert(e instanceof TypeError);assert(e instanceof Error);assert.throws(E,()=>{throw e;});"),
+                ("class A{}class B extends A{constructor(){this.x=1;super();}}"
+                 "assert.throws(ReferenceError,()=>new B());"),
+                ("class A{}class B extends A{constructor(){}}assert.throws(ReferenceError,()=>new B());"),
+                ("let calls=0;class A{constructor(){calls+=1;}}class B extends A{constructor(){super();super();}}"
+                 "assert.throws(ReferenceError,()=>new B());assert.sameValue(calls,2);"),
+                ("class A{}class B extends A{constructor(){return 7;}}assert.throws(TypeError,()=>new B());"),
+                ("class A{}class B extends A{constructor(){return {x:5};}}assert.sameValue(new B().x,5);"),
+                ("class A{constructor(){throw new URIError();}}class B extends A{constructor(){super();}}"
+                 "assert.throws(URIError,()=>new B());"),
+                ("class A{a=2;constructor(){this.a=this.a+1;}}class B extends A{b=this.a+2;}"
+                 "assert.sameValue(new B().b,5);"),
+                ("class A{bad(){missing=1;}}assert.throws(ReferenceError,()=>new A().bad());"),
+                ("class A{}assert.throws(TypeError,()=>A());"),
+                ("class A{value(){return 1;}}class B extends A{value(){return 2;}}"
+                 "assert.sameValue(new B().value(),2);"),
+            ]
+            rows = []
+            for i, source in enumerate(cases):
+                path = f"class-{i}.js"
+                (Path(tmp) / path).write_text(source)
+                for mode in ("sloppy", "strict"):
+                    rows.append(dict(path=path, mode=mode, includes=[], negative=None))
+            for row, (status, reason) in zip(rows, run_harness(rows), strict=True):
+                with self.subTest(**row):
+                    self.assertEqual(status, "passed", reason)
+
     def test_wrong_phase_and_unsupported_are_never_passes(self):
         syntax = b"file.js:1:1: syntax error: misplaced hashbang"
         expected = dict(phase="parse", type="SyntaxError")

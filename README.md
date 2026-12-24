@@ -10,6 +10,8 @@ negation, block-scoped `let` and `const`, destructuring, compound assignment,
 `if`/`else`, strict directives, and functions with zero or one parameter.
 [Exception handling](docs/runtime.md#strict-mode-and-errors) includes
 `try`/`catch`/`finally`, rethrows and custom error constructors.
+[Classes](examples/runtime/classes.js) support constructors, `super()`,
+public fields, accessors, instance and static methods, and static blocks.
 Loops and imports are still unsupported.
 
 ## Run a script

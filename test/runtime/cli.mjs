@@ -45,6 +45,15 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('function f([x]){"use strict";return x;}', '', 1, /syntax error/);
   script('try{throw 7;}catch(e){console.log(e);}finally{console.log(8);}', '7\n8\n');
   script('function E(m){this.message=m;}try{throw new E("bad");}catch(e){console.log(e.message);}', 'bad\n');
+  script('class A{constructor(n){this.x=n;}getX(){return this.x;}}' +
+    'class B extends A{constructor(n){super(n+1);}getX(){return super.getX()+2;}}' +
+    'console.log(new B(4).getX());', '7\n');
+  script('class E extends Error{constructor(m){super(m);this.name="E";}}' +
+    'try{throw new E("bad");}catch(e){console.log(e.name+e.message);}', 'Ebad\n');
+  script('class A{constructor(){}constructor(){}}', '', 1, /syntax error/);
+  script('class A{constructor(){super();}}', '', 1, /syntax error/);
+  script('class A{}class B extends A{f(){super();}}', '', 1, /syntax error/);
+  script('super();', '', 1, /syntax error/);
   script('class E extends Error {}try{throw new E("x");}catch(e){console.log(e.message);console.log(e instanceof E);}', 'x\ntrue\n');
   script('function E(){}throw new E();', '', 1, /uncaught E/);
   script('try{throw TypeError("bad");}catch({name,message}){console.log(name+message);}', 'TypeErrorbad\n');
@@ -52,6 +61,7 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('try{}', '', 1, /syntax error/);
   script('try{throw\n1;}catch{}', '', 1, /syntax error/);
   script('throw new TypeError("broken");', '', 1, /typeError/);
+  script(readFileSync(join(root, 'examples/runtime/classes.js')), '5\n10\n1\n');
   script(readFileSync(join(root, 'examples/runtime/flip.js')), 'false\ntrue\n');
   script(readFileSync(join(root, 'examples/runtime/choose.js')), 'hello\nfallback\n');
   script('function f(x){if(x) return 1; else return 2;}console.log(f(""));console.log(f("0"));',

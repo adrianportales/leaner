@@ -11,7 +11,7 @@ inductive Kind where
   | lbrace | rbrace | console | log | dot | lparen | rparen | plus | star | semi | eof
   | number (n : Nat)
   | functionKw | returnKw | ifKw | elseKw | bang | arrow | withKw | throwKw | newKw
-  | classKw | extendsKw | tryKw | catchKw | finallyKw | thisKw | instanceOfKw
+  | classKw | extendsKw | superKw | tryKw | catchKw | finallyKw | thisKw | instanceOfKw
   | lexical (writable : Bool)
   | assign | comma | nullLit
   | lbracket | rbracket | colon | spread
@@ -36,7 +36,7 @@ private def word (c : UInt8) : Bool :=
 private def identifierKind (s : Span) (name : String) (escaped property : Bool) :
     Except Diagnostic Kind := do
   if escaped && !property && ["function", "return", "if", "else", "const", "null", "true", "false",
-      "class", "extends", "try", "catch", "finally", "this", "throw", "new", "instanceof"].contains name then
+      "class", "extends", "super", "try", "catch", "finally", "this", "throw", "new", "instanceof"].contains name then
     throw ⟨.syntaxError, s, "reserved word cannot contain escapes"⟩
   if property && name != "log" then return .ident name
   match name with
@@ -47,6 +47,7 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "if" => return .ifKw
   | "else" => return .elseKw
   | "with" => return .withKw
+  | "super" => return .superKw
   | "class" => return .classKw
   | "extends" => return .extendsKw
   | "try" => return .tryKw
@@ -66,7 +67,7 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | _ =>
     if ["await", "break", "case", "continue", "debugger",
         "default", "delete", "do", "enum", "export",
-        "for", "import", "in", "super",
+        "for", "import", "in",
         "switch", "typeof", "var", "void", "while",
         "NaN", "Infinity"].contains name then
       throw ⟨.unsupported, s, "unsupported keyword or binding"⟩

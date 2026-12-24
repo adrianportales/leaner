@@ -55,9 +55,9 @@ test('string indices and object rest read own properties', t => {
   assert.equal(execFileSync(bin, ['run', file], options), 'h\n7\ni\n');
 });
 
-test('unsupported methods and property writes are diagnosed before execution', t => {
+test('unsupported array methods and literal property writes report no output', t => {
   const file = fixture(t);
-  for (const source of ['let [...x]=[1];assert(Array.isArray(x));', 'let o={x:1};o.x+=1;']) {
+  for (const source of ['let [...x]=[1];x.join();', 'let o={x:1};o.x+=1;']) {
     writeFileSync(file, 'console.log(1);' + source);
     const result = spawnSync(bin, ['run', file], options);
     assert.ifError(result.error);
@@ -65,4 +65,14 @@ test('unsupported methods and property writes are diagnosed before execution', t
     assert.equal(result.stdout, '');
     assert.match(result.stderr, /unsupported/);
   }
+});
+
+test('a missing callee fails before its argument is evaluated', t => {
+  const file = fixture(t);
+  writeFileSync(file, 'let [...x]=[1];assert(Array.isArray(x));');
+  const result = spawnSync(bin, ['run', file], options);
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /referenceError/);
 });

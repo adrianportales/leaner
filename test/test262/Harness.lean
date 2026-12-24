@@ -13,6 +13,7 @@ namespace Test262
 structure Realm where
   globals : Bindings := .bind "Test262Error" false (some (.ctor .test262)) .empty
   nextId : Nat := 0
+  heap : ClassHeap := {}
   functions : List Decl := []
 
 -- A host call is reserved only in this embedding. A shadowing declaration,
@@ -110,7 +111,7 @@ private def matchesExpected (expected : Constructor) : Datum → Bool
 
 private def execute (ds : List Decl) : Nat → Control → Except String Realm
   | 0, _ => .error "limit"
-  | _ + 1, .ready [] env [] => .ok ⟨env.globals, env.nextId, ds⟩
+  | _ + 1, .ready [] env [] => .ok ⟨env.globals, env.nextId, env.heap, ds⟩
   | _ + 1, .abrupt (.raised (.constructed (.native fault) ..)) _ [] => .error fault.constructorName
   | _ + 1, .abrupt (.raised (.constructed .test262 _ [])) _ [] => .error "assertion"
   | _ + 1, .abrupt (.raised (.constructed .test262 ..)) _ [] => .error "Test262Error"
@@ -172,10 +173,10 @@ def runScript (realm : Realm) (bytes : List UInt8) : Except String Realm := do
   let body ← (parseBody (← hostTokens tokens)).mapError diagnostic
   let cells := declarations body.body
   let existing := fun name =>
-    ((Scope.mk .empty realm.globals false realm.nextId).lookup name).isSome || realm.functions.any (·.name == name)
+    ((Scope.mk .empty realm.globals false realm.nextId realm.heap).lookup name).isSome || realm.functions.any (·.name == name)
   if cells.any (existing ·.1) || body.decls.any (existing ·.name) then
     throw "unsupported"
-  let env : Scope := ⟨.empty, realm.globals.enter cells, body.strict, realm.nextId⟩
+  let env : Scope := ⟨.empty, realm.globals.enter cells, body.strict, realm.nextId, realm.heap⟩
   execute (body.decls ++ realm.functions) defaultFuel (.ready body.body env [])
 
 def runCase (readSource : Test262Sources.Reader) (mode test : String) (includes : List String) : IO String := do
