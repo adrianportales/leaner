@@ -153,11 +153,11 @@ def classify_harness(result, negative):
         return "unsupported", "resource limit" if reason == "limit" else "script or host"
     if reason == "internal":
         return "error", result
-    if reason == "assertion":
+    if reason in ("assertion", "uncaught"):
         return "failed", result
     if result == "normal":
         return ("failed", "expected exception") if negative else ("passed", "normal")
-    if reason in ("Error", "EvalError", "ReferenceError", "TypeError", "RangeError", "SyntaxError", "URIError"):
+    if reason in ("Test262Error", "Error", "EvalError", "ReferenceError", "TypeError", "RangeError", "SyntaxError", "URIError"):
         if not include and negative == {"phase": "runtime", "type": result}:
             return "passed", "runtime " + result
         return "failed", "unexpected " + result

@@ -11,7 +11,8 @@ open Lemma.Source
 namespace Test262
 
 structure Realm where
-  globals : Bindings := .empty
+  globals : Bindings := .bind "Test262Error" false (some (.ctor .test262)) .empty
+  nextId : Nat := 0
   functions : List Decl := []
 
 -- A host call is reserved only in this embedding. A shadowing declaration,
@@ -21,7 +22,7 @@ private def reserve (token : Token) : Except String Token := do
   | .ident name =>
     if name == "assert" || name == "$DONOTEVALUATE" then
       return { token with kind := .hostFn name }
-    if ["$262", "Test262Error", "compareArray", "formatIdentityFreeValue",
+    if ["$262", "compareArray", "formatIdentityFreeValue",
         "formatSimpleValue", "isNegativeZero", "isPrimitive", "print"].contains name then
       throw "unsupported"
   | .console => throw "unsupported"
@@ -40,11 +41,14 @@ private def hostTokens (tokens : List Token) : Except String (List Token) := do
   return rev.reverse
 
 -- Value equality identifies NaNs and distinguishes the signs of zero.
--- Aggregate identity is unavailable, including for nested array elements.
+-- Constructor bindings are unique per realm. Instance IDs span includes.
 private def same (a b : Datum) : Except String Bool :=
   match a, b with
   | .primitive x, .primitive y => .ok (decide (x = y))
-  | .primitive _, _ | _, .primitive _ => .ok false
+  | .ctor x, .ctor y => .ok (x == y)
+  | .constructed _ x _, .constructed _ y _ => .ok (x == y)
+  | .primitive _, _ | _, .primitive _ | .ctor _, _ | _, .ctor _
+  | .constructed .., _ | _, .constructed .. => .ok false
   | _, _ => .error "unsupported"
 
 private def compareItems : List Datum → List Datum → Except String Bool
@@ -86,63 +90,71 @@ private def standardGlobal (name : String) : Bool :=
 private def missing (e : Term) (env : Scope) (ds : List Decl) (k : List Kont) : Bool :=
   match e with
   | .ref _ name | .call _ name _ | .assign _ name .. =>
-    (env.lookup name).isNone && !ds.any (·.name == name) &&
-      (standardGlobal name || !k.any (· matches .hostGuard ..))
+    (env.lookup name).isNone && (resolveCtor env ds name).isNone &&
+      (standardGlobal name || !k.any (· matches .hostGuard .. | .handler ..))
   | _ => false
 
-private def depth : Bindings → Nat
-  | .empty => 0
-  | .scope outer => depth outer + 1
-  | .bind _ _ _ outer | .vector _ _ outer => depth outer
+-- Like upstream assert.js, a failed check throws a catchable Test262Error.
+-- Empty fields mark a generated assertion whose diagnostic text is not
+-- modeled. Only explicit construction supplies a message field and can
+-- satisfy a runtime negative at the outer boundary.
+private def assertion (env : Scope) (k : List Kont) : Control :=
+  .abrupt (.raised (.constructed .test262 env.nextId [])) { env with nextId := env.nextId + 1 } k
 
--- Unwind suspended calls, then drop only the callback's local scopes.
--- Earlier writes to captured bindings and globals survive the exception.
-private def unwind (fault : Fault) (env : Scope) : List Kont → Except String Control
-  | [] => .ok (.threw fault)
-  | .resume caller strict :: rest => unwind fault { env with locals := caller, strict } rest
-  | .hostGuard expected base strict next :: rest => do
-    unless fault == expected do throw "assertion"
-    let locals := Nat.repeat Env.leave (depth env.locals - base) env.locals
-    return .ready next { env with locals, strict } rest
-  | _ :: rest => unwind fault env rest
-
-private def handleThrow (state : Control) (fault : Fault) : Except String Control :=
-  match state with
-  | .ready _ env k | .eval _ env k | .value _ env k => unwind fault env k
-  | _ => .error "internal"
+private def matchesExpected (expected : Constructor) : Datum → Bool
+  | .constructed id .. => id == expected
+  | .object fields => fields.find? (·.1 == "constructor") |>.any fun
+    | (_, .ctor id) => id == expected
+    | _ => false
+  | _ => false
 
 private def execute (ds : List Decl) : Nat → Control → Except String Realm
   | 0, _ => .error "limit"
-  | _ + 1, .ready [] env [] => .ok ⟨env.globals, ds⟩
-  | _ + 1, .threw fault => .error fault.constructorName
+  | _ + 1, .ready [] env [] => .ok ⟨env.globals, env.nextId, ds⟩
+  | _ + 1, .abrupt (.raised (.constructed (.native fault) ..)) _ [] => .error fault.constructorName
+  | _ + 1, .abrupt (.raised (.constructed .test262 _ [])) _ [] => .error "assertion"
+  | _ + 1, .abrupt (.raised (.constructed .test262 ..)) _ [] => .error "Test262Error"
+  | _ + 1, .abrupt (.raised _) _ [] => .error "uncaught"
   | _ + 1, .rejected d => .error (diagnostic d)
-  | _ + 1, .ready [] _ (.hostGuard .. :: _)
-  | _ + 1, .value _ _ (.hostGuard .. :: _) => .error "assertion"
-  | fuel + 1, .ready (.hostTry span ctor callback body ownStrict message :: next) env k => do
-    let some expected := errorConstructor ctor | throw "unsupported"
-    if (env.lookup ctor).isSome || ds.any (·.name == ctor) then throw "unsupported"
+  | fuel + 1, .ready [] env (.hostGuard _ strict _ :: rest)
+  | fuel + 1, .value _ env (.hostGuard _ strict _ :: rest)
+  | fuel + 1, .abrupt (.returned _) env (.hostGuard _ strict _ :: rest) =>
+    execute ds fuel (assertion { env with strict } rest)
+  | fuel + 1, .abrupt (.raised v) env (.hostGuard expected strict next :: rest) =>
+    if matchesExpected expected v then execute ds fuel (.ready next { env with strict } rest)
+    else execute ds fuel (assertion { env with strict } rest)
+  | fuel + 1, .ready (.hostTry _ ctor callback body ownStrict message :: next) env k => do
+    if let some (.error err) := env.lookup ctor then
+      return ← execute ds fuel (raiseFault env k err)
+    let some expected := resolveCtor env ds ctor | throw "unsupported"
+    let mut target := Callback.anonymous body ownStrict
     if let some name := callback then
-      -- Resolve the callback before evaluating the message. A lexical cell
-      -- cannot contain a function in the supported value model.
       match env.lookup name with
-      | some (.error fault) => return ← execute ds fuel (← unwind fault env k)
-      | none => unless ds.any (·.name == name) do throw "unsupported"
-      | some (.ok _) => pure ()
-    if let some expr := message then
-      -- Argument evaluation is outside the protected invocation.
-      let run := Stmt.hostTry span ctor callback body ownStrict none
-      return ← execute ds fuel (.eval expr env (.discard (run :: next) :: k))
-    let guardFrame := Kont.hostGuard expected (depth env.locals) env.strict next :: k
-    if let some name := callback then
-      if (env.lookup name).isSome then throw "assertion"
-      let some d := ds.find? (·.name == name) | throw "unsupported"
-      execute ds fuel (.value (.primitive .undefined) env (.invoke (some d) :: guardFrame))
-    else
+      | some (.error fault) => return ← execute ds fuel (raiseFault env k fault)
+      | some (.ok (.ctor _)) | none =>
+        let some (.declared fn) := resolveCtor env ds name | throw "unsupported"
+        let some d := ds.find? (·.name == fn) | throw "unsupported"
+        target := .named d
+      | some (.ok _) => target := .nonCallable
+    -- Evaluate the message outside the guard with the first two arguments
+    -- already resolved, even if the message reassigns a constructor alias.
+    let stack := Kont.hostStart expected target next :: k
+    match message with
+    | some expr => execute ds fuel (.eval expr env stack)
+    | none => execute ds fuel (.value (.primitive .undefined) env stack)
+  | fuel + 1, .value _ env (.hostStart expected target next :: k) =>
+    let guardFrame := Kont.hostGuard expected env.strict next :: k
+    match target with
+    | .nonCallable => execute ds fuel (assertion env k)
+    | .named d => execute ds fuel (.value (.primitive .undefined) env (.invoke (some d) :: guardFrame))
+    | .anonymous body ownStrict =>
       let locals := env.locals.enter (declarations body)
       let inner := { env with locals, strict := env.strict || ownStrict }
-      execute ds fuel (.ready body inner guardFrame)
+      execute ds fuel (.ready body inner (.leave [] :: guardFrame))
   | fuel + 1, .hostCall name args next env k => do
-    unless ← check name args do throw "assertion"
+    unless ← check name args do
+      if name == "$DONOTEVALUATE" then throw "assertion"
+      return ← execute ds fuel (assertion env k)
     execute ds fuel (.ready next env k)
   | fuel + 1, state => do
     if let .ready (.hostCall _ name _ :: _) _ _ := state then
@@ -153,19 +165,17 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
     if let .value _ env (.unpack (.bind _ name :: _) false _ :: _) := state then
       if (env.lookup name).isNone && standardGlobal name then throw "unsupported"
     let some ([], next) := Functions.step .missing ds state | throw "internal"
-    if let .threw fault := next then
-      execute ds fuel (← handleThrow state fault)
-    else execute ds fuel next
+    execute ds fuel next
 
 def runScript (realm : Realm) (bytes : List UInt8) : Except String Realm := do
   let tokens ← (tokenize bytes).mapError diagnostic
   let body ← (parseBody (← hostTokens tokens)).mapError diagnostic
   let cells := declarations body.body
   let existing := fun name =>
-    ((Scope.mk .empty realm.globals false).lookup name).isSome || realm.functions.any (·.name == name)
+    ((Scope.mk .empty realm.globals false realm.nextId).lookup name).isSome || realm.functions.any (·.name == name)
   if cells.any (existing ·.1) || body.decls.any (existing ·.name) then
     throw "unsupported"
-  let env : Scope := ⟨.empty, realm.globals.enter cells, body.strict⟩
+  let env : Scope := ⟨.empty, realm.globals.enter cells, body.strict, realm.nextId⟩
   execute (body.decls ++ realm.functions) defaultFuel (.ready body.body env [])
 
 def runCase (readSource : Test262Sources.Reader) (mode test : String) (includes : List String) : IO String := do

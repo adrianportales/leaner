@@ -3,12 +3,32 @@ import Lemma.Source.Env
 namespace Lemma.Script.Functions
 open Source
 
+-- Each top-level declaration has a unique binding in the shared realm.
+-- Keep its identity distinct from a native constructor with the same name.
+inductive Constructor where
+  | native (fault : Fault)
+  | declared (name : String)
+  | derived (name : String) (base : Fault)
+  | test262
+  deriving DecidableEq
+
+def Constructor.name : Constructor → String
+  | .native fault => fault.constructorName
+  | .declared name | .derived name _ => name
+  | .test262 => "Test262Error"
+
+def Constructor.nativeBase : Constructor → Option Fault
+  | .native fault | .derived _ fault => some fault
+  | _ => none
+
 -- Immutable aggregate values for literal sources and rest bindings. Property
 -- mutation, prototypes and implicit object-to-primitive conversion need a heap.
 inductive Datum where
   | primitive (value : Value)
   | array (items : List Datum)
   | object (fields : List (String × Datum))
+  | ctor (identity : Constructor)
+  | constructed (identity : Constructor) (serial : Nat) (fields : List (String × Datum))
 
 abbrev Bindings := Env Datum
 
@@ -45,6 +65,17 @@ private def index? (key : String) : Option Nat := do
 -- Return none when a lookup would need a prototype supplied by the host.
 def property (v : Datum) (key : String) : Option Datum := do
   match v with
+  | .ctor identity =>
+    if key == "name" then return .primitive (.string (identity.name.toList.map (·.toNat.toUInt16)))
+    failure
+  | .constructed identity _ fields =>
+    if key == "constructor" then return .ctor identity
+    if let some (_, value) := fields.find? (·.1 == key) then return value
+    if identity == .test262 && key == "message" then failure
+    if let some fault := identity.nativeBase then
+      if key == "name" then return .primitive (.string (fault.constructorName.toList.map (·.toNat.toUInt16)))
+      -- Implementation-dependent messages and stacks are not modeled.
+      if key == "message" || key == "stack" then failure
   | .object fields =>
     if let some (_, value) := fields.find? (·.1 == key) then return value
   | .array xs =>
@@ -66,7 +97,7 @@ def property (v : Datum) (key : String) : Option Datum := do
 
 def excluding (v : Datum) (keys : List String) : Datum :=
   let fields : List (String × Datum) := match v with
-    | .object fields => fields
+    | .object fields | .constructed (.declared _) _ fields | .constructed .test262 _ fields => fields
     | .array xs => xs.zipIdx.map fun (x, i) => (toString i, x)
     | .primitive (.string units) =>
       units.zipIdx.map fun (u, i) => (toString i, .primitive (.string [u]))

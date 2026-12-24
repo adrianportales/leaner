@@ -143,6 +143,54 @@ class SuiteTests(unittest.TestCase):
                     self.assertEqual(status, expected, reason)
             self.assertEqual(results[-1], ("failed", "assertion"))
 
+    def test_exception_handlers_and_constructor_identity(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
+            cases = [
+                ("class E extends TypeError {}let x=new E('failed');assert.sameValue(x.message,'failed');"
+                 "assert.sameValue(x.name,'TypeError');assert(x instanceof E);assert(x instanceof TypeError);"
+                 "assert(x instanceof Error);assert.throws(E,()=>{throw x;});", "passed"),
+                ("class E extends Error {}assert.throws(Error,()=>{throw new E();});", "failed"),
+                ("class E extends Error {}assert.throws(TypeError,()=>E());", "passed"),
+                ("assert.throws(ReferenceError,()=>new E());class E extends Error {}", "passed"),
+                ("function E(){}assert.throws(E,()=>{throw new E();});", "passed"),
+                ("function E(){}function F(){}assert.throws(E,()=>{throw new F();});", "failed"),
+                ("function TypeError(){}assert.throws(TypeError,()=>null.x);", "failed"),
+                ("function E(){}assert.throws(E,()=>{throw 'E';});", "failed"),
+                ("function E(){throw new URIError();}assert.throws(URIError,()=>new E());", "passed"),
+                ("function E(m){this.message=m;}let x=new E(7);try{throw x;}catch(e){"
+                 "assert.sameValue(e,x);assert.notSameValue(e,new E(7));assert.sameValue(e.constructor,E);"
+                 "assert.sameValue(e.message,7);assert(e instanceof E);}", "passed"),
+                ("assert.throws(TypeError,()=>{try{throw new TypeError();}catch{}});", "failed"),
+                ("assert.throws(RangeError,()=>{try{throw new TypeError();}finally{throw new RangeError();}});", "passed"),
+                ("assert.throws(TypeError,()=>{try{null.x;}catch(e){throw e;}});", "passed"),
+                ("let x=0;try{missing;}catch(e){x+=1;assert.sameValue(e.constructor,ReferenceError);}"
+                 "finally{x+=1;}assert.sameValue(x,2);", "passed"),
+                ("function f(x){try{try{throw null;}catch({y}){}}catch(e){return x;}}"
+                 "assert.sameValue(f(3),3);", "passed"),
+                ("function E(){}function F(){}let C=E;assert.throws(C,()=>{throw new E();},C=F);", "passed"),
+                ("function E(){}let C=E;assert.throws(C,()=>{throw new C();});", "passed"),
+                ("try{assert(false);}catch(e){assert(e instanceof Test262Error);}", "passed"),
+                ("assert.throws(Test262Error,()=>{assert.compareArray([],[1]);});", "passed"),
+                ("assert.throws(Test262Error,()=>{assert.throws(TypeError,()=>{});});", "passed"),
+                ("try{assert(false);}catch(e){throw e;}", "failed"),
+                ("let f=null;let x=0;try{assert.throws(TypeError,f,x=1);}catch(e){"
+                 "assert.sameValue(e.constructor,Test262Error);}assert.sameValue(x,1);", "passed"),
+                ("try{Object();}catch{}", "unsupported"),
+                ("assert.throws(Test262Error,()=>{throw new Test262Error('test');});", "passed"),
+            ]
+            rows = []
+            for i, (source, _) in enumerate(cases):
+                path = f"catch-{i}.js"
+                (Path(tmp) / path).write_text(source)
+                rows.append(dict(path=path, mode="strict", includes=[], negative=None))
+            negative = dict(phase="runtime", type="Test262Error")
+            self.assertEqual(classify_harness("Test262Error", negative)[0], "passed")
+            self.assertEqual(classify_harness("assertion", negative)[0], "failed")
+            self.assertEqual(classify_harness("include Test262Error", negative)[0], "failed")
+            for (source, expected), (status, reason) in zip(cases, run_harness(rows), strict=True):
+                with self.subTest(source=source):
+                    self.assertEqual(status, expected, reason)
+
     def test_wrong_phase_and_unsupported_are_never_passes(self):
         syntax = b"file.js:1:1: syntax error: misplaced hashbang"
         expected = dict(phase="parse", type="SyntaxError")

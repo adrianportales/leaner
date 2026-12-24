@@ -8,6 +8,8 @@ The runtime supports a small [subset of JavaScript](docs/runtime.md#accepted-lan
 You can use integer arithmetic with `+` and `*`, string concatenation, Boolean
 negation, block-scoped `let` and `const`, destructuring, compound assignment,
 `if`/`else`, strict directives, and functions with zero or one parameter.
+[Exception handling](docs/runtime.md#strict-mode-and-errors) includes
+`try`/`catch`/`finally`, rethrows and custom error constructors.
 Loops and imports are still unsupported.
 
 ## Run a script

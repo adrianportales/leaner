@@ -18,6 +18,7 @@ scripts without the build tools.
 ```text
 Script     ::= (Declaration | Lexical | Statement)*
 Declaration ::= "function" Name "(" Target? ")" Block
+             | "class" Name "extends" Name "{" "}"
 Block      ::= "{" (Lexical | Statement)* "}"
 Lexical    ::= "let" Binding ("," Binding)* ";"
              | "const" Init ("," Init)* ";"
@@ -26,11 +27,15 @@ Init       ::= Target "=" Expr
 Target     ::= Name | ArrayPattern | ObjectPattern
 Statement  ::= ";" | Block | "console" "." "log" "(" Expr ")" ";"
              | Name "(" Expr? ")" ";" | Name AssignOp Expr ";"
-             | Name ";" | StringLiteral ";" | "throw" "new" Name "(" Expr? ")" ";"
+             | Name ";" | StringLiteral ";" | "throw" Expr ";"
+             | "try" Block (Catch Finally? | Finally)
+             | "new" Name ("(" Expr? ")")? ";" | "this" "." Name "=" Expr ";"
              | ArrayPattern "=" Expr ";" | "(" Target "=" Expr ")" ";"
              | "if" "(" Expr ")" Statement ("else" Statement)?
              | "return" Expr? ";"  (inside a function only)
-Expr       ::= Name AssignOp Expr | Sum
+Catch      ::= "catch" ("(" Target ")")? Block
+Finally    ::= "finally" Block
+Expr       ::= Name AssignOp Expr | Sum ("instanceof" Sum)*
 AssignOp   ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
              | "<<=" | ">>=" | ">>>=" | "&=" | "|=" | "^=" | "&&=" | "||=" | "??="
 Sum        ::= Product ("+" Product)*
@@ -38,7 +43,7 @@ Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom Access*
 Access     ::= "." Name | "[" (Decimal | StringLiteral) "]"
 Atom       ::= Decimal | StringLiteral | "(" Expr ")" | "true" | "false" | "null"
-             | Name | Name "(" Expr? ")" | ArrayLiteral | ObjectLiteral
+             | Name | Name "(" Expr? ")" | "new" Name ("(" Expr? ")")? | ArrayLiteral | ObjectLiteral
 Name       ::= IdentifierStart IdentifierPart*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
@@ -63,7 +68,8 @@ declaration of a name taking precedence. Each call has a fresh scope.
 Functions accept zero or one parameter. A missing argument supplies
 `undefined`. A call used as a statement runs for its side
 effects and discards its result. Only direct calls are supported.
-Nested function declarations and first-class function values are unsupported.
+A binding can hold a reference to a top-level function or error constructor.
+Nested declarations, general function expressions and method calls are unsupported.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
 
 ### Strict mode and errors
@@ -88,11 +94,42 @@ function update() {
 update();
 ```
 
-`throw new TypeError("bad input");` raises a modeled exception. The runtime
-tracks the constructor name for the seven standard errors listed in the
-[harness guide](../test/test262/README.md#shared-script-harness). It evaluates
-an optional primitive message. Error objects, custom constructors and
-general JavaScript `try`/`catch` are still unsupported.
+`throw` evaluates one expression on the same line. A `catch` can omit its
+binding, bind the thrown value to a local name or destructure it. Rethrowing
+an error preserves its identity. Exceptions from a catch parameter or body
+continue to the next enclosing handler. The `finally` block runs on normal
+completion, return and throw. A return or throw from that block replaces
+the pending completion. Resource limits and unsupported operations bypass
+script handlers.
+
+```js
+function InvalidPort(port) {
+  this.name = "InvalidPort";
+  this.message = "Invalid port " + port;
+}
+try {
+  throw new InvalidPort(0);
+} catch (err) {
+  if (err instanceof InvalidPort) console.log(err.message);
+  else throw err;
+} finally {
+  console.log("done");
+}
+```
+
+The [seven built-in error constructors](../test/test262/README.md#shared-script-harness)
+accept an optional primitive message with or without `new`. The runtime
+exposes `name`, `message`, `constructor` and `instanceof` for these errors.
+Implementation-specific messages from implicit faults and stack traces
+are unsupported. A top-level declaration such as
+`class InvalidPort extends RangeError {}` uses the default derived
+constructor. It inherits the base error's name and message behavior.
+Calling a class without `new` throws a TypeError.
+
+A function invoked with `new` can assign fields using `this.key = expression;`.
+Returning an object replaces the receiver. Returning a primitive keeps it.
+The subset excludes general receiver access, prototype mutation, arbitrary
+class bodies and chains of user-defined subclasses.
 
 ### Lexical scope
 

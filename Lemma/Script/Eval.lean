@@ -59,6 +59,7 @@ def machine (host : Host) : Source.Machine State Event :=
 inductive Completion where
   | normal
   | threw (fault : Source.Fault)
+  | uncaught (description : String)
   | exhausted
   deriving Repr, DecidableEq
 

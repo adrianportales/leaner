@@ -35,7 +35,8 @@ private def unsupported (s : String) : Bool :=
   | .error e => e.kind == .unsupported
   | _ => false
 
-example : unsupported "const x=new Date();" = true := by decide +kernel
+-- Constructor resolution now depends on the runtime environment.
+example : file "const x=new Date();" = none := by decide +kernel
 example : unsupported "const f=()=>true;" = true := by decide +kernel
 example : unsupported "const x={method(){}};" = true := by decide +kernel
 example : unsupported "(function(){})();" = true := by decide +kernel
@@ -56,6 +57,26 @@ example : file "'use strict';let implements=1;" = none := by decide +kernel
 example : file "function f([x]){'use strict';}" = none := by decide +kernel
 example : file "'use strict';function f(x){console.log(x);return x;}missing=f(2);" =
     some ⟨[.log (.ofNat 2)], .threw .referenceError⟩ := by decide +kernel
+
+-- Return expressions run under their handler. Normal finalizers preserve
+-- a pending completion, and abrupt finalizers replace it.
+example : file "function f(){try{return null.x;}catch{return 3;}finally{console.log(1);}}console.log(f());" =
+    some ⟨[.log (.ofNat 1), .log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "function f(){try{throw 1;}finally{return 2;}}console.log(f());" =
+    some ⟨[.log (.ofNat 2)], .normal⟩ := by decide +kernel
+example : file "function f(){try{return 1;}finally{throw new URIError();}}f();" =
+    some ⟨[], .threw .uriError⟩ := by decide +kernel
+example : file "let x=1;try{throw 2;}catch(x){x+=3;console.log(x);}console.log(x);" =
+    some ⟨[.log (.ofNat 5), .log (.ofNat 1)], .normal⟩ := by decide +kernel
+example : file "try{try{throw null;}catch({x}){}finally{console.log(1);}}catch(e){console.log(e instanceof TypeError);}" =
+    some ⟨[.log (.ofNat 1), .boolean true], .normal⟩ := by decide +kernel
+example : file "function g(){'use strict';missing=2;}function f(x){try{g();}catch{undefined=2;return x;}}console.log(f(3));" =
+    some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "function E(x){this.code=x;return 2;}try{throw new E(4);}catch(e){console.log(e.code);}" =
+    some ⟨[.log (.ofNat 4)], .normal⟩ := by decide +kernel
+example : file "function E(){return new RangeError();}throw new E();" =
+    some ⟨[], .threw .rangeError⟩ := by decide +kernel
+example : file "try{throw 1;}catch([e,e]){}" = none := by decide +kernel
 
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =

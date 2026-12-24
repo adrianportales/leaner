@@ -44,6 +44,9 @@ private def runFile (path : String) : IO UInt32 := do
   | .ok ⟨_, .threw fault⟩ =>
     IO.eprintln s!"{path}: uncaught {repr fault}"
     return 1
+  | .ok ⟨_, .uncaught description⟩ =>
+    IO.eprintln s!"{path}: uncaught {description}"
+    return 1
   | .ok ⟨_, .exhausted⟩ =>
     IO.eprintln s!"{path}: execution limit"
     return 3

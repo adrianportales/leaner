@@ -18,12 +18,15 @@ inductive Term where
   | group (span : Span) (inner : Term)
   | neg (span : Span) (inner : Term)
   | call (span : Span) (name : String) (arg : Term)
+  | errorClass (span : Span) (name base : String)
+  | construct (span : Span) (name : String) (arg : Term)
+  | instanceOf (span : Span) (lhs rhs : Term)
   | binary (span : Span) (op : Op) (left right : Term)
   deriving Repr
 
 def Term.span : Term → Span
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
-  | .literal s .. | .property s ..
+  | .literal s .. | .property s .. | .errorClass s .. | .construct s .. | .instanceOf s ..
   | .undefinedLit s | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
 
 -- Patterns compile to an ordered sequence. A selection saves its source
@@ -54,7 +57,10 @@ inductive Stmt where
   | unpack (span : Span) (target : Pattern) (rhs : Term)
   | declare (span : Span) (target : Pattern) (writable : Bool) (init : Option Term)
   | print (span : Span) (arg : Term)
-  | raise (span : Span) (ctor : String) (message : Option Term)
+  | raise (span : Span) (value : Term)
+  | protect (span : Span) (body : List Stmt) (handler : Option (Pattern × List Stmt))
+      (cleanup : Option (List Stmt))
+  | setField (span : Span) (key : String) (rhs : Term)
   | hostTry (span : Span) (ctor : String) (callback : Option String) (body : List Stmt)
       (ownStrict : Bool) (message : Option Term)
   | hostCall (span : Span) (name : String) (args : List Term)
@@ -63,7 +69,8 @@ inductive Stmt where
 
 def Stmt.span : Stmt → Span
   | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
-  | .unpack s .. | .declare s .. | .hostCall s .. | .hostTry s .. | .raise s .. => s
+  | .unpack s .. | .declare s .. | .hostCall s .. | .hostTry s .. | .raise s ..
+  | .protect s .. | .setField s .. => s
 
 structure Decl where
   span : Span
@@ -114,6 +121,23 @@ mutual
         | .bang => do
           let (arg, rest) ← term fuel 3 rest
           pure (.neg ⟨t.span.start, arg.span.stop⟩ arg, rest)
+        | .newKw => do
+          unless (peek rest).kind matches .ident _ do
+            throw ⟨.unsupported, t.span, "complex constructor target"⟩
+          let (name, tail) ← identifier rest
+          if (peek tail).kind != .lparen then
+            if (peek tail).kind == .dot || (peek tail).kind == .lbracket then
+              throw ⟨.unsupported, t.span, "member constructor"⟩
+            pure (.construct ⟨t.span.start, (peek rest).span.stop⟩ name (.undefinedLit t.span), tail)
+          else
+            let (arg, tail) ← if (peek (tail.drop 1)).kind == .rparen then
+                pure (Term.undefinedLit t.span, tail.drop 1)
+              else term fuel 0 (tail.drop 1)
+            if (peek tail).kind == .comma then
+              throw ⟨.unsupported, t.span, "multiple constructor arguments"⟩
+            let (close, tail) ← expect .rparen "')'" tail
+            pure (.construct ⟨t.span.start, close.span.stop⟩ name arg, tail)
+        | .thisKw => throw ⟨.unsupported, t.span, "this outside constructor field assignment"⟩
         | .ident name => do
           if ["eval", "arguments"].contains name && (peek rest).kind.assignment?.isNone then
             throw ⟨.unsupported, t.span, "eval and arguments values"⟩
@@ -128,7 +152,7 @@ mutual
           let (inner, rest) ← term fuel 0 rest
           let (close, rest) ← expect .rparen "')'" rest
           pure (.group ⟨t.span.start, close.span.stop⟩ inner, rest)
-        | .plus | .console | .log | .functionKw | .newKw =>
+        | .plus | .console | .log | .functionKw | .classKw =>
           throw ⟨.unsupported, t.span, "unsupported expression"⟩
         | _ => throw ⟨.syntaxError, t.span, "expected expression"⟩
       more fuel prec left rest
@@ -147,6 +171,9 @@ mutual
         if (peek tail).kind == .lparen then
           throw ⟨.unsupported, access.span, "method call"⟩
         more fuel prec access tail
+      else if prec == 0 && (peek ts).kind == .instanceOfKw then
+        let (rhs, rest) ← term fuel 1 (ts.drop 1)
+        more fuel prec (.instanceOf ⟨left.span.start, rhs.span.stop⟩ left rhs) rest
       else if prec == 0 && (peek ts).kind.assignment?.isSome then
         let op := (peek ts).kind.assignment?.getD .set
         if left matches .property .. then
@@ -341,17 +368,45 @@ mutual
       let (value, ts) ← term (2 * fuel) 0 ts
       let (last, ts) ← expect .semi "';'" ts
       return (.ret ⟨s.start, last.span.stop⟩ (some value), ts)
-    | fuel + 1, _, ⟨.throwKw, s, _⟩ :: ⟨.newKw, _, br⟩ :: ts => do
-      if br then throw ⟨.syntaxError, s, "newline after throw"⟩
-      let (ctor, ts) ← identifier ts
-      let (_, ts) ← expect .lparen "'('" ts
-      let (arg, ts) ← if (peek ts).kind == .rparen then pure (none, ts)
-        else do
-          let (arg, ts) ← term (2 * fuel) 0 ts
-          pure (some arg, ts)
-      let (_, ts) ← expect .rparen "')'" ts
+    | fuel + 1, inFunction, ⟨.tryKw, s, _⟩ :: ts => do
+      let (_, ts) ← expect .lbrace "'{'" ts
+      let (body, ts) ← blockBody fuel inFunction ts []
+      let (_, ts) ← expect .rbrace "'}'" ts
+      checkBindings body []
+      let (handler, close, ts) ← if (peek ts).kind == .catchKw then do
+          let ts := ts.drop 1
+          let (target, ts) ← if (peek ts).kind == .lparen then do
+              let (target, ts) ← pattern (2 * fuel) (ts.drop 1)
+              unless (names target).Nodup do
+                throw ⟨.syntaxError, s, "duplicate catch binding"⟩
+              let (_, ts) ← expect .rparen "')'" ts
+              pure (target, ts)
+            else pure ([], ts)
+          let (_, ts) ← expect .lbrace "'{'" ts
+          let (code, ts) ← blockBody fuel inFunction ts []
+          let (close, ts) ← expect .rbrace "'}'" ts
+          checkBindings code (names target)
+          pure (some (target, code), close, ts)
+        else pure (none, peek ts, ts)
+      if (peek ts).kind != .finallyKw then
+        if handler.isNone then throw ⟨.syntaxError, close.span, "expected catch or finally"⟩
+        return (.protect ⟨s.start, close.span.stop⟩ body handler none, ts)
+      let (_, ts) ← expect .lbrace "'{'" (ts.drop 1)
+      let (cleanup, ts) ← blockBody fuel inFunction ts []
+      let (close, ts) ← expect .rbrace "'}'" ts
+      checkBindings cleanup []
+      return (.protect ⟨s.start, close.span.stop⟩ body handler (some cleanup), ts)
+    | fuel + 1, _, ⟨.throwKw, s, _⟩ :: ts => do
+      if (peek ts).lineBreakBefore then throw ⟨.syntaxError, s, "newline after throw"⟩
+      let (value, ts) ← term (2 * fuel) 0 ts
       let (last, ts) ← expect .semi "';'" ts
-      return (.raise ⟨s.start, last.span.stop⟩ ctor arg, ts)
+      return (.raise ⟨s.start, last.span.stop⟩ value, ts)
+    | fuel + 1, _, ⟨.thisKw, s, _⟩ :: ⟨.dot, _, _⟩ :: ⟨.ident key, _, _⟩ :: ⟨.assign, _, _⟩ :: ts => do
+      if ["__proto__", "constructor"].contains key then
+        throw ⟨.unsupported, s, "constructor or prototype mutation"⟩
+      let (value, ts) ← term (2 * fuel) 0 ts
+      let (last, ts) ← expect .semi "';'" ts
+      return (.setField ⟨s.start, last.span.stop⟩ key value, ts)
     | fuel + 1, _, ⟨.hostFn "assert", s, _⟩ :: ⟨.dot, _, _⟩ ::
         ⟨.ident "throws", _, _⟩ :: ts => do
       let (_, ts) ← expect .lparen "'('" ts
@@ -417,9 +472,11 @@ mutual
       let ts ← if grouped then do pure (← expect .rparen "')'" ts).2 else pure ts
       let (last, ts) ← expect .semi "';'" ts
       return (.unpack ⟨start.span.start, last.span.stop⟩ target rhs, ts)
+    | fuel + 1, _, ts@(⟨.nullLit, s, _⟩ :: _)
+    | fuel + 1, _, ts@(⟨.newKw, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: _) => do
       let (call, ts) ← term (2 * fuel) 0 ts
-      unless call matches .call .. | .assign .. | .ref .. do
+      unless call matches .call .. | .assign .. | .ref .. | .construct .. | .property .. do
         throw ⟨.unsupported, s, "unsupported expression statement"⟩
       let (last, ts) ← expect .semi "';'" ts
       return (.discard ⟨s.start, last.span.stop⟩ call, ts)
@@ -471,6 +528,20 @@ private def statements (strict : Bool) : Nat → List Token → List Decl → Li
   | n + 1, ⟨.lexical writable, _, _⟩ :: ts, ds, acc => do
     let (acc, ts) ← bindings writable n ts acc
     statements strict n ts ds acc
+  | n + 1, ⟨.classKw, s, _⟩ :: ts, ds, acc => do
+    -- The default derived constructor forwards its argument to the base.
+    -- Like let, the class binding is uninitialized until this statement.
+    let region := ts
+    let (name, ts) ← identifier ts
+    unless (peek ts).kind == .extendsKw && ((peek (ts.drop 1)).kind matches .ident _) do
+      throw ⟨.unsupported, s, "expected an error subclass"⟩
+    let (base, ts) ← identifier (ts.drop 1)
+    unless (peek ts).kind == .lbrace && (peek (ts.drop 1)).kind == .rbrace do
+      throw ⟨.unsupported, s, "only default error subclass constructors are supported"⟩
+    let span := Span.mk s.start (peek (ts.drop 1)).span.stop
+    strictNames region span.stop
+    let decl := Stmt.declare span [.bind s name] true (some (.errorClass span name base))
+    statements strict n (ts.drop 2) ds (decl :: acc)
   | n + 1, ⟨.functionKw, s, _⟩ :: ts, ds, acc => do
     let (d, ts) ← declaration strict n s ts
     statements strict n ts (d :: ds) acc
@@ -503,7 +574,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
       throw ⟨.unsupported, token.span, "arrow expression"⟩
     if ts.any (fun t => match t.kind with
       | .lbracket | .nullLit | .compound _ | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
-      | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true
+      | .functionKw | .returnKw | .ifKw | .elseKw | .bang | .throwKw | .tryKw | .newKw | .classKw => true
       | _ => false) then
       return .functions (← Functions.parseBody ts)
     throw err

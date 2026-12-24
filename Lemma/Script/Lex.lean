@@ -11,6 +11,7 @@ inductive Kind where
   | lbrace | rbrace | console | log | dot | lparen | rparen | plus | star | semi | eof
   | number (n : Nat)
   | functionKw | returnKw | ifKw | elseKw | bang | arrow | withKw | throwKw | newKw
+  | classKw | extendsKw | tryKw | catchKw | finallyKw | thisKw | instanceOfKw
   | lexical (writable : Bool)
   | assign | comma | nullLit
   | lbracket | rbracket | colon | spread
@@ -34,7 +35,8 @@ private def word (c : UInt8) : Bool :=
 
 private def identifierKind (s : Span) (name : String) (escaped property : Bool) :
     Except Diagnostic Kind := do
-  if escaped && !property && ["function", "return", "if", "else", "const", "null", "true", "false"].contains name then
+  if escaped && !property && ["function", "return", "if", "else", "const", "null", "true", "false",
+      "class", "extends", "try", "catch", "finally", "this", "throw", "new", "instanceof"].contains name then
     throw ⟨.syntaxError, s, "reserved word cannot contain escapes"⟩
   if property && name != "log" then return .ident name
   match name with
@@ -45,6 +47,13 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "if" => return .ifKw
   | "else" => return .elseKw
   | "with" => return .withKw
+  | "class" => return .classKw
+  | "extends" => return .extendsKw
+  | "try" => return .tryKw
+  | "catch" => return .catchKw
+  | "finally" => return .finallyKw
+  | "this" => return .thisKw
+  | "instanceof" => return .instanceOfKw
   | "throw" => return .throwKw
   | "new" => return .newKw
   | "let" =>
@@ -55,10 +64,10 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "true" => return .boolean true
   | "false" => return .boolean false
   | _ =>
-    if ["await", "break", "case", "catch", "class", "continue", "debugger",
-        "default", "delete", "do", "enum", "export", "extends", "finally",
-        "for", "import", "in", "instanceof", "super",
-        "switch", "this", "try", "typeof", "var", "void", "while",
+    if ["await", "break", "case", "continue", "debugger",
+        "default", "delete", "do", "enum", "export",
+        "for", "import", "in", "super",
+        "switch", "typeof", "var", "void", "while",
         "NaN", "Infinity"].contains name then
       throw ⟨.unsupported, s, "unsupported keyword or binding"⟩
     return .ident name

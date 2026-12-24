@@ -80,15 +80,22 @@ evaluating their JavaScript bodies. Direct statement calls support
 `assert`, `assert.sameValue`, `assert.notSameValue`, `assert.compareArray`, `assert.throws`
 and `$DONOTEVALUATE`. Arguments, including messages, run left to right.
 Comparisons preserve NaN equality and the sign of zero. Array comparison
-covers dense arrays of primitives. Failed assertions and errors in includes
-cannot satisfy a negative test. Runtime negatives require the specified
-exception type.
+covers dense arrays of primitives. A failed check throws a catchable
+`Test262Error`. The native override omits its diagnostic text and tracks
+its origin, so an uncaught assertion cannot satisfy a negative test.
+Only a test's explicit `Test262Error` can match that runtime negative.
+Errors in includes cannot satisfy a negative test.
 
 `assert.throws` accepts a declared function by name, an anonymous
 zero-parameter function or a zero-parameter arrow. The runner invokes it
-with no arguments and checks the exact error kind. It supports unshadowed
-`Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`,
-`TypeError` and `URIError`. A normal return or a different error fails
+with no arguments and checks the exact constructor, including declared
+functions, default error subclasses and the native `Test262Error` override.
+Built-ins include `Error`, `EvalError`, `RangeError`, `ReferenceError`,
+`SyntaxError`, `TypeError` and `URIError`. A custom function named
+`TypeError` has a different identity from the built-in. The script's own
+handlers and finalizers run before an escaping throw reaches the assertion.
+`assert.sameValue` compares constructed instances by identity across includes.
+A normal return or a different error fails
 the assertion. An exception in the message argument occurs before invocation.
 Missing standard globals and unsupported operations cannot satisfy the assertion.
 
@@ -102,8 +109,8 @@ assert.throws(TypeError, () => {
 assert.sameValue(count, 1);
 ```
 
-Modules, async, non-raw parse negatives, unsupported host flags, custom error
-constructors, object identity and the full `$262` API remain outside this
+Modules, async, non-raw parse negatives, unsupported host flags, identity
+for ordinary object and array literals and the full `$262` API remain outside this
 subset. See `summary.json` for separate totals by mode and `variants.jsonl`
 for individual blockers. The parser probe uses the ordinary CLI grammar,
 so a host assertion can execute even when the probe reports unsupported.
