@@ -128,7 +128,7 @@ mutual
           let (inner, rest) ← term fuel 0 rest
           let (close, rest) ← expect .rparen "')'" rest
           pure (.group ⟨t.span.start, close.span.stop⟩ inner, rest)
-        | .plus | .console | .log | .functionKw =>
+        | .plus | .console | .log | .functionKw | .newKw =>
           throw ⟨.unsupported, t.span, "unsupported expression"⟩
         | _ => throw ⟨.syntaxError, t.span, "expected expression"⟩
       more fuel prec left rest
@@ -171,6 +171,11 @@ mutual
       if t.kind == .spread || (array && t.kind == .comma) then
         throw ⟨.unsupported, t.span, "spread or sparse literal"⟩
       let key ← if array then pure "" else staticKey t
+      if !array then
+        let following := (peek (ts.drop 1)).kind
+        if following == .lparen || (["get", "set", "async"].contains key &&
+            (following matches .lbracket | .ident _ | .stringLiteral .. | .number _)) then
+          throw ⟨.unsupported, t.span, "object method or accessor"⟩
       let (value, rest) ← if array then term fuel 0 ts
         else if (peek (ts.drop 1)).kind == .colon then do
           if key == "__proto__" then
@@ -398,6 +403,10 @@ mutual
       let (_, ts) ← expect .rparen "')'" ts
       let (last, ts) ← expect .semi "';'" ts
       return (.print ⟨s.start, last.span.stop⟩ arg, ts)
+    | _ + 1, _, ⟨.lparen, _, _⟩ :: ⟨.functionKw, s, _⟩ :: _ =>
+      .error ⟨.unsupported, s, "function expression"⟩
+    | _ + 1, _, ⟨.ident _, s, _⟩ :: ⟨.colon, _, _⟩ :: _ =>
+      .error ⟨.unsupported, s, "labeled statement"⟩
     | fuel + 1, _, ts@(⟨.lbracket, _, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.lparen, _, _⟩ :: _) => do
       let start := peek ts
@@ -489,6 +498,9 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
   match Parser.statements ts.length ts [] with
   | .ok p => return .arithmetic p
   | .error err =>
+    -- Only the Test262 embedding accepts arrows as host callbacks.
+    if let some token := ts.find? (·.kind == .arrow) then
+      throw ⟨.unsupported, token.span, "arrow expression"⟩
     if ts.any (fun t => match t.kind with
       | .lbracket | .nullLit | .compound _ | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
       | .functionKw | .returnKw | .ifKw | .elseKw | .bang => true

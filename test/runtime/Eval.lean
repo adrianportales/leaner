@@ -30,6 +30,16 @@ example : checkRun "console.log(134217728*67108864+(1+1));" =
 private def file (s : String) (fuel := defaultFuel) :=
   (runFileBytes s.toUTF8.data.toList .console fuel).toOption
 
+private def unsupported (s : String) : Bool :=
+  match parseFile s.toUTF8.data.toList with
+  | .error e => e.kind == .unsupported
+  | _ => false
+
+example : unsupported "const x=new Date();" = true := by decide +kernel
+example : unsupported "const f=()=>true;" = true := by decide +kernel
+example : unsupported "const x={method(){}};" = true := by decide +kernel
+example : unsupported "(function(){})();" = true := by decide +kernel
+
 -- Directives affect the containing Script or function, including calls
 -- made after leaving a strict callee. An escaped literal is not a directive.
 example : file "'other';'use strict';unknown=1;" =
