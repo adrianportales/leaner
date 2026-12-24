@@ -118,14 +118,12 @@ def blocker(row):
         return "module loader"
     if "async" in row["flags"]:
         return "async host"
-    if row["mode"] == "strict":
-        return "strict mode"
     if row["mode"] == "raw" and row["includes"]:
         return "raw includes"
-    if row["mode"] == "sloppy" and (row.get("negative") or {}).get("phase") == "parse":
+    if row["mode"] != "raw" and (row.get("negative") or {}).get("phase") == "parse":
         return "negative parse grammar"
-    allowed = {"generated", "raw" if row["mode"] == "raw" else "noStrict"}
-    if set(row["flags"]) - allowed:
+    mode_flag = {"raw": "raw", "strict": "onlyStrict", "sloppy": "noStrict"}[row["mode"]]
+    if set(row["flags"]) - {"generated", mode_flag}:
         return "host flags"
     return None
 
@@ -159,7 +157,7 @@ def classify_harness(result, negative):
         return "failed", result
     if result == "normal":
         return ("failed", "expected exception") if negative else ("passed", "normal")
-    if reason in ("ReferenceError", "TypeError", "RangeError"):
+    if reason in ("Error", "EvalError", "ReferenceError", "TypeError", "RangeError", "SyntaxError", "URIError"):
         if not include and negative == {"phase": "runtime", "type": result}:
             return "passed", "runtime " + result
         return "failed", "unexpected " + result
@@ -174,7 +172,7 @@ def harness_request(row, sources=LOCAL):
         paths.append(sources.ref("harness/" + name))
     if any(c in str(path) for path in paths for c in "\r\n\t"):
         raise ValueError("Unsupported delimiter in Test262 path")
-    return "\t".join(map(str, paths)) + "\n"
+    return row["mode"] + "\t" + "\t".join(paths) + "\n"
 
 
 def run_harness(rows, sources=LOCAL):
@@ -198,7 +196,7 @@ def run(row):
     reason = blocker(row)
     if reason:
         return "blocked", reason
-    if row["mode"] == "sloppy":
+    if row["mode"] != "raw":
         return run_harness([row])[0]
     try:
         proc = subprocess.run([BINS / "lemma", "run", ROOT / row["path"]],
@@ -266,7 +264,7 @@ def main():
         shared = []
         for row in rows:
             row["parser"] = "not-probed"
-            if row["mode"] == "sloppy" and not blocker(row):
+            if row["mode"] in ("sloppy", "strict") and not blocker(row):
                 shared.append(row)
             else:
                 row["status"], row["reason"] = run(row)

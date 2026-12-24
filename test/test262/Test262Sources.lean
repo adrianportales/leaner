@@ -7,6 +7,11 @@ open Lemma.Script
 -- Focused tests can still send paths, with the same oversize sentinel.
 abbrev Reader := String → IO ByteArray
 
+-- Test262 mandates this exact prefix for the test only, never its includes.
+def script (mode : String) (data : ByteArray) : List UInt8 :=
+  let bytes := if mode == "strict" then "\"use strict\";\n".toUTF8 ++ data else data
+  bytes.data.toList
+
 def reader : List String → IO Reader
   | [] => pure fun path =>
     IO.FS.withFile path .read fun file => file.read (maxBytes + 1).toUSize

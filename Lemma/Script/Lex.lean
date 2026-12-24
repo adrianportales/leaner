@@ -10,7 +10,7 @@ inductive AssignOp where
 inductive Kind where
   | lbrace | rbrace | console | log | dot | lparen | rparen | plus | star | semi | eof
   | number (n : Nat)
-  | functionKw | returnKw | ifKw | elseKw | bang
+  | functionKw | returnKw | ifKw | elseKw | bang | arrow | withKw | throwKw | newKw
   | lexical (writable : Bool)
   | assign | comma | nullLit
   | lbracket | rbracket | colon | spread
@@ -44,6 +44,9 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "return" => return .returnKw
   | "if" => return .ifKw
   | "else" => return .elseKw
+  | "with" => return .withKw
+  | "throw" => return .throwKw
+  | "new" => return .newKw
   | "let" =>
     if escaped then throw ⟨.unsupported, s, "escaped contextual keyword"⟩
     return .lexical true
@@ -54,9 +57,9 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | _ =>
     if ["await", "break", "case", "catch", "class", "continue", "debugger",
         "default", "delete", "do", "enum", "export", "extends", "finally",
-        "for", "import", "in", "instanceof", "new", "super",
-        "switch", "this", "throw", "try", "typeof", "var", "void", "while", "with",
-        "yield", "arguments", "eval", "NaN", "Infinity"].contains name then
+        "for", "import", "in", "instanceof", "super",
+        "switch", "this", "try", "typeof", "var", "void", "while",
+        "NaN", "Infinity"].contains name then
       throw ⟨.unsupported, s, "unsupported keyword or binding"⟩
     return .ident name
 
@@ -89,8 +92,7 @@ private def punctuator (s : Span) (c : UInt8) (rest : List UInt8) : Except Diagn
     throw ⟨.unsupported, s, "fractional literal"⟩
   if (c == 42 || c == 43) && rest.head? == some c then
     throw ⟨.unsupported, ⟨s.start, s.stop + 1⟩, "operator outside the script grammar"⟩
-  if (rest.head? == some 61 && [33, 61].contains c) ||
-      (c == 61 && rest.head? == some 62) then
+  if rest.head? == some 61 && [33, 61].contains c then
     throw ⟨.unsupported, ⟨s.start, s.stop + 1⟩, "operator outside the script grammar"⟩
   match c.toNat with
   | 33 => return .bang
@@ -162,6 +164,8 @@ private def nextToken (fuel pos : Nat) (c : UInt8) (rest : List UInt8) (ch : Cha
     let id ← Characters.identifier (fuel + 1) pos (c :: rest) [] false
     let kind ← identifierKind ⟨pos, id.stop⟩ id.name id.escaped property
     return (kind, id.stop, id.rest)
+  if c == 61 && rest.head? == some 62 then
+    return (.arrow, pos + 2, rest.drop 1)
   if c == 46 && rest.take 2 == [46, 46] then
     return (.spread, pos + 3, rest.drop 2)
   if let some (op, size) := compound (c :: rest) then

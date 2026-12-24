@@ -11,6 +11,7 @@ inductive Term where
   | string (span : Span) (units : List UInt16)
   | literal (span : Span) (array : Bool) (items : List (String × Term))
   | property (span : Span) (base : Term) (key : String)
+  | undefinedLit (span : Span)
   | nullLit (span : Span)
   | assign (span : Span) (name : String) (op : AssignOp) (rhs : Term)
   | ref (span : Span) (name : String)
@@ -23,7 +24,7 @@ inductive Term where
 def Term.span : Term → Span
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
   | .literal s .. | .property s ..
-  | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
+  | .undefinedLit s | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
 
 -- Patterns compile to an ordered sequence. A selection saves its source
 -- until pop, so nested defaults can suspend evaluation for a function call.
@@ -53,25 +54,30 @@ inductive Stmt where
   | unpack (span : Span) (target : Pattern) (rhs : Term)
   | declare (span : Span) (target : Pattern) (writable : Bool) (init : Option Term)
   | print (span : Span) (arg : Term)
+  | raise (span : Span) (ctor : String) (message : Option Term)
+  | hostTry (span : Span) (ctor : String) (callback : Option String) (body : List Stmt)
+      (ownStrict : Bool) (message : Option Term)
   | hostCall (span : Span) (name : String) (args : List Term)
   | discard (span : Span) (call : Term)
   deriving Repr
 
 def Stmt.span : Stmt → Span
   | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
-  | .unpack s .. | .declare s .. | .hostCall s .. => s
+  | .unpack s .. | .declare s .. | .hostCall s .. | .hostTry s .. | .raise s .. => s
 
 structure Decl where
   span : Span
   name : String
   param : Pattern
   body : List Stmt
+  strict : Bool
   deriving Repr
 
 structure ScriptBody where
   -- Last declaration wins. Executable statements remain in source order.
   decls : List Decl
   body : List Stmt
+  strict : Bool
   deriving Repr
 
 private def identifier (ts : List Token) : Except Diagnostic (String × List Token) := do
@@ -109,11 +115,13 @@ mutual
           let (arg, rest) ← term fuel 3 rest
           pure (.neg ⟨t.span.start, arg.span.stop⟩ arg, rest)
         | .ident name => do
+          if ["eval", "arguments"].contains name && (peek rest).kind.assignment?.isNone then
+            throw ⟨.unsupported, t.span, "eval and arguments values"⟩
           if (peek rest).kind != .lparen then pure (.ref t.span name, rest)
           else
-            if (peek (rest.drop 1)).kind == .rparen then
-              throw ⟨.unsupported, t.span, "expected one argument"⟩
-            let (arg, rest) ← term fuel 0 (rest.drop 1)
+            let (arg, rest) ← if (peek (rest.drop 1)).kind == .rparen then
+                pure (Term.undefinedLit t.span, rest.drop 1)
+              else term fuel 0 (rest.drop 1)
             let (close, rest) ← expect .rparen "')'" rest
             pure (.call ⟨t.span.start, close.span.stop⟩ name arg, rest)
         | .lparen => do
@@ -272,11 +280,36 @@ private def hostArgs : Nat → List Token → List Term → Except Diagnostic (L
       let (_, ts) ← expect .rparen "')'" ts
       return ((arg :: acc).reverse, ts)
 
+-- Only unescaped string literal statements in the directive prologue can
+-- activate strict mode. Keep later strings and ordinary blocks independent.
+private def directives : List Token → Bool × List Token
+  | ⟨.stringLiteral units escaped, _, _⟩ :: ⟨.semi, _, _⟩ :: rest =>
+    let (strict, tail) := directives rest
+    (strict || (!escaped && units == "use strict".toList.map (·.toNat.toUInt16)), tail)
+  | ts => (false, ts)
+
+-- Check the complete region, including unexecuted branches. Property names
+-- after a dot or before an object colon are not identifier references.
+private def strictNames (ts : List Token) (stop : Nat) : Except Diagnostic Unit := do
+  let mut afterDot := false
+  for (t, following) in ts.zip (ts.drop 1) do
+    if t.span.start >= stop then break
+    unless afterDot || following.kind == .colon do
+      match t.kind with
+      | .ident name =>
+        if ["implements", "interface", "package", "private", "protected", "public",
+            "static", "yield", "arguments", "eval"].contains name then
+          throw ⟨.syntaxError, t.span, "invalid strict mode identifier " ++ name⟩
+      | .withKw => throw ⟨.syntaxError, t.span, "with is forbidden in strict mode"⟩
+      | _ => pure ()
+    afterDot := t.kind == .dot
+
 -- Parse both arms before execution. Recursing on the whole then statement
 -- makes an else bind to the nearest unmatched if.
 mutual
   private def statement : Nat → Bool → List Token → Except Diagnostic (Stmt × List Token)
     | 0, _, ts => .error (exhausted ts)
+    | _ + 1, _, ⟨.stringLiteral .., s, _⟩ :: ⟨.semi, _, _⟩ :: ts => .ok (.empty s, ts)
     | _ + 1, _, ⟨.semi, s, _⟩ :: ts => .ok (.empty s, ts)
     | fuel + 1, inFunction, ⟨.lbrace, s, _⟩ :: ts => do
       let (body, ts) ← blockBody fuel inFunction ts []
@@ -303,6 +336,49 @@ mutual
       let (value, ts) ← term (2 * fuel) 0 ts
       let (last, ts) ← expect .semi "';'" ts
       return (.ret ⟨s.start, last.span.stop⟩ (some value), ts)
+    | fuel + 1, _, ⟨.throwKw, s, _⟩ :: ⟨.newKw, _, br⟩ :: ts => do
+      if br then throw ⟨.syntaxError, s, "newline after throw"⟩
+      let (ctor, ts) ← identifier ts
+      let (_, ts) ← expect .lparen "'('" ts
+      let (arg, ts) ← if (peek ts).kind == .rparen then pure (none, ts)
+        else do
+          let (arg, ts) ← term (2 * fuel) 0 ts
+          pure (some arg, ts)
+      let (_, ts) ← expect .rparen "')'" ts
+      let (last, ts) ← expect .semi "';'" ts
+      return (.raise ⟨s.start, last.span.stop⟩ ctor arg, ts)
+    | fuel + 1, _, ⟨.hostFn "assert", s, _⟩ :: ⟨.dot, _, _⟩ ::
+        ⟨.ident "throws", _, _⟩ :: ts => do
+      let (_, ts) ← expect .lparen "'('" ts
+      let (ctor, ts) ← identifier ts
+      let (_, ts) ← expect .comma "','" ts
+      let (callback, body, ownStrict, ts) ← match ts with
+        | ⟨.ident name, _, _⟩ :: tail => pure (some name, [], false, tail)
+        | _ => do
+          let arrow := (peek ts).kind != .functionKw
+          let (_, ts) ← expect .lparen "'('" (if arrow then ts else ts.drop 1)
+          let (_, ts) ← expect .rparen "')'" ts
+          if arrow && (peek ts).lineBreakBefore then
+            throw ⟨.syntaxError, (peek ts).span, "newline before arrow"⟩
+          let ts ← if arrow then do pure (← expect .arrow "'=>'" ts).2 else pure ts
+          if arrow && (peek ts).kind != .lbrace then
+            let (value, tail) ← term (2 * fuel) 0 ts
+            pure (none, [Stmt.ret value.span (some value)], false, tail)
+          else
+            let (_, start) ← expect .lbrace "'{'" ts
+            let (strict, code) := directives start
+            let (body, tail) ← blockBody fuel true code []
+            let (close, tail) ← expect .rbrace "'}'" tail
+            if strict then strictNames start close.span.stop
+            checkBindings body []
+            pure (none, body, strict, tail)
+      let (message, ts) ← if (peek ts).kind == .comma then do
+          let (message, ts) ← term (2 * fuel) 0 (ts.drop 1)
+          pure (some message, ts)
+        else pure (none, ts)
+      let (_, ts) ← expect .rparen "')'" ts
+      let (last, ts) ← expect .semi "';'" ts
+      return (.hostTry ⟨s.start, last.span.stop⟩ ctor callback body ownStrict message, ts)
     | fuel + 1, _, ⟨.hostFn name, s, _⟩ :: ts => do
       let (name, ts) ← if (peek ts).kind == .dot then do
           let (method, ts) ← identifier (ts.drop 1)
@@ -334,8 +410,8 @@ mutual
       return (.unpack ⟨start.span.start, last.span.stop⟩ target rhs, ts)
     | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: _) => do
       let (call, ts) ← term (2 * fuel) 0 ts
-      unless call matches .call .. | .assign .. do
-        throw ⟨.unsupported, s, "expected a direct call or assignment"⟩
+      unless call matches .call .. | .assign .. | .ref .. do
+        throw ⟨.unsupported, s, "unsupported expression statement"⟩
       let (last, ts) ← expect .semi "';'" ts
       return (.discard ⟨s.start, last.span.stop⟩ call, ts)
     | _ + 1, _, ts =>
@@ -356,41 +432,49 @@ mutual
       blockBody fuel inFunction ts (stmt :: acc)
 end
 
-private def declaration (fuel : Nat) (start : Span) (ts : List Token) :
+private def declaration (strict : Bool) (fuel : Nat) (start : Span) (ts : List Token) :
     Except Diagnostic (Decl × List Token) := do
+  let region := ts
   let (name, ts) ← identifier ts
   if name == "undefined" then
     throw ⟨.unsupported, start, "restricted global function name"⟩
   let (_, ts) ← expect .lparen "'('" ts
-  if (peek ts).kind == .rparen then
-    throw ⟨.unsupported, (peek ts).span, "expected one parameter"⟩
-  let (param, ts) ← pattern (2 * fuel) ts
+  let (param, ts) ← if (peek ts).kind == .rparen then pure ([], ts) else pattern (2 * fuel) ts
   unless (names param).Nodup do
     throw ⟨.syntaxError, start, "duplicate parameter binding"⟩
   let (_, ts) ← expect .rparen "')'" ts
   let (_, ts) ← expect .lbrace "'{'" ts
+  let (ownStrict, ts) := directives ts
+  if ownStrict && !(param matches [] | [.bind ..]) then
+    throw ⟨.syntaxError, start, "strict directive with non-simple parameters"⟩
   let (body, ts) ← blockBody fuel true ts []
   let (close, ts) ← expect .rbrace "'}'" ts
+  if ownStrict && !strict then strictNames region close.span.stop
   checkBindings body (names param)
-  return (⟨⟨start.start, close.span.stop⟩, name, param, body⟩, ts)
+  return (⟨⟨start.start, close.span.stop⟩, name, param, body, strict || ownStrict⟩, ts)
 
-private def statements : Nat → List Token → List Decl → List Stmt → Except Diagnostic ScriptBody
+private def statements (strict : Bool) : Nat → List Token → List Decl → List Stmt → Except Diagnostic ScriptBody
   | 0, ts, _, _ => .error (exhausted ts)
   | _ + 1, [⟨.eof, _, _⟩], ds, acc => do
     let body := acc.reverse
     checkBindings body ("undefined" :: ds.map (·.name))
-    return ⟨ds, body⟩
+    return ⟨ds, body, strict⟩
   | n + 1, ⟨.lexical writable, _, _⟩ :: ts, ds, acc => do
     let (acc, ts) ← bindings writable n ts acc
-    statements n ts ds acc
+    statements strict n ts ds acc
   | n + 1, ⟨.functionKw, s, _⟩ :: ts, ds, acc => do
-    let (d, ts) ← declaration n s ts
-    statements n ts (d :: ds) acc
+    let (d, ts) ← declaration strict n s ts
+    statements strict n ts (d :: ds) acc
   | n + 1, ts, ds, acc => do
     let (stmt, ts) ← statement n false ts
-    statements n ts ds (stmt :: acc)
+    statements strict n ts ds (stmt :: acc)
 
-def parseBody (ts : List Token) := statements ts.length ts [] []
+def parseBody (ts : List Token) : Except Diagnostic ScriptBody := do
+  let (strict, body) := directives ts
+  if strict && body.any (·.kind == .withKw) then strictNames body (peek body.reverse).span.stop
+  let script ← statements strict body.length body [] []
+  if strict then strictNames body (peek body.reverse).span.stop
+  return script
 
 end Lemma.Script.Functions
 

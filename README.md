@@ -7,7 +7,8 @@ Both use the same [parser and evaluator](Lemma.lean).
 The runtime supports a small [subset of JavaScript](docs/runtime.md#accepted-language).
 You can use integer arithmetic with `+` and `*`, string concatenation, Boolean
 negation, block-scoped `let` and `const`, destructuring, compound assignment,
-`if`/`else`, and single-parameter functions. Loops and imports are still unsupported.
+`if`/`else`, strict directives, and functions with zero or one parameter.
+Loops and imports are still unsupported.
 
 ## Run a script
 

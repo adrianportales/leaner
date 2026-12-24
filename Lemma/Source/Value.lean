@@ -17,12 +17,23 @@ inductive Value where
 
 /-- Observe exception kinds without allocating Error objects. -/
 inductive Fault where
+  | genericError
+  | evalError
   | referenceError
   | typeError
   | rangeError
   | syntaxError
   | uriError
   deriving Repr, DecidableEq
+
+def Fault.constructorName : Fault → String
+  | .genericError => "Error"
+  | .evalError => "EvalError"
+  | .referenceError => "ReferenceError"
+  | .typeError => "TypeError"
+  | .rangeError => "RangeError"
+  | .syntaxError => "SyntaxError"
+  | .uriError => "URIError"
 
 def Value.nullish : Value → Bool
   | .undefined | .null => true

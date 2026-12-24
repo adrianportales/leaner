@@ -59,31 +59,51 @@ regression checks can distinguish execution from missing prerequisites.
 | Passed | Silent normal completion, an expected raw parse SyntaxError or a matching runtime exception. |
 | Unsupported | The executable rejected the syntax, output or budget. |
 | Failed | Unexpected output, failure phase, exception or completion. |
-| Blocked | A prerequisite such as strict mode, a module loader, async support, an include or a host flag is missing. Only the first blocker is counted. |
+| Blocked | A prerequisite such as a module loader, async support, an include or a host flag is missing. Only the first blocker is counted. |
 | Error | Timeout, crash or unexpected process exit. |
 
 ### Shared Script harness
 
 Raw scripts still run unchanged in individual CLI processes. For synchronous
-sloppy Scripts the [Lean harness](Harness.lean) creates a fresh environment
+sloppy and strict Scripts the [Lean harness](Harness.lean) creates a fresh environment
 for every variant. It runs requested includes in metadata order and the
 original test as separate scripts sharing global bindings and functions.
 The process batches requests, discarding the environment after each test.
-Each script has the runtime's 4,096-byte and 8,192-step limits.
+The runner and probe prepend `"use strict";` followed by LF only to the
+strict test body. Includes keep their own directives. Each script has
+the runtime's 4,096-byte and 8,192-step limits, including the inserted bytes.
 
 The [upstream rules](https://github.com/tc39/test262/blob/61dc4de40b466df629a796773055b825e7a9e8fe/INTERPRETING.md#host-defined-functions)
 allow native overrides. The driver checks the normalized SHA-256 digests of
 `assert.js` and `sta.js` before using the supported bindings in place of
 evaluating their JavaScript bodies. Direct statement calls support
-`assert`, `assert.sameValue`, `assert.notSameValue`, `assert.compareArray`
+`assert`, `assert.sameValue`, `assert.notSameValue`, `assert.compareArray`, `assert.throws`
 and `$DONOTEVALUATE`. Arguments, including messages, run left to right.
 Comparisons preserve NaN equality and the sign of zero. Array comparison
 covers dense arrays of primitives. Failed assertions and errors in includes
 cannot satisfy a negative test. Runtime negatives require the specified
-exception type. Missing globals are unsupported.
+exception type.
 
-Strict mode, modules, async, non-raw parse negatives, unsupported host flags,
-`assert.throws`, object identity and the full `$262` API remain outside this
+`assert.throws` accepts a declared function by name, an anonymous
+zero-parameter function or a zero-parameter arrow. The runner invokes it
+with no arguments and checks the exact error kind. It supports unshadowed
+`Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`,
+`TypeError` and `URIError`. A normal return or a different error fails
+the assertion. An exception in the message argument occurs before invocation.
+Missing standard globals and unsupported operations cannot satisfy the assertion.
+
+```js
+let count = 0;
+assert.throws(TypeError, () => {
+  count += 1;
+  const fixed = 3;
+  fixed = 4;
+});
+assert.sameValue(count, 1);
+```
+
+Modules, async, non-raw parse negatives, unsupported host flags, custom error
+constructors, object identity and the full `$262` API remain outside this
 subset. See `summary.json` for separate totals by mode and `variants.jsonl`
 for individual blockers. The parser probe uses the ordinary CLI grammar,
 so a host assertion can execute even when the probe reports unsupported.
@@ -93,7 +113,7 @@ means no detected regression within this scope.
 
 [Probe.lean](Probe.lean) also feeds every non-module variant to the lemmajs parser,
 including blocked ones. It prepends the required directive for strict variants.
-Unsupported strict directives and the 4,096-byte input limit affect these counts.
+The 4,096-byte input limit also applies to the probe.
 This pass never evaluates a script and cannot award a conformance pass.
 
 ## Record progress

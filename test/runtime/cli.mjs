@@ -37,6 +37,13 @@ test('the standalone executable reads scripts with an empty environment', t => {
   }
 
   script(hello, '7\n');
+  script('"use strict";function f(){return 7;}console.log(f());', '7\n');
+  script('"use strict";missing=1;', '', 1, /referenceError/);
+  script('function f(){"use strict";undefined=1;}f();', '', 1, /typeError/);
+  script('"use strict";console.log(1);if(false){let eval;}', '', 1, /syntax error/);
+  script('"use strict";let obj={static:1};console.log(obj.static);', '1\n');
+  script('function f([x]){"use strict";return x;}', '', 1, /syntax error/);
+  script('throw new TypeError("broken");', '', 1, /typeError/);
   script(readFileSync(join(root, 'examples/runtime/flip.js')), 'false\ntrue\n');
   script(readFileSync(join(root, 'examples/runtime/choose.js')), 'hello\nfallback\n');
   script('function f(x){if(x) return 1; else return 2;}console.log(f(""));console.log(f("0"));',

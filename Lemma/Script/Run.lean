@@ -11,6 +11,7 @@ open Source
 structure Scope where
   locals : Bindings
   globals : Bindings
+  strict : Bool
 
 def declarations (body : List Stmt) : List (String × Bool) :=
   body.flatMap fun
@@ -34,7 +35,20 @@ private def Scope.store (env : Scope) (name : String) (v : Datum) (initializing 
     Except Fault Scope := do
   if bound name env.locals then
     return { env with locals := ← env.locals.update name v initializing }
+  if !initializing && name == "undefined" && !bound name env.globals then
+    if env.strict then throw .typeError
+    return env
   return { env with globals := ← env.globals.update name v initializing }
+
+def errorConstructor : String → Option Fault
+  | "Error" => some .genericError
+  | "EvalError" => some .evalError
+  | "TypeError" => some .typeError
+  | "ReferenceError" => some .referenceError
+  | "RangeError" => some .rangeError
+  | "SyntaxError" => some .syntaxError
+  | "URIError" => some .uriError
+  | _ => none
 
 inductive Kont where
   | hostArgs (name : String) (pending : List Term) (rev : List Datum) (next : List Stmt)
@@ -51,7 +65,9 @@ inductive Kont where
   | right (span : Span) (op : Op) (rhs : Term)
   | apply (span : Span) (op : BinOp) (lhs : Datum)
   | invoke (callee : Option Decl)
-  | resume (caller : Bindings)
+  | resume (caller : Bindings) (strict : Bool)
+  | raise (span : Span) (fault : Fault)
+  | hostGuard (expected : Fault) (depth : Nat) (strict : Bool) (next : List Stmt)
 
 inductive Control where
   | hostCall (name : String) (args : List Datum) (next : List Stmt) (env : Scope) (stack : List Kont)
@@ -68,7 +84,7 @@ def maxStringUnits := 16384
 
 -- Each selection keeps its source until pop. A default runs in the current
 -- environment, after earlier bindings and before later initializations.
-private def unpack (v : Datum) (env : Scope) (rest : List Kont) (initializing : Bool)
+private def unpack (ds : List Decl) (v : Datum) (env : Scope) (rest : List Kont) (initializing : Bool)
     (parents : List Datum) (actions : Pattern) : Control :=
   match actions with
   | [] => .value v env rest
@@ -78,7 +94,8 @@ private def unpack (v : Datum) (env : Scope) (rest : List Kont) (initializing : 
       Control.value child env (.unpack tail initializing (v :: parents) :: rest)
     match action with
     | .bind span name =>
-      if !initializing && !(bound name env.locals || bound name env.globals) then
+      if !initializing && !(bound name env.locals || bound name env.globals) &&
+          ((!env.strict && name != "undefined") || ds.any (·.name == name)) then
         .rejected ⟨.unsupported, span, "assignment requires a lexical binding"⟩
       else
         match env.store name v initializing with
@@ -125,8 +142,8 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
   | .ready [] _ [] => some ([], .done)
   | .ready [] env (.leave next :: rest) =>
     some ([], .ready next { env with locals := env.locals.leave } rest)
-  | .ready [] env (.resume caller :: rest) =>
-    some ([], .value (.primitive .undefined) { env with locals := caller } rest)
+  | .ready [] env (.resume caller strict :: rest) =>
+    some ([], .value (.primitive .undefined) { env with locals := caller, strict } rest)
   | .ready [] _ _ => none
   | .ready (stmt :: next) env k =>
     match stmt with
@@ -151,6 +168,17 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | none => some ([], .ready [] env caller)
       | some e => some ([], .eval e env caller)
     | .discard _ call => some ([], .eval call env (.discard next :: k))
+    | .hostTry span .. =>
+      some ([], .rejected ⟨.unsupported, span, "host callback requires a harness"⟩)
+    | .raise span ctor message =>
+      match errorConstructor ctor with
+      | some fault =>
+        if (env.lookup ctor).isSome || ds.any (·.name == ctor) then
+          some ([], .rejected ⟨.unsupported, span, "shadowed error constructor"⟩)
+        else match message with
+          | none => some ([], .threw fault)
+          | some arg => some ([], .eval arg env (.raise span fault :: k))
+      | none => some ([], .rejected ⟨.unsupported, span, "unknown error constructor"⟩)
     | .hostCall _ name [] => some ([], .hostCall name [] next env k)
     | .hostCall _ name (arg :: args) =>
       some ([], .eval arg env (.hostArgs name args [] next :: k))
@@ -163,15 +191,19 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .number _ n => some ([], .value (.primitive (.number (.ofNat n))) env k)
     | .string _ units => some ([], .value (.primitive (.string units)) env k)
     | .boolean _ b => some ([], .value (.primitive (.bool b)) env k)
+    | .undefinedLit _ => some ([], .value (.primitive .undefined) env k)
     | .nullLit _ => some ([], .value (.primitive .null) env k)
     | .literal _ array items => some ([], collect array items [] env k)
     | .property span base key => some ([], .eval base env (.property span key :: k))
     | .assign span name op rhs =>
       let write := Kont.write name :: k
-      if !(bound name env.locals || bound name env.globals) then
-        if op != .set && name != "undefined" && !ds.any (·.name == name) then
-          some ([], .threw .referenceError)
-        else some ([], .rejected ⟨.unsupported, span, "assignment requires a lexical binding"⟩)
+      if !(bound name env.locals || bound name env.globals) && name != "undefined" then
+        if ds.any (·.name == name) || (op == .set && !env.strict) then
+          some ([], .rejected ⟨.unsupported, span, "assignment requires a lexical binding"⟩)
+        else if op == .set then
+          -- PutValue on an unresolvable strict reference follows RHS evaluation.
+          some ([], .eval rhs env write)
+        else some ([], .threw .referenceError)
       else if op == .set then some ([], .eval rhs env write)
       else
         -- Capture the left value before evaluating any RHS side effects.
@@ -211,12 +243,17 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         | some d => some ([], .eval arg env (.invoke (some d) :: k))
   | .value v env k =>
     match k with
+    | .hostGuard .. :: _ => none
+    | .raise span fault :: _ =>
+      match v with
+      | .primitive _ => some ([], .threw fault)
+      | _ => some ([], .rejected ⟨.unsupported, span, "aggregate error message"⟩)
     | .hostArgs name [] rev next :: rest =>
       some ([], .hostCall name (v :: rev).reverse next env rest)
     | .hostArgs name (arg :: args) rev next :: rest =>
       some ([], .eval arg env (.hostArgs name args (v :: rev) next :: rest))
     | .unpack actions initializing parents :: rest =>
-      some ([], unpack v env rest initializing parents actions)
+      some ([], unpack ds v env rest initializing parents actions)
     | .collect array key tail rev :: rest =>
       some ([], collect array tail ((key, v) :: rev) env rest)
     | .property span key :: rest =>
@@ -247,12 +284,12 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .invoke none :: _ => some ([], .threw .typeError)
     | .invoke (some d) :: rest =>
       let locals := (Env.empty : Bindings).enter ((names d.param).map (·, true))
-      let next := Kont.unpack d.param true [] :: .beginBody d.body :: .resume env.locals :: rest
-      some ([], .value v { env with locals } next)
+      let next := Kont.unpack d.param true [] :: .beginBody d.body :: .resume env.locals env.strict :: rest
+      some ([], .value v { env with locals, strict := d.strict } next)
     | .beginBody body :: rest =>
       let locals := env.locals.enter (declarations body)
       some ([], .ready body { env with locals } rest)
-    | .resume caller :: rest => some ([], .value v { env with locals := caller } rest)
+    | .resume caller strict :: rest => some ([], .value v { env with locals := caller, strict } rest)
     | .discard next :: rest => some ([], .ready next env rest)
     | .print span next :: rest =>
       let resume := Control.ready next env rest
@@ -281,10 +318,10 @@ private theorem bound_enter (outer : Bindings) (names : List (String × Bool)) (
 
 /-- A read immediately after scope entry cannot fall back to a global or
 function of the same name, regardless of the outer environment. -/
-theorem step_temporal_dead_zone (host : Host) (ds : List Decl) (outer globals : Bindings)
+theorem step_temporal_dead_zone (host : Host) (ds : List Decl) (outer globals : Bindings) (strict : Bool)
     (names : List (String × Bool)) (name : String) (span : Span) (k : List Kont)
     (h : name ∈ names.map Prod.fst) :
-    step host ds (.eval (.ref span name) ⟨outer.enter names, globals⟩ k) =
+    step host ds (.eval (.ref span name) ⟨outer.enter names, globals, strict⟩ k) =
       some ([], .threw .referenceError) := by
   simp [step, Scope.lookup, bound_enter outer names name h, Env.read_enter, h]
 
@@ -298,13 +335,13 @@ theorem run_choose (host : Host) (ds : List Decl) (fuel : Nat) (v : Datum)
 
 /-- Finishing a function body restores the caller and supplies undefined. -/
 theorem run_fallthrough (host : Host) (ds : List Decl) (fuel : Nat)
-    (env : Scope) (caller : Bindings) (rest : List Kont) :
-    (machine host ds).run (fuel + 1) (.ready [] env (.resume caller :: rest)) =
-    (machine host ds).run fuel (.value (.primitive .undefined) { env with locals := caller } rest) := by
+    (env : Scope) (caller : Bindings) (strict : Bool) (rest : List Kont) :
+    (machine host ds).run (fuel + 1) (.ready [] env (.resume caller strict :: rest)) =
+    (machine host ds).run fuel (.value (.primitive .undefined) { env with locals := caller, strict } rest) := by
   rfl
 
 def evaluate (host : Host) (fuel : Nat) (script : ScriptBody) : Except Diagnostic Outcome :=
-  let env : Scope := ⟨.empty, (Env.empty : Bindings).enter (declarations script.body)⟩
+  let env : Scope := ⟨.empty, (Env.empty : Bindings).enter (declarations script.body), script.strict⟩
   let (events, state) := (machine host script.decls).run fuel (.ready script.body env [])
   match state with
   | .done => .ok ⟨events, .normal⟩

@@ -30,6 +30,23 @@ example : checkRun "console.log(134217728*67108864+(1+1));" =
 private def file (s : String) (fuel := defaultFuel) :=
   (runFileBytes s.toUTF8.data.toList .console fuel).toOption
 
+-- Directives affect the containing Script or function, including calls
+-- made after leaving a strict callee. An escaped literal is not a directive.
+example : file "'other';'use strict';unknown=1;" =
+    some ⟨[], .threw .referenceError⟩ := by decide +kernel
+example : file "function f(){'use strict';undefined=1;}f();" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
+example : file "function f(){'use strict';}f();undefined=1;" =
+    some ⟨[], .normal⟩ := by decide +kernel
+example : file "'use strict';function f(x){undefined=1;}f(2);" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
+example : file "'use\\x20strict';undefined=1;" =
+    some ⟨[], .normal⟩ := by decide +kernel
+example : file "'use strict';let implements=1;" = none := by decide +kernel
+example : file "function f([x]){'use strict';}" = none := by decide +kernel
+example : file "'use strict';function f(x){console.log(x);return x;}missing=f(2);" =
+    some ⟨[.log (.ofNat 2)], .threw .referenceError⟩ := by decide +kernel
+
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =
     some ⟨[.boolean true], .exhausted⟩ := by decide +kernel

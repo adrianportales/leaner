@@ -23,5 +23,4 @@ def main (args : List String) : IO Unit := do
     let [mode, path] := (line.dropRight 1).splitOn "\t"
       | throw <| IO.userError "expected a mode and file"
     let data ← readSource path
-    let prefixBytes := if mode == "strict" then "\"use strict\";\n".toUTF8 else ByteArray.empty
-    IO.println (probe (prefixBytes ++ data).data.toList)
+    IO.println (probe (Test262Sources.script mode data))

@@ -452,11 +452,6 @@ inductive Signal where
   | blocked (reason : String)
   deriving Repr, DecidableEq
 
-def faultName : Fault → String
-  | .referenceError => "ReferenceError"
-  | .typeError => "TypeError"
-  | .rangeError => "RangeError"
-  | .syntaxError => "SyntaxError"
-  | .uriError => "URIError"
+abbrev faultName := Fault.constructorName
 
 end Lemma.Source.Heap

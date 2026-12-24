@@ -17,7 +17,7 @@ scripts without the build tools.
 
 ```text
 Script     ::= (Declaration | Lexical | Statement)*
-Declaration ::= "function" Name "(" Target ")" Block
+Declaration ::= "function" Name "(" Target? ")" Block
 Block      ::= "{" (Lexical | Statement)* "}"
 Lexical    ::= "let" Binding ("," Binding)* ";"
              | "const" Init ("," Init)* ";"
@@ -25,7 +25,8 @@ Binding    ::= Name | Init
 Init       ::= Target "=" Expr
 Target     ::= Name | ArrayPattern | ObjectPattern
 Statement  ::= ";" | Block | "console" "." "log" "(" Expr ")" ";"
-             | Name "(" Expr ")" ";" | Name AssignOp Expr ";"
+             | Name "(" Expr? ")" ";" | Name AssignOp Expr ";"
+             | Name ";" | StringLiteral ";" | "throw" "new" Name "(" Expr? ")" ";"
              | ArrayPattern "=" Expr ";" | "(" Target "=" Expr ")" ";"
              | "if" "(" Expr ")" Statement ("else" Statement)?
              | "return" Expr? ";"  (inside a function only)
@@ -37,7 +38,7 @@ Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom Access*
 Access     ::= "." Name | "[" (Decimal | StringLiteral) "]"
 Atom       ::= Decimal | StringLiteral | "(" Expr ")" | "true" | "false" | "null"
-             | Name | Name "(" Expr ")" | ArrayLiteral | ObjectLiteral
+             | Name | Name "(" Expr? ")" | ArrayLiteral | ObjectLiteral
 Name       ::= IdentifierStart IdentifierPart*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
@@ -58,11 +59,42 @@ are unsupported. Semicolons are explicit.
 
 [flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
 Top-level functions are available throughout the script, with the last
-declaration of a name taking precedence. Each call binds one
-argument in a fresh scope. A call used as a statement runs for its side
+declaration of a name taking precedence. Each call has a fresh scope.
+Functions accept zero or one parameter. A missing argument supplies
+`undefined`. A call used as a statement runs for its side
 effects and discards its result. Only direct calls are supported.
 Nested function declarations and first-class function values are unsupported.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
+
+### Strict mode and errors
+
+An unescaped `"use strict";` or `'use strict';` in the initial sequence
+of string statements enables strict mode for the Script or function.
+Functions inherit the mode of their declaration. A directive in a function
+with a destructured parameter is a syntax error. The runtime checks strict
+reserved names and rejects bindings or writes to `eval` and `arguments`
+in strict code. Reading those special values is still unsupported.
+
+In strict code, writing the global `undefined` throws a `TypeError`.
+Assigning to an unresolved name throws a `ReferenceError` after the
+right side runs. Creating implicit globals remains unsupported.
+For example, this script throws a `TypeError` when `update` runs.
+
+```js
+function update() {
+  "use strict";
+  undefined = 3;
+}
+update();
+```
+
+`throw new TypeError("bad input");` raises a modeled exception. The runtime
+tracks the constructor name for the seven standard errors listed in the
+[harness guide](../test/test262/README.md#shared-script-harness). It evaluates
+an optional primitive message. Error objects, custom constructors and
+general JavaScript `try`/`catch` are still unsupported.
+
+### Lexical scope
 
 [Lexical declarations](https://tc39.es/ecma262/2025/#sec-let-and-const-declarations)
 can appear in scripts, function bodies and blocks. Use braces around a

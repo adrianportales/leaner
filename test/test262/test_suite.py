@@ -18,7 +18,8 @@ class SuiteTests(unittest.TestCase):
     def test_requirements(self):
         row = dict(mode="raw", flags=["raw"], includes=[])
         self.assertIsNone(blocker(row))
-        self.assertEqual(blocker(dict(row, mode="strict")), "strict mode")
+        self.assertIsNone(blocker(dict(row, mode="strict", flags=["onlyStrict"])))
+        self.assertEqual(blocker(dict(row, mode="strict")), "host flags")
         self.assertEqual(blocker(dict(row, mode="module")), "module loader")
         self.assertEqual(blocker(dict(row, flags=["async"])), "async host")
         self.assertEqual(blocker(dict(row, includes=["assert.js"])), "raw includes")
@@ -71,7 +72,7 @@ class SuiteTests(unittest.TestCase):
             def case(source, includes=(), negative=None):
                 path = f"test-{len(rows)}.js"
                 (Path(tmp) / path).write_text(source)
-                rows.append(dict(path=path, includes=includes, negative=negative))
+                rows.append(dict(path=path, mode="sloppy", includes=includes, negative=negative))
 
             expected = dict(phase="runtime", type="ReferenceError")
             case("assert.sameValue(total,3);assert.sameValue(bump(1),4);", ["one.js", "two.js"])
@@ -98,6 +99,49 @@ class SuiteTests(unittest.TestCase):
                 "passed", "failed", "passed", "passed", "passed", "unsupported",
                 "unsupported", "failed", "passed", "failed", "unsupported", "passed",
             ])
+
+    def test_strict_scripts_and_throw_callbacks(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
+            folder = Path(tmp) / "harness"
+            folder.mkdir()
+            (folder / "helper.js").write_text("function sloppy(){undefined=1;}")
+            cases = [
+                ("assert.throws(TypeError,function(){const x=1;x=2;});", "passed"),
+                ("assert.throws(ReferenceError,()=>x);let x;", "passed"),
+                ("let x=0;assert.throws(ReferenceError,()=>{unknown=x+=1;});assert.sameValue(x,1);", "passed"),
+                ("function f(){throw new RangeError('x');}assert.throws(RangeError,f,'message');", "passed"),
+                ("assert.throws(TypeError,()=>{throw new ReferenceError();});", "failed"),
+                ("assert.throws(TypeError,()=>{return 7;});", "failed"),
+                ("assert.throws(TypeError,()=>{});", "failed"),
+                ("assert.throws(ReferenceError,()=>Object);", "unsupported"),
+                ("assert.throws(TypeError,()=>{assert(false);});", "failed"),
+                ("assert.throws(TypeError,()=>{let []=null;},null.x);", "failed"),
+                ("let TypeError=1;assert.throws(TypeError,()=>null.x);", "unsupported"),
+                ("sloppy();assert.throws(TypeError,()=>{undefined=1;});", "passed"),
+                ("function f(x){assert.throws(TypeError,()=>{{x+=1;let y=null.x;}});return x;}"
+                 "assert.sameValue(f(3),4);", "passed"),
+                ("assert.throws(TypeError,()=>{assert.throws(ReferenceError,()=>x);let y=null.x;});", "passed"),
+                ("function f({}){}assert.throws(TypeError,()=>{f();});", "passed"),
+                ("function f(){throw new TypeError();}assert.throws(TypeError,()=>{f();});", "passed"),
+                ("assert.throws(ReferenceError,()=>{let x=x;});", "passed"),
+                ("assert.throws(Error,()=>{throw new Error('boom');});", "passed"),
+                ("assert.throws(Error,()=>{throw new TypeError();});", "failed"),
+                ("assert.throws(EvalError,()=>{throw new EvalError();});", "passed"),
+                ("let notCallable=null;assert.throws(TypeError,notCallable);", "failed"),
+                ("assert.throws(ReferenceError,()=>{[Object]=[1];});", "unsupported"),
+                ("assert.throws(TypeError,()=>{throw new TypeError();},unknown);", "unsupported"),
+            ]
+            rows = []
+            for i, (source, _) in enumerate(cases):
+                path = f"strict-{i}.js"
+                (Path(tmp) / path).write_text(source)
+                rows.append(dict(path=path, mode="strict", includes=["helper.js"], negative=None))
+            rows.append(dict(rows[11], mode="sloppy"))
+            results = run_harness(rows)
+            for (source, expected), (status, reason) in zip(cases, results[:-1], strict=True):
+                with self.subTest(source=source):
+                    self.assertEqual(status, expected, reason)
+            self.assertEqual(results[-1], ("failed", "assertion"))
 
     def test_wrong_phase_and_unsupported_are_never_passes(self):
         syntax = b"file.js:1:1: syntax error: misplaced hashbang"
