@@ -47,9 +47,10 @@ private def same (a b : Datum) : Except String Bool :=
   match a, b with
   | .primitive x, .primitive y => .ok (decide (x = y))
   | .ctor x, .ctor y => .ok (x == y)
+  | .methodRef a x s, .methodRef b y t => .ok (a == b && x == y && s == t)
   | .constructed _ x _, .constructed _ y _ => .ok (x == y)
   | .primitive _, _ | _, .primitive _ | .ctor _, _ | _, .ctor _
-  | .constructed .., _ | _, .constructed .. => .ok false
+  | .constructed .., _ | _, .constructed .. | .methodRef .., _ | _, .methodRef .. => .ok false
   | _, _ => .error "unsupported"
 
 private def compareItems : List Datum → List Datum → Except String Bool
@@ -170,13 +171,14 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
 
 def runScript (realm : Realm) (bytes : List UInt8) : Except String Realm := do
   let tokens ← (tokenize bytes).mapError diagnostic
-  let body ← (parseBody (← hostTokens tokens)).mapError diagnostic
+  let body ← (parseBody (← hostTokens tokens) realm.heap.templates.size).mapError diagnostic
   let cells := declarations body.body
   let existing := fun name =>
     ((Scope.mk .empty realm.globals false realm.nextId realm.heap).lookup name).isSome || realm.functions.any (·.name == name)
   if cells.any (existing ·.1) || body.decls.any (existing ·.name) then
     throw "unsupported"
-  let env : Scope := ⟨.empty, realm.globals.enter cells, body.strict, realm.nextId, realm.heap⟩
+  let heap := { realm.heap with templates := realm.heap.templates ++ body.templates }
+  let env : Scope := ⟨.empty, realm.globals.enter cells, body.strict, realm.nextId, heap⟩
   execute (body.decls ++ realm.functions) defaultFuel (.ready body.body env [])
 
 def runCase (readSource : Test262Sources.Reader) (mode test : String) (includes : List String) : IO String := do

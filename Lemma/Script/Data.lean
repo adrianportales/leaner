@@ -3,32 +3,35 @@ import Lemma.Source.Env
 namespace Lemma.Script.Functions
 open Source
 
--- Each top-level declaration has a unique binding in the shared realm.
--- Keep its identity distinct from a native constructor with the same name.
+-- Class names are display names. Each evaluation has its own identity,
+-- including repeated executions of an anonymous or named class expression.
 inductive Constructor where
   | native (fault : Fault)
   | declared (name : String)
-  | classId (name : String) (base : Option Fault)
+  | classId (serial : Nat) (name : String) (base : Option Fault)
   | test262
   deriving DecidableEq
 
 def Constructor.name : Constructor → String
   | .native fault => fault.constructorName
-  | .declared name | .classId name _ => name
+  | .declared name | .classId _ name _ => name
   | .test262 => "Test262Error"
 
 def Constructor.nativeBase : Constructor → Option Fault
   | .native fault => some fault
-  | .classId _ base => base
+  | .classId _ _ base => base
   | _ => none
 
 -- Immutable aggregate values for literal sources and rest bindings. Property
 -- mutation, prototypes and implicit object-to-primitive conversion need a heap.
 inductive Datum where
+  -- Internal indirection for local bindings captured by class expressions.
+  | cell (index : Nat)
   | primitive (value : Value)
   | array (items : List Datum)
   | object (fields : List (String × Datum))
   | ctor (identity : Constructor)
+  | methodRef (owner : Constructor) (key : String) (isStatic : Bool)
   | constructed (identity : Constructor) (serial : Nat) (fields : List (String × Datum))
 
 abbrev Bindings := Env Datum
@@ -66,6 +69,9 @@ private def index? (key : String) : Option Nat := do
 -- Return none when a lookup would need a prototype supplied by the host.
 def property (v : Datum) (key : String) : Option Datum := do
   match v with
+  | .methodRef _ name _ =>
+    if key == "name" then return .primitive (.string (name.toList.map (·.toNat.toUInt16)))
+    failure
   | .ctor identity =>
     if key == "name" then return .primitive (.string (identity.name.toList.map (·.toNat.toUInt16)))
     failure

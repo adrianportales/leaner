@@ -11,7 +11,9 @@ negation, block-scoped `let` and `const`, destructuring, compound assignment,
 [Exception handling](docs/runtime.md#strict-mode-and-errors) includes
 `try`/`catch`/`finally`, rethrows and custom error constructors.
 [Classes](examples/runtime/classes.js) support constructors, `super()`,
-public fields, accessors, instance and static methods, and static blocks.
+public and private fields, accessors, instance and static methods, and static
+blocks. [Private counter](examples/runtime/private-counter.js) uses a class
+expression with a computed method name.
 Loops and imports are still unsupported.
 
 ## Run a script

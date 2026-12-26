@@ -71,7 +71,9 @@ example : lexKinds "𐐀\\u200Cβ" =
     some [(.ident "𐐀\u200cβ", ⟨0, 12⟩), (.eof, ⟨12, 12⟩)] := by decide +kernel
 example : issue "\\u{23}!" = some (.syntaxError, 0) := by decide +kernel
 example : issue "#\\u0021" = some (.syntaxError, 1) := by decide +kernel
-example : issue "#\\u0061" = some (.unsupported, 0) := by decide +kernel
+example : lexKinds "#\\u0061" =
+    some [(.privateName "a", ⟨0, 7⟩), (.eof, ⟨7, 7⟩)] := by decide +kernel
+example : issue "#\\u0061" = some (.syntaxError, 0) := by decide +kernel
 example : issue "a\\u002D" = some (.syntaxError, 1) := by decide +kernel
 example : issue "\\u{30}" = some (.syntaxError, 0) := by decide +kernel
 example : issue "\\u{110000}" = some (.syntaxError, 0) := by decide +kernel

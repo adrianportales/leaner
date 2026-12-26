@@ -16,7 +16,6 @@ structure Scope where
 
 def declarations (body : List Stmt) : List (String × Bool) :=
   body.flatMap fun
-    | .defineClass _ name .. => [(name, true)]
     | .declare _ target writable _ => (names target).map (·, writable)
     | _ => []
 
@@ -28,7 +27,10 @@ private def bound (name : String) : Bindings → Bool
   | .scope rest | .vector _ _ rest => bound name rest
 
 def Scope.lookup (env : Scope) (name : String) : Option (Except Fault Datum) :=
-  if bound name env.locals then some (env.locals.read name)
+  if bound name env.locals then
+    match env.locals.read name with
+    | .ok (.cell index) => some (env.heap.readCell index)
+    | result => some result
   else if bound name env.globals then some (env.globals.read name)
   else if name == "undefined" then some (.ok (.primitive .undefined))
   else none
@@ -36,6 +38,8 @@ def Scope.lookup (env : Scope) (name : String) : Option (Except Fault Datum) :=
 private def Scope.store (env : Scope) (name : String) (v : Datum) (initializing : Bool) :
     Except Fault Scope := do
   if bound name env.locals then
+    if let .ok (.cell index) := env.locals.read name then
+      return { env with heap := ← env.heap.writeCell index v initializing }
     return { env with locals := ← env.locals.update name v initializing }
   if !initializing && name == "undefined" && !bound name env.globals then
     if env.strict then throw .typeError
@@ -69,7 +73,22 @@ inductive Callback where
   | anonymous (body : List Stmt) (ownStrict : Bool)
   | nonCallable
 
+inductive Access where
+  | read (fromSuper : Bool)
+  | call (args : Term) (fromSuper : Bool)
+  | assign (op : AssignOp) (rhs : Term)
+
+abbrev ParsedMember := Member Stmt (Key Term)
+
 inductive Kont where
+  | classKey (span : Span) (info : ClassInfo) (item : ParsedMember) (pending : List ParsedMember)
+  | endKeys (strict : Bool)
+  | newExpr (span : Span) (args : Term)
+  | access (span : Span) (key : Key Term) (action : Access)
+  | computedKey (span : Span) (receiver : Datum) (action : Access)
+  | privateIn (span : Span) (key : String)
+  | writePrivate (receiver : Datum) (owner : Constructor) (key : String)
+  | initPrivate (receiver : Datum) (owner : Constructor) (key : String) (next : List Stmt)
   | hostArgs (name : String) (pending : List Term) (rev : List Datum) (next : List Stmt)
   | neg
   | choose (yes no : List Stmt)
@@ -79,8 +98,6 @@ inductive Kont where
   | beginBody (body : List Stmt)
   | beginCatch (body : List Stmt)
   | collect (array : Bool) (key : String) (tail : List (String × Term)) (rev : List (String × Datum))
-  | property (span : Span) (key : String) (fromSuper : Bool)
-  | assignField (span : Span) (key : String) (op : AssignOp) (rhs : Term)
   | compoundField (span : Span) (receiver : Datum) (key : String) (op : AssignOp) (rhs : Term)
   | writeField (span : Span) (receiver : Datum) (key : String)
   | write (name : String)
@@ -97,7 +114,6 @@ inductive Kont where
   | construct (span : Span) (id target : Constructor)
   | bindThis (span : Span) (home : Constructor)
   | supply (value : Datum)
-  | selectMethod (span : Span) (key : String) (args : Term) (fromSuper : Bool)
   | callMethod (owner : Constructor) (receiver : Datum) (param : Pattern) (body : List Stmt)
   | setField (address : Address) (key : String) (next : List Stmt)
   | finishCtor (derived : Bool)
@@ -126,6 +142,7 @@ private def enterBlock (body : List Stmt) (env : Scope) (k : List Kont) (next : 
 -- but still runs finalizers. An abrupt finalizer replaces its pending reason.
 private def unwind (reason : Abrupt) (env : Scope) (frame : Kont) (rest : List Kont) : Control :=
   match frame with
+  | .endKeys strict => .abrupt reason { env with locals := env.locals.leave, strict } rest
   | .leave _ => .abrupt reason { env with locals := env.locals.leave } rest
   | .resume caller strict =>
     let outer := { env with locals := caller, strict }
@@ -157,9 +174,11 @@ private def invoke (d : Decl) (arg : Datum) (env : Scope) (rest : List Kont)
   let stack := Kont.unpack d.param true [] :: .beginBody d.body :: cont
   .value arg { env with locals, strict := d.strict } stack
 
-private def methodLocals (home : Constructor) (receiver : Option Datum) : Bindings :=
-  .bind "this" false receiver (.bind "@home" false (some (.ctor home))
-    (.bind home.name false (some (.ctor home)) .empty))
+private def methodLocals (info : ClassInfo) (receiver : Option Datum) : Bindings :=
+  let outer := match info.binding with
+    | some name => Env.bind name false (some (.ctor info.id)) info.captured
+    | none => info.captured
+  .bind "this" false receiver (.bind "@home" false (some (.ctor info.id)) outer)
 
 -- The derived constructor's receiver is an uninitialized binding. Reach it
 -- through parameter and block frames without changing ordinary lexical init.
@@ -177,31 +196,70 @@ private def initializeFields (info : ClassInfo) (receiver : Datum) (isStatic : B
   let body := info.initializers isStatic
   if body.isEmpty then .value result env rest
   else
-    let locals := methodLocals info.id (some receiver)
+    let locals := methodLocals info (some receiver)
     .ready body { env with locals, strict := true }
       (.resume env.locals env.strict :: .supply result :: rest)
 
-private def defineClass (ds : List Decl) (span : Span) (name : String) (base : Option String)
-    (members : List (Member Stmt)) (env : Scope) (next : List Stmt) (k : List Kont) : Control := Id.run do
+private def propertyName (v : Datum) : Option String := do
+  let .primitive p := v | failure
+  let units := p.text
+  if units.any (fun u => 0xd800 ≤ u && u ≤ 0xdfff) then failure
+  return Strings.display units
+
+private def memberName : ParsedMember → Option (Key Term)
+  | .field _ key _ | .method _ key .. | .accessor _ _ key .. => some key
+  | _ => none
+
+private def resolveMember (item : ParsedMember) (key : String) : Member Stmt :=
+  match item with
+  | .constructor param body => .constructor param body
+  | .privateField s name init => .privateField s name (inferName ("#" ++ name) init)
+  | .field s _ init => .field s key (inferName key init)
+  | .method s _ param body => .method s key param body
+  | .accessor s w _ param body => .accessor s w key param body
+  | .staticBlock span body => .staticBlock span body
+
+-- Compute keys once, in source order, before running any static initializers.
+-- A pending key can suspend to call arbitrary supported script code.
+private def classKeys (info : ClassInfo) (pending : List ParsedMember)
+    (env : Scope) (k : List Kont) : Control := Id.run do
+  let mut rev := info.members
+  let mut tail := pending
+  for item in pending do
+    tail := tail.drop 1
+    match memberName item with
+    | some (.computed expr) =>
+      return .eval expr env (.classKey expr.span { info with members := rev } item tail :: k)
+    | some (.named key) => rev := resolveMember item key :: rev
+    | _ => rev := resolveMember item "" :: rev
+  let info := { info with members := rev.reverse, captured := env.locals.leave }
+  let heap := { env.heap with classes := info :: env.heap.classes }
+  return initializeFields info (.ctor info.id) true { env with heap } k (.ctor info.id)
+
+private def defineClass (ds : List Decl) (span : Span) (index : Nat) (inferred : String)
+    (env : Scope) (k : List Kont) : Control := Id.run do
+  let some spec := env.heap.templates[index]? | return .rejected ⟨.unsupported, span, "class template"⟩
   let mut ancestors := []
-  if let some parent := base then
+  if let some parent := spec.base then
+    if spec.name == some parent then return raiseFault env k .referenceError
     match env.lookup parent, resolveCtor env ds parent with
     | some (.error err), _ => return raiseFault env k err
     | some (.ok _), none => return raiseFault env k .typeError
     | _, some id => ancestors := env.heap.chain id
     | _, none => return .rejected ⟨.unsupported, span, "unknown superclass"⟩
-  let id := Constructor.classId name (ancestors.head?.bind Constructor.nativeBase)
-  let info : ClassInfo := ⟨id, ancestors, members⟩
-  let heap := { env.heap with classes := info :: env.heap.classes }
-  let stack := Kont.unpack [.bind span name] true [] :: .discard next :: k
-  return initializeFields info (.ctor id) true { env with heap } stack (.ctor id)
+  let id := Constructor.classId env.nextId (spec.name.getD inferred) (ancestors.head?.bind Constructor.nativeBase)
+  let info : ClassInfo := ⟨id, ancestors, [], spec.name, .empty⟩
+  let (outer, heap) := env.heap.capture env.locals
+  let locals := outer.enter (spec.name.toList.map (·, false))
+  let inner := { env with locals, heap, strict := true, nextId := env.nextId + 1 }
+  return classKeys info spec.members inner (.endKeys env.strict :: k)
 
 private def classConstructor (span : Span) (info : ClassInfo) (target : Constructor)
     (args : Datum) (env : Scope) (rest : List Kont) : Control :=
   let derived := !info.ancestors.isEmpty
   let receiver := Datum.constructed target env.nextId []
-  let outer := methodLocals info.id (if derived then none else some receiver)
-  let (param, body) := match info.method "constructor" false with
+  let outer := methodLocals info (if derived then none else some receiver)
+  let (param, body) := match info.constructor? with
     | some ctor => ctor
     | none =>
       let forward := Stmt.discard span (.superCall span (.ref span "@args"))
@@ -269,6 +327,7 @@ private def readProperty (span : Span) (receiver : Datum) (key : String) (fromSu
     home := some id
   match env.heap.lookup receiver key home with
   | .value result => return .value result env k
+  | .method owner .. => return .value (.methodRef owner key (receiver matches .ctor _)) env k
   | .accessor _ none => return .value (.primitive .undefined) env k
   | .accessor owner (some (params, body)) =>
     return .value (.array []) env (.callMethod owner receiver params body :: k)
@@ -298,6 +357,32 @@ private def compound (span : Span) (old : Datum) (op : AssignOp) (rhs : Term)
       | .nullish => !old.nullish
       | _ => false
     if skip then .value old env k else .eval rhs env (write :: k)
+
+private def publicAccess (span : Span) (receiver : Datum) (key : String) (action : Access)
+    (env : Scope) (k : List Kont) : Control :=
+  match action with
+  | .read fromSuper => readProperty span receiver key fromSuper env k
+  | .call args fromSuper => selectMethod span receiver key args fromSuper env k
+  | .assign op rhs =>
+    if ["constructor", "__proto__", "prototype"].contains key then
+      .rejected ⟨.unsupported, span, "constructor or prototype mutation"⟩
+    else if receiver.address.isNone && !receiver.nullish then
+      .rejected ⟨.unsupported, span, "unsupported field target"⟩
+    else if op == .set then .eval rhs env (.writeField span receiver key :: k)
+    else readProperty span receiver key false env (.compoundField span receiver key op rhs :: k)
+
+private def privateAccess (span : Span) (receiver : Datum) (key : String) (action : Access)
+    (env : Scope) (k : List Kont) : Control := Id.run do
+  let some owner := env.heap.privateOwner key env.locals
+    | return .rejected ⟨.unsupported, span, "private field context"⟩
+  let write := Kont.writePrivate receiver owner key
+  -- Simple assignment evaluates its RHS before the private brand check.
+  if let .assign .set rhs := action then return .eval rhs env (write :: k)
+  let some v := env.heap.slot receiver owner key | return raiseFault env k .typeError
+  match action with
+  | .read _ => return .value v env k
+  | .assign op rhs => return compound span v op rhs env write k
+  | .call .. => return .rejected ⟨.unsupported, span, "calling a private field"⟩
 
 -- Nested f(x) = x + x can double a string on each call within the
 -- step budget. Check every computed value before passing it to a caller.
@@ -400,8 +485,11 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         | some (target, code) => Kont.handler target code :: tail
         | none => tail
       some ([], enterBlock body env stack)
-    | .defineClass span name base items =>
-      some ([], defineClass ds span name base items env next k)
+    | .initPrivate span key rhs =>
+      match env.locals.read "this", env.locals.read "@home" with
+      | .ok receiver, .ok (.ctor owner) =>
+        some ([], .eval rhs env (.initPrivate receiver owner key next :: k))
+      | _, _ => some ([], .rejected ⟨.unsupported, span, "private field initializer"⟩)
     | .setField span key rhs =>
       match env.lookup "this" with
       | some (.error err) => some ([], raiseFault env k err)
@@ -425,9 +513,12 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .undefinedLit _ => some ([], .value (.primitive .undefined) env k)
     | .nullLit _ => some ([], .value (.primitive .null) env k)
     | .literal _ array items => some ([], collect array items [] env k)
-    | .property span base key => some ([], .eval base env (.property span key false :: k))
-    | .superProperty span key => some ([], .eval (.receiver span) env (.property span key true :: k))
-    | .fieldAssign span base key op rhs => some ([], .eval base env (.assignField span key op rhs :: k))
+    | .classExpr span index inferred => some ([], defineClass ds span index inferred env k)
+    | .newExpr span callee args => some ([], .eval callee env (.newExpr span args :: k))
+    | .privateIn span key rhs => some ([], .eval rhs env (.privateIn span key :: k))
+    | .property span base key => some ([], .eval base env (.access span key (.read false) :: k))
+    | .superProperty span key => some ([], .eval (.receiver span) env (.access span key (.read true) :: k))
+    | .fieldAssign span base key op rhs => some ([], .eval base env (.access span key (.assign op rhs) :: k))
     | .assign span name op rhs =>
       let write := Kont.write name :: k
       if !(bound name env.locals || bound name env.globals) && name != "undefined" then
@@ -461,7 +552,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | none => some ([], .rejected ⟨.unsupported, span, "this requires a receiver"⟩)
     | .superCall span args => some ([], superCall span args env k)
     | .methodCall span base key args fromSuper =>
-      some ([], .eval base env (.selectMethod span key args fromSuper :: k))
+      some ([], .eval base env (.access span key (.call args fromSuper) :: k))
     | .instanceOf _ lhs rhs => some ([], .eval lhs env (.testCtor rhs :: k))
     | .call span name arg | .construct span name arg =>
       -- Resolve before argument evaluation, even when the argument
@@ -472,6 +563,8 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         if e matches .construct .. then
           some ([], .rejected ⟨.unsupported, span, "unknown constructor"⟩)
         else some ([], raiseFault env k .referenceError)
+      | some (.ok (.methodRef ..)), _ =>
+        some ([], .rejected ⟨.unsupported, span, "detached method invocation"⟩)
       | _, none => some ([], .eval arg env (.invoke none :: k))
       | _, some id =>
         match e, id with
@@ -492,12 +585,13 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | .ok locals, some info =>
         some ([], initializeFields info v false { env with locals } rest v)
       | _, none => some ([], .rejected ⟨.unsupported, span, "missing home class"⟩)
-    | .selectMethod span key args fromSuper :: rest =>
-      some ([], selectMethod span v key args fromSuper env rest)
     | .callMethod owner receiver param body :: rest =>
-      let locals := (methodLocals owner (some receiver)).enter ((names param).map (·, true))
-      let stack := Kont.unpack param true [] :: .beginBody body :: .resume env.locals env.strict :: rest
-      some ([], .value v { env with locals, strict := true } stack)
+      match env.heap.find owner with
+      | none => none
+      | some info =>
+        let locals := (methodLocals info (some receiver)).enter ((names param).map (·, true))
+        let stack := Kont.unpack param true [] :: .beginBody body :: .resume env.locals env.strict :: rest
+        some ([], .value v { env with locals, strict := true } stack)
     | .testCtor rhs :: rest => some ([], .eval rhs env (.checkInstance v :: rest))
     | .checkInstance lhs :: rest =>
       match v with
@@ -526,12 +620,47 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       some ([], unpack ds v env rest initializing parents actions)
     | .collect array key tail rev :: rest =>
       some ([], collect array tail ((key, v) :: rev) env rest)
-    | .property span key fromSuper :: rest => some ([], readProperty span v key fromSuper env rest)
-    | .assignField span key op rhs :: rest =>
-      if v.address.isNone && !v.nullish then
-        some ([], .rejected ⟨.unsupported, span, "unsupported field target"⟩)
-      else if op == .set then some ([], .eval rhs env (.writeField span v key :: rest))
-      else some ([], readProperty span v key false env (.compoundField span v key op rhs :: rest))
+    | .newExpr span args :: rest =>
+      match v with
+      | .ctor id => some ([], .eval args env (.construct span id id :: rest))
+      | _ => some ([], .eval args env (.invoke none :: rest))
+    | .endKeys strict :: rest =>
+      some ([], .value v { env with locals := env.locals.leave, strict } rest)
+    | .classKey span info item pending :: rest =>
+      match propertyName v with
+      | none => some ([], .rejected ⟨.unsupported, span, "unsupported computed key"⟩)
+      | some key =>
+        let member := resolveMember item key
+        let isStatic := match member with
+          | .method s .. | .accessor s .. | .field s .. => s
+          | _ => false
+        if isStatic && key == "prototype" then some ([], raiseFault env rest .typeError)
+        else
+          let info := { info with members := member :: info.members }
+          some ([], classKeys info pending env rest)
+    | .access span key action :: rest =>
+      match key with
+      | .named name => some ([], publicAccess span v name action env rest)
+      | .computed expr => some ([], .eval expr env (.computedKey span v action :: rest))
+      | .privateName name => some ([], privateAccess span v name action env rest)
+    | .computedKey span receiver action :: rest =>
+      match propertyName v with
+      | some key => some ([], publicAccess span receiver key action env rest)
+      | none => some ([], .rejected ⟨.unsupported, span, "unsupported computed key"⟩)
+    | .privateIn span key :: rest =>
+      match v, env.heap.privateOwner key env.locals with
+      | .primitive _, _ => some ([], raiseFault env rest .typeError)
+      | _, some owner =>
+        some ([], .value (.primitive (.bool (env.heap.slot v owner key).isSome)) env rest)
+      | _, _ => some ([], .rejected ⟨.unsupported, span, "private field context"⟩)
+    | .writePrivate receiver owner key :: rest =>
+      match env.heap.storeSlot receiver owner key v false with
+      | .ok heap => some ([], .value v { env with heap } rest)
+      | .error err => some ([], raiseFault env rest err)
+    | .initPrivate receiver owner key next :: rest =>
+      match env.heap.storeSlot receiver owner key v true with
+      | .ok heap => some ([], .ready next { env with heap } rest)
+      | .error err => some ([], raiseFault env rest err)
     | .compoundField span receiver key op rhs :: rest =>
       some ([], compound span v op rhs env (.writeField span receiver key) rest)
     | .writeField span receiver key :: rest => some ([], writeField span receiver key v env rest)
@@ -613,7 +742,7 @@ theorem run_fallthrough (host : Host) (ds : List Decl) (fuel : Nat)
   rfl
 
 def evaluate (host : Host) (fuel : Nat) (script : ScriptBody) : Except Diagnostic Outcome :=
-  let env : Scope := ⟨.empty, (Env.empty : Bindings).enter (declarations script.body), script.strict, 0, {}⟩
+  let env : Scope := ⟨.empty, (Env.empty : Bindings).enter (declarations script.body), script.strict, 0, { templates := script.templates }⟩
   let (events, state) := (machine host script.decls).run fuel (.ready script.body env [])
   match state with
   | .done => .ok ⟨events, .normal⟩

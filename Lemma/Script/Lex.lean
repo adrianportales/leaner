@@ -19,6 +19,10 @@ inductive Kind where
   | boolean (b : Bool)
   | stringLiteral (units : List UInt16) (escaped : Bool)
   | ident (name : String)
+  | privateName (name : String)
+  | inKw
+  -- The parser replaces a complete, validated class with its template index.
+  | classBody (index : Nat) (name : Option String)
   -- Only an embedding can reserve a name as a statement-level host call.
   | hostFn (name : String)
   deriving Repr, DecidableEq
@@ -36,7 +40,7 @@ private def word (c : UInt8) : Bool :=
 private def identifierKind (s : Span) (name : String) (escaped property : Bool) :
     Except Diagnostic Kind := do
   if escaped && !property && ["function", "return", "if", "else", "const", "null", "true", "false",
-      "class", "extends", "super", "try", "catch", "finally", "this", "throw", "new", "instanceof"].contains name then
+      "class", "extends", "super", "in", "try", "catch", "finally", "this", "throw", "new", "instanceof"].contains name then
     throw ⟨.syntaxError, s, "reserved word cannot contain escapes"⟩
   if property && name != "log" then return .ident name
   match name with
@@ -48,6 +52,7 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "else" => return .elseKw
   | "with" => return .withKw
   | "super" => return .superKw
+  | "in" => return .inKw
   | "class" => return .classKw
   | "extends" => return .extendsKw
   | "try" => return .tryKw
@@ -67,7 +72,7 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | _ =>
     if ["await", "break", "case", "continue", "debugger",
         "default", "delete", "do", "enum", "export",
-        "for", "import", "in",
+        "for", "import",
         "switch", "typeof", "var", "void", "while",
         "NaN", "Infinity"].contains name then
       throw ⟨.unsupported, s, "unsupported keyword or binding"⟩
@@ -169,7 +174,7 @@ private def nextToken (fuel pos : Nat) (c : UInt8) (rest : List UInt8) (ch : Cha
     let id ← Characters.identifier fuel (pos + 1) rest [] false
     if id.name.isEmpty then
       throw ⟨.syntaxError, ⟨pos, pos + 1⟩, "expected a private identifier after '#'"⟩
-    throw ⟨.unsupported, ⟨pos, id.stop⟩, "private identifier"⟩
+    return (.privateName id.name, id.stop, id.rest)
   if c == 92 || Lemma.Source.Heap.Regex.Unicode.identifierStart ch.toNat then
     let id ← Characters.identifier (fuel + 1) pos (c :: rest) [] false
     let kind ← identifierKind ⟨pos, id.stop⟩ id.name id.escaped property

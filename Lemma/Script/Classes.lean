@@ -10,19 +10,21 @@ structure ClassInfo where
   id : Constructor
   ancestors : List Constructor
   members : List (Member Stmt)
+  binding : Option String
+  captured : Bindings
 
 def ClassInfo.initializers (info : ClassInfo) (isStatic : Bool) : List Stmt :=
   info.members.filterMap fun
+    | .privateField flag key init =>
+      if flag == isStatic then some (.initPrivate init.span key init) else none
     | .field flag key init =>
       if flag == isStatic then some (.setField init.span key init) else none
     | .staticBlock span body => if isStatic then some (.block span body) else none
     | _ => none
 
-def ClassInfo.method (info : ClassInfo) (key : String) (isStatic : Bool) :
-    Option (Pattern × List Stmt) :=
-  info.members.reverse.findSome? fun
-    | .method flag name param body =>
-      if name == key && flag == isStatic then some (param, body) else none
+def ClassInfo.constructor? (info : ClassInfo) : Option (Pattern × List Stmt) :=
+  info.members.findSome? fun
+    | .constructor param body => some (param, body)
     | _ => none
 
 inductive Address where
@@ -32,22 +34,85 @@ inductive Address where
 
 def Datum.address : Datum → Option Address
   | .constructed _ serial _ => some (.object serial)
-  | .ctor (.classId name base) => some (.classObject (.classId name base))
+  | .ctor id@(.classId ..) => some (.classObject id)
   | _ => none
 
 -- Only constructed objects and class constructors have mutable fields.
 -- References in locals, suspended callers and includes share one store.
 structure ClassHeap where
+  templates : Array ClassSpec := #[]
+  cells : Array (Bool × Option Datum) := #[]
   classes : List ClassInfo := []
+  -- Private slots are separate from string properties and object rest.
+  slots : List (Address × Constructor × String × Datum) := []
   fields : List (Address × String × Datum) := []
 
 namespace ClassHeap
 
+-- When a class escapes its defining scope, both that scope and all its
+-- classes must still see updates to the same lexical bindings. Receiver
+-- and home bindings are specific to their own calls.
+def capture (heap : ClassHeap) : Bindings → Bindings × ClassHeap
+  | .empty => (.empty, heap)
+  | .scope outer =>
+    let (rest, heap) := capture heap outer
+    (.scope rest, heap)
+  | .vector name values outer =>
+    let (rest, heap) := capture heap outer
+    (.vector name values rest, heap)
+  | .bind name writable value outer =>
+    let (rest, heap) := capture heap outer
+    if name == "this" || name.startsWith "@" || (value matches some (.cell _)) ||
+        (!writable && value.isSome) then
+      (.bind name writable value rest, heap)
+    else
+      (.bind name writable (some (.cell heap.cells.size)) rest,
+        { heap with cells := heap.cells.push (writable, value) })
+
+def readCell (heap : ClassHeap) (index : Nat) : Except Fault Datum :=
+  match heap.cells[index]? with
+  | some (_, some value) => .ok value
+  | _ => .error .referenceError
+
+def writeCell (heap : ClassHeap) (index : Nat) (v : Datum) (initializing : Bool) :
+    Except Fault ClassHeap := do
+  let some (writable, current) := heap.cells[index]? | throw .referenceError
+  if current.isNone && !initializing then throw .referenceError
+  if current.isSome && (initializing || !writable) then throw .typeError
+  return { heap with cells := heap.cells.setIfInBounds index (writable, some v) }
+
 def find (heap : ClassHeap) (id : Constructor) : Option ClassInfo :=
   heap.classes.find? (·.id == id)
 
+-- The nearest declaring class owns a private name. A superclass is
+-- not a lexical parent, even if it declares an identically spelled field.
+def privateOwner (heap : ClassHeap) (key : String) : Bindings → Option Constructor
+  | .empty => none
+  | .scope rest | .vector _ _ rest => heap.privateOwner key rest
+  | .bind name _ value rest =>
+    if name == "@home" then
+      if let some (.ctor owner) := value then
+        if (heap.find owner).any (fun info => info.members.any fun
+          | .privateField _ k _ => k == key
+          | _ => false) then some owner
+        else heap.privateOwner key rest
+      else heap.privateOwner key rest
+    else heap.privateOwner key rest
+
 def chain (heap : ClassHeap) (id : Constructor) : List Constructor :=
   id :: ((heap.find id).map (·.ancestors)).getD []
+
+def slot (heap : ClassHeap) (receiver : Datum) (owner : Constructor) (key : String) : Option Datum := do
+  let address ← receiver.address
+  heap.slots.findSome? fun (a, id, k, value) =>
+    if a == address && id == owner && k == key then some value else none
+
+def storeSlot (heap : ClassHeap) (receiver : Datum) (owner : Constructor) (key : String)
+    (value : Datum) (initializing : Bool) : Except Fault ClassHeap := do
+  let some address := receiver.address | throw .typeError
+  if (heap.slot receiver owner key).isSome == initializing then throw .typeError
+  let others := heap.slots.filter fun (a, id, k, _) => a != address || id != owner || k != key
+  return { heap with slots := (address, owner, key, value) :: others }
 
 def write (heap : ClassHeap) (address : Address) (key : String) (v : Datum) : ClassHeap :=
   let others := heap.fields.filter fun (a, k, _) => a != address || k != key
@@ -80,22 +145,21 @@ def lookup (heap : ClassHeap) (v : Datum) (key : String) (home : Option Construc
     if isStatic then
       if let some val := heap.own (.classObject owner) key then return .value val
     if let some info := heap.find owner then
-      if !(key == "constructor" && !isStatic) then
-        -- The last definition wins. An accessor preserves the opposite
-        -- half of an earlier accessor pair until a data method intervenes.
-        let mut accessor := false
-        for member in info.members.reverse do
-          match member with
-          | .method flag name param body =>
-            if flag == isStatic && name == key then
-              if accessor then return .accessor owner none
-              return .method owner param body
-          | .accessor flag write name param body =>
-            if flag == isStatic && name == key then
-              if write == setter then return .accessor owner (some (param, body))
-              accessor := true
-          | _ => pure ()
-        if accessor then return .accessor owner none
+      -- The last definition wins. An accessor preserves the opposite
+      -- half of an earlier accessor pair until a data method intervenes.
+      let mut accessor := false
+      for member in info.members.reverse do
+        match member with
+        | .method flag name param body =>
+          if flag == isStatic && name == key then
+            if accessor then return .accessor owner none
+            return .method owner param body
+        | .accessor flag write name param body =>
+          if flag == isStatic && name == key then
+            if write == setter then return .accessor owner (some (param, body))
+            accessor := true
+        | _ => pure ()
+      if accessor then return .accessor owner none
   if home.isSome then return .unsupported
   return (v.property key).map Lookup.value |>.getD .unsupported
 

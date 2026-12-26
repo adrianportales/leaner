@@ -92,7 +92,9 @@ with no arguments and checks the exact constructor, including declared
 functions, classes with explicit or default constructors and the native
 `Test262Error` override. Class definitions, instance identity and field
 updates persist across includes in one variant. Each new variant starts
-with an empty class store.
+with an empty class store. The runner keeps parsed class bodies from earlier
+includes available to their functions. Repeated evaluation of a class
+expression produces a fresh constructor and distinct private fields.
 Built-ins include `Error`, `EvalError`, `RangeError`, `ReferenceError`,
 `SyntaxError`, `TypeError` and `URIError`. A custom function named
 `TypeError` has a different identity from the built-in. The script's own

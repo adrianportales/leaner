@@ -5,12 +5,21 @@ Keep the latter's syntax type closed so its exact cost proof still applies. -/
 namespace Lemma.Script.Functions
 open Parser
 
+inductive Key (α : Type) where
+  | named (key : String)
+  | computed (expr : α)
+  | privateName (name : String)
+  deriving Repr
+
 inductive Term where
+  | classExpr (span : Span) (index : Nat) (inferred : String)
+  | newExpr (span : Span) (callee args : Term)
+  | privateIn (span : Span) (key : String) (rhs : Term)
   | number (span : Span) (n : Nat)
   | boolean (span : Span) (b : Bool)
   | string (span : Span) (units : List UInt16)
   | literal (span : Span) (array : Bool) (items : List (String × Term))
-  | property (span : Span) (base : Term) (key : String)
+  | property (span : Span) (base : Term) (key : Key Term)
   | undefinedLit (span : Span)
   | nullLit (span : Span)
   | assign (span : Span) (name : String) (op : AssignOp) (rhs : Term)
@@ -18,17 +27,18 @@ inductive Term where
   | group (span : Span) (inner : Term)
   | neg (span : Span) (inner : Term)
   | call (span : Span) (name : String) (arg : Term)
-  | fieldAssign (span : Span) (base : Term) (key : String) (op : AssignOp) (rhs : Term)
-  | superProperty (span : Span) (key : String)
+  | fieldAssign (span : Span) (base : Term) (key : Key Term) (op : AssignOp) (rhs : Term)
+  | superProperty (span : Span) (key : Key Term)
   | receiver (span : Span)
   | superCall (span : Span) (args : Term)
-  | methodCall (span : Span) (base : Term) (key : String) (args : Term) (fromSuper : Bool)
+  | methodCall (span : Span) (base : Term) (key : Key Term) (args : Term) (fromSuper : Bool)
   | construct (span : Span) (name : String) (arg : Term)
   | instanceOf (span : Span) (lhs rhs : Term)
   | binary (span : Span) (op : Op) (left right : Term)
   deriving Repr
 
 def Term.span : Term → Span
+  | .classExpr s .. | .newExpr s .. | .privateIn s .. => s
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
   | .literal s .. | .property s .. | .receiver s | .superProperty s .. | .fieldAssign s .. | .superCall s .. | .methodCall s .. | .construct s .. | .instanceOf s ..
   | .undefinedLit s | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
@@ -53,15 +63,17 @@ def names (p : Pattern) : List String :=
     | .bind _ name => some name
     | _ => none
 
-inductive Member (α : Type) where
-  | accessor (isStatic setter : Bool) (key : String) (param : Pattern) (body : List α)
-  | method (isStatic : Bool) (key : String) (param : Pattern) (body : List α)
-  | field (isStatic : Bool) (key : String) (init : Term)
+inductive Member (α : Type) (κ : Type := String) where
+  | constructor (param : Pattern) (body : List α)
+  | privateField (isStatic : Bool) (name : String) (init : Term)
+  | accessor (isStatic setter : Bool) (key : κ) (param : Pattern) (body : List α)
+  | method (isStatic : Bool) (key : κ) (param : Pattern) (body : List α)
+  | field (isStatic : Bool) (key : κ) (init : Term)
   | staticBlock (span : Span) (body : List α)
   deriving Repr
 
 inductive Stmt where
-  | defineClass (span : Span) (name : String) (base : Option String) (members : List (Member Stmt))
+  | initPrivate (span : Span) (key : String) (rhs : Term)
   | empty (span : Span)
   | block (span : Span) (body : List Stmt)
   | branch (span : Span) (condition : Term) (yes : Stmt) (no : Option Stmt)
@@ -82,7 +94,7 @@ inductive Stmt where
 def Stmt.span : Stmt → Span
   | .empty s | .block s .. | .branch s .. | .ret s .. | .print s .. | .discard s .. => s
   | .unpack s .. | .declare s .. | .hostCall s .. | .hostTry s .. | .raise s ..
-  | .protect s .. | .setField s .. | .defineClass s .. => s
+  | .protect s .. | .setField s .. | .initPrivate s .. => s
 
 structure Decl where
   span : Span
@@ -92,11 +104,19 @@ structure Decl where
   strict : Bool
   deriving Repr
 
+structure ClassSpec where
+  name : Option String
+  base : Option String
+  members : List (Member Stmt (Key Term))
+  freePrivate : List (String × Span)
+  deriving Repr
+
 structure ScriptBody where
   -- Last declaration wins. Executable statements remain in source order.
   decls : List Decl
   body : List Stmt
   strict : Bool
+  templates : Array ClassSpec
   deriving Repr
 
 private def identifier (ts : List Token) : Except Diagnostic (String × List Token) := do
@@ -116,6 +136,11 @@ private def staticKey (t : Token) : Except Diagnostic String := do
   | .lbracket => throw ⟨.unsupported, t.span, "computed property"⟩
   | _ => throw ⟨.syntaxError, t.span, "expected property name"⟩
 
+def inferName (name : String) : Term → Term
+  | .classExpr span index _ => .classExpr span index name
+  | .group span inner => .group span (inferName name inner)
+  | e => e
+
 private def closeKind (array : Bool) := if array then Kind.rbracket else Kind.rbrace
 
 mutual
@@ -133,26 +158,44 @@ mutual
         | .bang => do
           let (arg, rest) ← term fuel 3 rest
           pure (.neg ⟨t.span.start, arg.span.stop⟩ arg, rest)
+        | .classBody index _ => pure (.classExpr t.span index "", rest)
+        | .privateName key => do
+          let (_, rest) ← expect .inKw "'in'" rest
+          let (rhs, tail) ← term fuel 1 rest
+          pure (.privateIn ⟨t.span.start, rhs.span.stop⟩ key rhs, tail)
         | .newKw => do
-          unless (peek rest).kind matches .ident _ do
-            throw ⟨.unsupported, t.span, "complex constructor target"⟩
-          let (name, tail) ← identifier rest
-          if (peek tail).kind != .lparen then
-            if (peek tail).kind == .dot || (peek tail).kind == .lbracket then
-              throw ⟨.unsupported, t.span, "member constructor"⟩
-            pure (.construct ⟨t.span.start, (peek rest).span.stop⟩ name (.literal t.span true []), tail)
+          if (peek rest).kind matches .classBody .. | .lparen then
+            let (callee, tail) ← match (peek rest).kind with
+              | .classBody index _ => pure (Term.classExpr (peek rest).span index "", rest.drop 1)
+              | _ => do
+                let (expr, tail) ← term fuel 0 (rest.drop 1)
+                let (_, tail) ← expect .rparen "')'" tail
+                pure (expr, tail)
+            if (peek tail).kind != .lparen then
+              pure (.newExpr ⟨t.span.start, callee.span.stop⟩ callee (.literal t.span true []), tail)
+            else
+              let (args, tail) ← arguments fuel (peek tail).span (tail.drop 1) []
+              pure (.newExpr ⟨t.span.start, args.span.stop⟩ callee args, tail)
           else
-            let (args, tail) ← arguments fuel (peek tail).span (tail.drop 1) []
-            pure (.construct ⟨t.span.start, args.span.stop⟩ name args, tail)
+            unless (peek rest).kind matches .ident _ do
+              throw ⟨.unsupported, t.span, "complex constructor target"⟩
+            let (name, tail) ← identifier rest
+            if (peek tail).kind != .lparen then
+              if (peek tail).kind == .dot || (peek tail).kind == .lbracket then
+                throw ⟨.unsupported, t.span, "member constructor"⟩
+              pure (.construct ⟨t.span.start, (peek rest).span.stop⟩ name (.literal t.span true []), tail)
+            else
+              let (args, tail) ← arguments fuel (peek tail).span (tail.drop 1) []
+              pure (.construct ⟨t.span.start, args.span.stop⟩ name args, tail)
         | .thisKw => pure (.receiver t.span, rest)
         | .superKw => do
           if (peek rest).kind == .lparen then
             let (args, tail) ← arguments fuel (peek rest).span (rest.drop 1) []
             pure (.superCall ⟨t.span.start, args.span.stop⟩ args, tail)
           else
-            let (_, rest) ← expect .dot "'.'" rest
-            let token := peek rest
-            let (key, rest) ← identifier rest
+            let (key, token, rest) ← accessKey fuel rest
+            if key matches .privateName _ then
+              throw ⟨.syntaxError, t.span, "private access through super"⟩
             if (peek rest).kind != .lparen then
               pure (.superProperty ⟨t.span.start, token.span.stop⟩ key, rest)
             else
@@ -177,6 +220,19 @@ mutual
         | _ => throw ⟨.syntaxError, t.span, "expected expression"⟩
       more fuel prec left rest
 
+  private def accessKey : Nat → List Token → Except Diagnostic (Key Term × Token × List Token)
+    | 0, ts => .error (exhausted ts)
+    | fuel + 1, ts => do
+      if (peek ts).kind == .lbracket then
+        let (expr, rest) ← term fuel 0 (ts.drop 1)
+        let (close, rest) ← expect .rbracket "']'" rest
+        return (.computed expr, close, rest)
+      let (_, ts) ← expect .dot "'.'" ts
+      match (peek ts).kind with
+      | .privateName key => return (.privateName key, peek ts, ts.drop 1)
+      | .ident key => return (.named key, peek ts, ts.drop 1)
+      | _ => throw ⟨.unsupported, (peek ts).span, "expected member name"⟩
+
   -- Reuse ordered literal evaluation to collect arguments for class calls.
   private def arguments : Nat → Span → List Token → List (String × Term) →
       Except Diagnostic (Term × List Token)
@@ -195,13 +251,7 @@ mutual
     | 0, _, _, ts => .error (exhausted ts)
     | fuel + 1, prec, left, ts => do
       if (peek ts).kind == .dot || (peek ts).kind == .lbracket then
-        let key := peek (ts.drop 1)
-        let dot := (peek ts).kind == .dot
-        unless (if dot then key.kind matches .ident _ else key.kind matches .number _ | .stringLiteral ..) do
-          throw ⟨.unsupported, key.span, "expected static member name"⟩
-        let (last, tail) ← if dot then pure (key, ts.drop 2)
-          else expect .rbracket "']'" (ts.drop 2)
-        let name ← staticKey key
+        let (name, last, tail) ← accessKey fuel ts
         if (peek tail).kind == .lparen then
           let (args, tail) ← arguments fuel (peek tail).span (tail.drop 1) []
           more fuel prec (.methodCall ⟨left.span.start, args.span.stop⟩ left name args false) tail
@@ -213,8 +263,6 @@ mutual
       else if prec == 0 && (peek ts).kind.assignment?.isSome then
         let op := (peek ts).kind.assignment?.getD .set
         if let .property _ base key := left then
-          if ["constructor", "__proto__", "prototype"].contains key then
-            throw ⟨.unsupported, left.span, "constructor or prototype mutation"⟩
           let (rhs, rest) ← term fuel 0 (ts.drop 1)
           return (.fieldAssign ⟨left.span.start, rhs.span.stop⟩ base key op rhs, rest)
         if left matches .superProperty .. then
@@ -222,7 +270,7 @@ mutual
         let .ref _ name := left
           | throw ⟨.syntaxError, left.span, "invalid assignment target"⟩
         let (rhs, rest) ← term fuel 0 (ts.drop 1)
-        return (.assign ⟨left.span.start, rhs.span.stop⟩ name op rhs, rest)
+        return (.assign ⟨left.span.start, rhs.span.stop⟩ name op (inferName name rhs), rest)
       else
         let some (op, level) := infixOp (peek ts).kind | return (left, ts)
         if level < prec then return (left, ts)
@@ -248,7 +296,8 @@ mutual
         else if (peek (ts.drop 1)).kind == .colon then do
           if key == "__proto__" then
             throw ⟨.unsupported, t.span, "prototype setter"⟩
-          term fuel 0 (ts.drop 2)
+          let (value, tail) ← term fuel 0 (ts.drop 2)
+          pure (inferName key value, tail)
         else do
           let (name, rest) ← identifier ts
           pure (.ref t.span name, rest)
@@ -296,6 +345,9 @@ mutual
       let rev := (if array then Action.element index else Action.get t.span key) :: rev
       let (rev, rest) ← if (peek rest).kind == .assign then do
           let (expr, rest) ← term (2 * fuel) 0 (rest.drop 1)
+          let expr := match target with
+            | [.bind _ name] => inferName name expr
+            | _ => expr
           pure (Action.fallback expr :: rev, rest)
         else pure (rev, rest)
       let rev := Action.pop :: target.reverse ++ rev
@@ -316,6 +368,9 @@ private def bindings (writable : Bool) : Nat → List Token → List Stmt →
     let (target, ts) ← pattern (2 * fuel) ts
     let (init, ts) ← if (peek ts).kind == .assign then do
         let (rhs, ts) ← term (2 * fuel) 0 (ts.drop 1)
+        let rhs := match target with
+          | [.bind _ name] => inferName name rhs
+          | _ => rhs
         pure (some rhs, ts)
       else do
         unless writable && (target matches [.bind ..]) do
@@ -335,9 +390,6 @@ private def checkBindings (body : List Stmt) (reserved : List String) :
     Except Diagnostic Unit := do
   let mut names := reserved
   for stmt in body do
-    if let .defineClass span name .. := stmt then
-      if names.contains name then throw ⟨.syntaxError, span, "duplicate binding " ++ name⟩
-      names := name :: names
     if let .declare _ target .. := stmt then
       for action in target do
         if let .bind span name := action then
@@ -516,7 +568,7 @@ mutual
     | fuel + 1, _, ts@(⟨.newKw, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: _) => do
       let (call, ts) ← term (2 * fuel) 0 ts
-      unless call matches .call .. | .assign .. | .ref .. | .construct .. | .property ..
+      unless call matches .call .. | .assign .. | .ref .. | .newExpr .. | .construct .. | .property ..
           | .methodCall .. | .superCall .. | .receiver .. | .fieldAssign .. | .superProperty .. do
         throw ⟨.unsupported, s, "unsupported expression statement"⟩
       let (last, ts) ← expect .semi "';'" ts
@@ -571,6 +623,9 @@ private def parameters : Nat → List Token → Nat → Pattern → Except Diagn
     let rev := Action.element index :: rev
     let (rev, ts) ← if (peek ts).kind == .assign then do
         let (expr, ts) ← term (2 * fuel) 0 (ts.drop 1)
+        let expr := match p with
+          | [.bind _ name] => inferName name expr
+          | _ => expr
         pure (Action.fallback expr :: rev, ts)
       else pure (rev, ts)
     let rev := Action.pop :: p.reverse ++ rev
@@ -587,8 +642,8 @@ private def classRegion (ts : List Token) (stop : Nat) (allowCall : Bool) :
       if t.kind == .superKw && next.kind == .lparen then
         throw ⟨.syntaxError, t.span, "super() requires a derived constructor"⟩
 
-private def members (derived : Bool) : Nat → List Token → List (Member Stmt) →
-    Except Diagnostic (List (Member Stmt) × Token × List Token)
+private def members (derived : Bool) : Nat → List Token → List (Member Stmt (Key Term)) →
+    Except Diagnostic (List (Member Stmt (Key Term)) × Token × List Token)
   | 0, ts, _ => .error (exhausted ts)
   | fuel + 1, ts, rev => do
     let t := peek ts
@@ -606,19 +661,31 @@ private def members (derived : Bool) : Nat → List Token → List (Member Stmt)
       return ← members derived fuel tail (.staticBlock ⟨t.span.start, close.span.stop⟩ body :: rev)
     let access := match (peek ts).kind, (peek (ts.drop 1)).kind with
       | .ident name, k =>
-        if (name == "get" || name == "set") && (k matches .ident _ | .stringLiteral .. | .number _) then
+        if (name == "get" || name == "set") && (k matches .ident _ | .stringLiteral .. | .number _ | .lbracket | .privateName _) then
           some (name == "set")
         else none
       | _, _ => none
     let ts := if access.isSome then ts.drop 1 else ts
-    let key ← staticKey (peek ts)
-    let ts := ts.drop 1
-    if isStatic && key == "prototype" then
+    let (key, ts) ← match (peek ts).kind with
+      | .privateName name => do
+        if name == "constructor" then throw ⟨.syntaxError, t.span, "invalid private name"⟩
+        if rev.any (fun m => match m with
+          | .privateField _ other _ => other == name
+          | _ => false) then throw ⟨.syntaxError, t.span, "duplicate private name"⟩
+        pure (Key.privateName name, ts.drop 1)
+      | .lbracket => do
+        let (expr, tail) ← term (2 * fuel) 0 (ts.drop 1)
+        let (close, tail) ← expect .rbracket "']'" tail
+        classRegion ts close.span.stop false
+        pure (.computed expr, tail)
+      | _ => do pure (.named (← staticKey (peek ts)), ts.drop 1)
+    if isStatic && (key matches .named "prototype") then
       throw ⟨.syntaxError, t.span, "static prototype member"⟩
     if (peek ts).kind == .lparen then
-      let ctor := !isStatic && key == "constructor"
+      if key matches .privateName _ then throw ⟨.unsupported, t.span, "private method or accessor"⟩
+      let ctor := !isStatic && (key matches .named "constructor")
       if ctor && access.isSome then throw ⟨.syntaxError, t.span, "constructor accessor"⟩
-      if ctor && rev.any (· matches .method false "constructor" ..) then
+      if ctor && rev.any (· matches .constructor ..) then
         throw ⟨.syntaxError, t.span, "duplicate constructor"⟩
       let (param, count, tail) ← parameters fuel (ts.drop 1) 0 []
       if let some setter := access then
@@ -635,40 +702,85 @@ private def members (derived : Bool) : Nat → List Token → List (Member Stmt)
       checkBindings body (names param)
       let item := match access with
         | some setter => Member.accessor isStatic setter key param body
-        | none => Member.method isStatic key param body
+        | none => if ctor then .constructor param body else .method isStatic key param body
       return ← members derived fuel tail (item :: rev)
     if access.isSome then throw ⟨.syntaxError, t.span, "expected accessor parameters"⟩
-    if key == "constructor" then throw ⟨.syntaxError, t.span, "constructor field"⟩
-    if key == "__proto__" then throw ⟨.unsupported, t.span, "prototype field"⟩
+    if key matches .named "constructor" then throw ⟨.syntaxError, t.span, "constructor field"⟩
+    if key matches .named "__proto__" then throw ⟨.unsupported, t.span, "prototype field"⟩
     let (init, tail) ← if (peek ts).kind == .assign then term (2 * fuel) 0 (ts.drop 1)
       else pure (Term.undefinedLit t.span, ts)
     classRegion ts init.span.stop false
     unless (peek tail).kind == .semi || (peek tail).kind == .rbrace do
       throw ⟨.unsupported, t.span, "expected method or semicolon-terminated field"⟩
-    members derived fuel tail (.field isStatic key init :: rev)
+    let field := match key with
+      | .privateName name => Member.privateField isStatic name init
+      | _ => .field isStatic key init
+    members derived fuel tail (field :: rev)
+
+-- Compile nested class bodies first. Expressions keep a stable index into
+-- the script's parsed templates. Evaluation allocates a fresh class each time.
+private def classTemplates (tokens : List Token) (offset : Nat) :
+    Except Diagnostic (List Token × Array ClassSpec) := do
+  if !tokens.any (·.kind == .classKw) then return (tokens, #[])
+  let mut ts := []
+  let mut templates : Array ClassSpec := #[]
+  for t in tokens.reverse do
+    if t.kind != .classKw then
+      ts := t :: ts
+      continue
+    let region := ts
+    let (name, tail) ← if (peek ts).kind matches .ident _ then do
+        let (name, tail) ← identifier ts
+        pure (some name, tail)
+      else pure (none, ts)
+    let (base, tail) ← if (peek tail).kind == .extendsKw then do
+        unless (peek (tail.drop 1)).kind matches .ident _ do
+          throw ⟨.unsupported, t.span, "expected named superclass"⟩
+        let (parent, tail) ← identifier (tail.drop 1)
+        pure (some parent, tail)
+      else pure (none, tail)
+    strictNames region (peek tail).span.start
+    unless (peek tail).kind == .lbrace do throw ⟨.unsupported, t.span, "complex class heritage"⟩
+    let (items, close, rest) ← members base.isSome ts.length (tail.drop 1) []
+    let privateNames := items.filterMap fun
+      | .privateField _ key _ => some key
+      | _ => none
+    -- Nested classes may use private names declared by enclosing classes,
+    -- even if the outer declaration follows the nested class expression.
+    let mut free := []
+    for token in tail do
+      if token.span.start >= close.span.start then break
+      let uses ← match token.kind with
+        | .privateName key => pure [(key, token.span)]
+        | .classBody index _ => do
+          let some (inner : ClassSpec) := templates[index - offset]?
+            | throw ⟨.unsupported, token.span, "missing class template"⟩
+          pure inner.freePrivate
+        | _ => pure []
+      for use in uses do
+        unless privateNames.contains use.1 do free := use :: free
+    let kind := Kind.classBody (offset + templates.size) name
+    templates := templates.push ⟨name, base, items, free.reverse⟩
+    ts := ⟨kind, ⟨t.span.start, close.span.stop⟩, t.lineBreakBefore⟩ :: rest
+  for t in ts do
+    if let .classBody index _ := t.kind then
+      if let some (spec : ClassSpec) := templates[index - offset]? then
+        if let (key, span) :: _ := spec.freePrivate then
+          throw ⟨.syntaxError, span, "undeclared private field #" ++ key⟩
+  return (ts, templates)
 
 private def statements (strict : Bool) : Nat → List Token → List Decl → List Stmt → Except Diagnostic ScriptBody
   | 0, ts, _, _ => .error (exhausted ts)
   | _ + 1, [⟨.eof, _, _⟩], ds, acc => do
     let body := acc.reverse
     checkBindings body ("undefined" :: ds.map (·.name))
-    return ⟨ds, body, strict⟩
+    return ⟨ds, body, strict, #[]⟩
   | n + 1, ⟨.lexical writable, _, _⟩ :: ts, ds, acc => do
     let (acc, ts) ← bindings writable n ts acc
     statements strict n ts ds acc
-  | n + 1, ⟨.classKw, s, _⟩ :: ts, ds, acc => do
-    let region := ts
-    let (name, ts) ← identifier ts
-    let (base, ts) ← if (peek ts).kind == .extendsKw then do
-        unless (peek (ts.drop 1)).kind matches .ident _ do
-          throw ⟨.unsupported, s, "expected named superclass"⟩
-        let (parent, ts) ← identifier (ts.drop 1)
-        pure (some parent, ts)
-      else pure (none, ts)
-    strictNames region (peek ts).span.start
-    unless (peek ts).kind == .lbrace do throw ⟨.unsupported, s, "complex class heritage"⟩
-    let (items, close, ts) ← members base.isSome n (ts.drop 1) []
-    let decl := Stmt.defineClass ⟨s.start, close.span.stop⟩ name base items
+  | n + 1, ⟨.classBody index binding, s, _⟩ :: ts, ds, acc => do
+    let some name := binding | throw ⟨.syntaxError, s, "class declaration requires a name"⟩
+    let decl := Stmt.declare s [.bind s name] true (some (.classExpr s index ""))
     statements strict n ts ds (decl :: acc)
   | n + 1, ⟨.functionKw, s, _⟩ :: ts, ds, acc => do
     let (d, ts) ← declaration strict n s ts
@@ -677,20 +789,17 @@ private def statements (strict : Bool) : Nat → List Token → List Decl → Li
     let (stmt, ts) ← statement n false ts
     statements strict n ts ds (stmt :: acc)
 
-def parseBody (ts : List Token) : Except Diagnostic ScriptBody := do
-  let (strict, body) := directives ts
+def parseBody (ts : List Token) (offset : Nat := 0) : Except Diagnostic ScriptBody := do
+  let (strict, tokens) := directives ts
+  let (body, templates) ← classTemplates tokens offset
+  if let some t := body.find? (·.kind == .superKw) then
+    throw ⟨.syntaxError, t.span, "super outside a class"⟩
+  if let some t := body.find? (·.kind matches .privateName _) then
+    throw ⟨.syntaxError, t.span, "private name outside a class"⟩
   if strict && body.any (·.kind == .withKw) then strictNames body (peek body.reverse).span.stop
   let script ← statements strict body.length body [] []
-  -- Class bodies have already been checked in strict mode, including in
-  -- sloppy Scripts. Static modifiers and method keys are not references.
-  let regions := script.body.filterMap fun
-    | .defineClass span .. => some span
-    | _ => none
-  let outer := body.filter fun t => !regions.any fun r => r.start ≤ t.span.start && t.span.start < r.stop
-  if let some t := outer.find? (·.kind == .superKw) then
-    throw ⟨.syntaxError, t.span, "super outside a class"⟩
-  if strict then strictNames outer (peek outer.reverse).span.stop
-  return script
+  if strict then strictNames body (peek body.reverse).span.stop
+  return { script with templates }
 
 end Lemma.Script.Functions
 
@@ -710,7 +819,7 @@ def parseFile (bytes : List UInt8) : Except Diagnostic File := do
       throw ⟨.unsupported, token.span, "arrow expression"⟩
     if ts.any (fun t => match t.kind with
       | .lbracket | .nullLit | .compound _ | .lbrace | .ident _ | .boolean _ | .stringLiteral .. | .lexical _
-      | .functionKw | .returnKw | .ifKw | .elseKw | .bang | .throwKw | .tryKw | .newKw | .classKw | .superKw | .thisKw => true
+      | .functionKw | .returnKw | .ifKw | .elseKw | .bang | .throwKw | .tryKw | .newKw | .classKw | .superKw | .thisKw | .privateName _ => true
       | _ => false) then
       return .functions (← Functions.parseBody ts)
     throw err

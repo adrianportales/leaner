@@ -19,13 +19,16 @@ scripts without the build tools.
 Script     ::= (Declaration | Lexical | Statement)*
 Declaration ::= "function" Name "(" Target? ")" Block
              | "class" Name ("extends" Name)? "{" Member* "}"
+ClassExpr  ::= "class" Name? ("extends" Name)? "{" Member* "}"
 Member     ::= ";" | "static" Block
+             | "static"? PrivateName ("=" Expr)? ";"
              | "static"? Key ("=" Expr)? ";"
              | "static"? ("get" | "set")? Key "(" Parameters? ")" Block
 Parameters ::= Parameter ("," Parameter)* ","?
 Parameter  ::= Target ("=" Expr)?
 Arguments  ::= "(" (Expr ("," Expr)* ","?)? ")"
-Key        ::= Name | Decimal | StringLiteral
+Key        ::= Name | Decimal | StringLiteral | "[" Expr "]"
+PrivateName ::= "#" Name
 Block      ::= "{" (Lexical | Statement)* "}"
 Lexical    ::= "let" Binding ("," Binding)* ";"
              | "const" Init ("," Init)* ";"
@@ -36,23 +39,24 @@ Statement  ::= ";" | Block | "console" "." "log" "(" Expr ")" ";"
              | Name "(" Expr? ")" ";" | Name AssignOp Expr ";"
              | Name ";" | StringLiteral ";" | "throw" Expr ";"
              | "try" Block (Catch Finally? | Finally)
-             | "new" Name Arguments? ";" | "super" Arguments ";"
+             | "new" (Name | ClassExpr | "(" Expr ")") Arguments? ";" | "super" Arguments ";"
              | Atom Access+ ";" | Atom Access+ AssignOp Expr ";"
              | ArrayPattern "=" Expr ";" | "(" Target "=" Expr ")" ";"
              | "if" "(" Expr ")" Statement ("else" Statement)?
              | "return" Expr? ";"  (inside a function only)
 Catch      ::= "catch" ("(" Target ")")? Block
 Finally    ::= "finally" Block
-Expr       ::= (Name | Atom Access+) AssignOp Expr | Sum ("instanceof" Sum)*
+Expr       ::= (Name | Atom Access+) AssignOp Expr | Sum ("instanceof" Sum)* | PrivateName "in" Sum
 AssignOp   ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
              | "<<=" | ">>=" | ">>>=" | "&=" | "|=" | "^=" | "&&=" | "||=" | "??="
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom Access*
-Access     ::= ("." Name | "[" (Decimal | StringLiteral) "]") Arguments?
+Access     ::= ("." Name | "[" Expr "]") Arguments? | "." PrivateName
 Atom       ::= Decimal | StringLiteral | "(" Expr ")" | "true" | "false" | "null"
-             | Name | Name "(" Expr? ")" | "new" Name Arguments? | ArrayLiteral | ObjectLiteral
-             | "this" | "super" Arguments | "super" "." Name Arguments?
+             | Name | Name "(" Expr? ")" | ArrayLiteral | ObjectLiteral | ClassExpr
+             | "new" (Name | ClassExpr | "(" Expr ")") Arguments?
+             | "this" | "super" Arguments | "super" ("." Name | "[" Expr "]") Arguments?
 Name       ::= IdentifierStart IdentifierPart*
 Decimal    ::= "0" | [1-9] [0-9]{0,8}
 ```
@@ -69,7 +73,7 @@ literally or with a `\uXXXX` or `\u{...}` escape. For example, `π` and
 `\u03C0` name the same binding. Names are case sensitive and retain their
 original normalization. The lexer excludes reserved words and some built-ins.
 The parser reserves `console` and `log` for the host. Private identifiers
-are unsupported. Semicolons are explicit.
+use the same Unicode rules after `#`. Semicolons are explicit.
 
 [flip.js](../examples/runtime/flip.js) prints `false` and then `true`.
 Top-level functions are available throughout the script, with the last
@@ -145,8 +149,9 @@ of two. The subclass forwards the starting value to its parent, calls
 the parent method with the same receiver, and reads a getter. It prints
 `5`, `10` and `1` on separate lines.
 
-Top-level named classes support a named base, a single constructor,
-public fields, methods, getters, setters and static blocks. Class code is
+Named class declarations at the top level and class expressions support
+a named base, a single constructor, public and private fields, methods,
+getters, setters and static blocks. Class code is
 strict. The outer class binding stays uninitialized until definition
 finishes. Static fields and blocks run in source order. Class methods and
 constructors accept multiple parameters, destructuring and defaults.
@@ -175,11 +180,45 @@ other than `undefined` from a derived constructor throws a `TypeError`.
 `super.method()` starts lookup at the declaring class's parent, keeping
 the original receiver. A superclass call can propagate errors to a catch.
 
-The subset excludes private and computed members, class expressions,
-async and generator methods, spread arguments, rest parameters, detached
-method values, prototype mutation and writes through `super`. Field writes
-require a constructed receiver or a class. Plain object and array literals
-remain immutable. Explicit semicolons are required between fields.
+### Private fields and computed members
+
+[private-counter.js](../examples/runtime/private-counter.js) prints
+`7`, `1`, `true` and `false`. Its anonymous class takes its display name
+from the binding. A named expression such as `const A = class Inner {};`
+binds `Inner` inside the class only. Each evaluation creates a distinct
+constructor and private names, even when a factory returns the same class
+expression repeatedly.
+
+```js
+const key = "read";
+const Box = class {
+  #value = 7;
+  [key]() { return this.#value; }
+  static hasValue(candidate) { return #value in candidate; }
+};
+const box = new Box();
+console.log(box[key]());
+console.log(Box.hasValue(box));
+```
+
+An instance or static private field is accessible only in its declaring
+class's lexical scope. A read or write on a receiver without that field
+throws a `TypeError`. The check `#value in candidate` also requires an object.
+Private fields are separate from string properties and object rest. A
+subclass can declare a distinct private field with the same spelling.
+
+Computed names on public fields, methods and accessors run once per class
+definition, in source order, before static initialization. Bracket access
+evaluates the receiver and then the key, including on compound writes.
+The supported keys are primitive values convertible to strings without
+surrogate code units. Symbols and object-to-primitive key conversion are
+unsupported.
+
+Private methods and accessors, async and generator methods, spread
+arguments, rest parameters, detached method calls, prototype mutation and
+writes through `super` remain unsupported. Field writes require a constructed
+receiver or a class. Plain object and array literals remain immutable.
+Explicit semicolons are required between fields.
 
 ### Lexical scope
 
@@ -230,7 +269,7 @@ Array literals contain comma-separated expressions. Plain object literals
 accept shorthand names or static keys followed by a colon and expression.
 Keys can be names, decimal integers or strings without surrogate units.
 The machine supports static reads of plain fields, indices and length.
-It excludes sparse and spread literals, computed keys, custom iterators,
+It excludes sparse and spread literals, computed object literal keys, custom iterators,
 general prototype lookup, writes to literal properties, implicit object conversion, aggregate
 console output and destructuring embedded in a larger expression.
 

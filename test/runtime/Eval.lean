@@ -93,6 +93,18 @@ example : file "class A{f(){return this.x;}}class B extends A{x=3;f(){return sup
 example : file "class A{constructor(){super();}}" = none := by decide +kernel
 example : file "class A{f(x,x){}}" = none := by decide +kernel
 
+-- A private slot is independent of a public property with the same spelling.
+example : file "class C{#x=3;['#x']=2;f(){return this.#x+this['#x'];}}console.log(new C().f());" =
+    some ⟨[.log (.ofNat 5)], .normal⟩ := by decide +kernel
+example : file "class A{static #x=1;static get(){return this.#x;}}class B extends A{}B.get();" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
+example : file "const A=class Inner{static x=Inner;};console.log(A.x.name);" =
+    some ⟨[.string [73,110,110,101,114]], .normal⟩ := by decide +kernel
+example : file "let i=0;class A{static n=i;[i+=1]=2;}console.log(A.n);console.log(new A()[i]);" =
+    some ⟨[.log (.ofNat 1), .log (.ofNat 2)], .normal⟩ := by decide +kernel
+example : file "class A{#x;#x;}" = none := by decide +kernel
+example : file "class A{read(){return this.#x;}}" = none := by decide +kernel
+
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =
     some ⟨[.boolean true], .exhausted⟩ := by decide +kernel

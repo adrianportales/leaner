@@ -195,14 +195,73 @@ class SuiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
             folder = Path(tmp) / "harness"
             folder.mkdir()
-            (folder / "base.js").write_text("class A{n=1;add(x){this.n+=x;}}let first=new A();")
+            (folder / "base.js").write_text(
+                "class A{n=1;add(x){this.n+=x;}}let first=new A();"
+                "function make(){return class{#n=3;read(){return this.#n;}};}")
             (folder / "use.js").write_text("first.add(4);class B extends A{constructor(){super();this.n+=1;}}")
             (Path(tmp) / "after.js").write_text(
-                "assert.sameValue(first.n,5);assert.sameValue(new B().n,2);assert.notSameValue(first,new A());")
+                "assert.sameValue(first.n,5);assert.sameValue(new B().n,2);assert.notSameValue(first,new A());"
+                "let C=make();assert.sameValue(new C().read(),3);")
             (Path(tmp) / "fresh.js").write_text("assert.sameValue(first.n,1);")
             rows = [dict(path="after.js", mode="strict", includes=["base.js", "use.js"], negative=None),
                     dict(path="fresh.js", mode="sloppy", includes=["base.js"], negative=None)]
             self.assertEqual([s for s, _ in run_harness(rows)], ["passed", "passed"])
+
+    def test_private_computed_and_expression_classes(self):
+        cases = [
+            "let [A=class{},B=class Named{},C=class{static name(){return 7;}}]=[];"
+            "assert.sameValue(A.name,'A');assert.sameValue(B.name,'Named');"
+            "assert.notSameValue(C.name,'C');assert.sameValue(C.name(),7);",
+            "function make(x){const C=class{inc(){return x+=1;}self(){return C;}};x+=2;return C;}"
+            "let A=make(1);let a=new A();assert.sameValue(a.inc(),4);assert.sameValue(new A().inc(),5);"
+            "assert.sameValue(a.self(),A);",
+            "class Outer{static make(){return class{read(o){return o.#x;}};}#x=7;}"
+            "const Reader=Outer.make();assert.sameValue(new Reader().read(new Outer()),7);",
+            "class A{#x=1;static set(o){o.#x=effect+=1;}}let effect=0;"
+            "assert.throws(TypeError,()=>A.set({}));assert.sameValue(effect,1);",
+            "let key='a';class A{[key]=1;}let i=0;function get(){i+=1;return key;}"
+            "let a=new A();a[get()]+=2;assert.sameValue(i,1);assert.sameValue(a.a,3);",
+            "class A{#x=1;visible=2;}let {...r}=new A();assert.sameValue(r.visible,2);"
+            "assert.sameValue(r['#x'],undefined);",
+            "class A{#x=1;inc(){return this.#x+=1;}}let a=new A();assert.sameValue(a.inc(),2);"
+            "assert.sameValue(new A().inc(),2);assert.sameValue(a['#x'],undefined);",
+            "class A{#x;get x(){return this.#x;}set x(v){this.#x=v;}}let a=new A();"
+            "assert.sameValue(a.x,undefined);a.x=7;assert.sameValue(a.x,7);",
+            "class A{#x=1;static read(v){return v.#x;}}class B extends A{#x=2;read(){return this.#x;}}"
+            "let b=new B();assert.sameValue(A.read(b),1);assert.sameValue(b.read(),2);",
+            "class A{#x;static read(v){return v.#x;}}assert.throws(TypeError,()=>A.read({}));",
+            "class A{static #x=2;static f(){return this.#x;}}class B extends A{}"
+            "assert.sameValue(A.f(),2);assert.throws(TypeError,()=>B.f());",
+            "class A{#first=this.#later;#later=2;}assert.throws(TypeError,()=>new A());",
+            "class A{#x=1;static has(o){return #x in o;}}assert(A.has(new A()));"
+            "assert.sameValue(A.has({}),false);assert.throws(TypeError,()=>A.has(1));",
+            "let count=0;function key(){count+=1;return 'x';}class A{[key()]=5;[key()+'x'](){return this.x;}}"
+            "let a=new A();let b=new A();assert.sameValue(count,2);assert.sameValue(a.xx(),5);",
+            "let key='x';class A{static [key]=3;get [key](){return A[key];}set [key](v){A[key]=v;}}"
+            "let a=new A();a[key]+=4;assert.sameValue(a.x,7);",
+            "let x=0;class A{static n=x;[x+=1]=2;static [x+=1](){return 5;}}"
+            "assert.sameValue(A.n,2);assert.sameValue(A[2](),5);assert.sameValue(new A()[1],2);",
+            "let k='run';class A{[k](a){return a;}}class B extends A{[k](x){return super[k](x+1);}}"
+            "assert.sameValue(new B()[k](4),5);",
+            "const C=class{value=3;};assert.sameValue(C.name,'C');assert.sameValue(new C().value,3);",
+            "let Inner=3;const C=class Inner{static self(){return Inner;}};"
+            "assert.sameValue(C.name,'Inner');assert.sameValue(C.self(),C);assert.sameValue(Inner,3);",
+            "const E=class extends Error{constructor(){super('bad');}};assert.throws(E,()=>{throw new E();});",
+            "function make(){return class Item{#x=1;static read(o){return o.#x;}};}"
+            "let A=make();let B=make();assert.notSameValue(A,B);assert.throws(TypeError,()=>A.read(new B()));",
+            "assert.sameValue(new class{field=42;}().field,42);",
+            "let key='x';let C=class{[key](){return 3;}};key='y';assert.sameValue(new C().x(),3);",
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
+            rows = []
+            for i, source in enumerate(cases):
+                path = f"member-{i}.js"
+                (Path(tmp) / path).write_text(source)
+                for mode in ("sloppy", "strict"):
+                    rows.append(dict(path=path, mode=mode, includes=[], negative=None))
+            for row, (status, reason) in zip(rows, run_harness(rows), strict=True):
+                with self.subTest(**row):
+                    self.assertEqual(status, "passed", reason)
 
     def test_classes_and_super(self):
         with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):

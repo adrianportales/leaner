@@ -61,6 +61,13 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('try{}', '', 1, /syntax error/);
   script('try{throw\n1;}catch{}', '', 1, /syntax error/);
   script('throw new TypeError("broken");', '', 1, /typeError/);
+  script(readFileSync(join(root, 'examples/runtime/private-counter.js')), '7\n1\ntrue\nfalse\n');
+  script('console.log(1);class C{#x;static #x;}', '', 1, /syntax error/);
+  script('class C{#constructor;}', '', 1, /syntax error/);
+  script('class C{f(){return this.#missing;}}', '', 1, /syntax error/);
+  script('class C{#x;}let c=new C();console.log(c.#x);', '', 1, /syntax error/);
+  script('const C=class{#x;static get(v){return v.#x;}};C.get({});', '', 1, /typeError/);
+  script('let x=1;let A=class B{static get(){return B.name;}};console.log(A.get());','B\n');
   script(readFileSync(join(root, 'examples/runtime/classes.js')), '5\n10\n1\n');
   script(readFileSync(join(root, 'examples/runtime/flip.js')), 'false\ntrue\n');
   script(readFileSync(join(root, 'examples/runtime/choose.js')), 'hello\nfallback\n');
