@@ -65,6 +65,12 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script('console.log(1);class C{#x;static #x;}', '', 1, /syntax error/);
   script(readFileSync(join(root, 'examples/runtime/descriptors.js')), '5\nfalse\nfalse\ntrue\n');
   script(readFileSync(join(root, 'examples/runtime/arrays.js')), '5\nfalse\n7\ntrue\n');
+  script(readFileSync(join(root, 'examples/runtime/species.js')), '8\nfalse\ntrue\n');
+  script('let a=[,2];Array.prototype[0]=7;console.log(a.slice()[0]);', '7\n');
+  script('let a=[];a.constructor={[Symbol.species]:3};a.slice();', '', 1, /typeError/);
+  script('let f=function self(n){if(n)return self(false);return 3;};console.log(f(true));', '3\n');
+  script('let f=function(n){return function(){return n+=1;};};let g=f(1);' +
+    'console.log(g());console.log(g());', '2\n3\n');
   script('let a=[1,2];Object.freeze(a);a[0]=4;console.log(a[0]);', '1\n');
   script('"use strict";let a=Object.freeze([1]);a[0]=4;', '', 1, /typeError/);
   script("let a=[];a.length='1.5';", '', 1, /rangeError/);

@@ -1,4 +1,6 @@
 import Lemma.Script.Data
+import Lemma.Source.Heap.Arrays
+import Lemma.Source.Heap.Objects
 import Lemma.Script.Functions
 
 namespace Lemma.Script.Functions
@@ -9,7 +11,7 @@ open Source
 structure ClassInfo where
   id : Constructor
   ancestors : List Constructor
-  members : List (Member Stmt)
+  members : List (Member Stmt PropKey)
   binding : Option String
   captured : Bindings
   strict : Bool
@@ -32,25 +34,68 @@ inductive Address where
   | object (serial : Nat)
   | classObject (id : Constructor)
   | prototype (id : Constructor)
+  | intrinsic (name : String)
   deriving DecidableEq
 
 def Datum.address : Datum → Option Address
   | .constructed _ serial _ | .object serial => some (.object serial)
   | .prototype id => some (.prototype id)
-  | .ctor id@(.classId ..) => some (.classObject id)
+  | .ctor id@(.classId ..) | .ctor id@(.closure ..) | .ctor id@(.declared ..) => some (.classObject id)
+  | .ctor .array => some (.classObject .array)
+  | .builtin name => if name == "" || name == "Symbol" then none else some (.intrinsic name)
   | _ => none
+
+namespace Arrays
+
+-- A realm starts with these ordinary descriptors. A write installs a new
+-- object in that realm only. The constructor and prototype refer to each
+-- other through the same reference table used by user-defined properties.
+def prototypeMethods := Heap.Arrays.methods
+def staticMethods := Heap.Arrays.statics ++ [("fromAsync", 1)]
+
+def initialRefs : Array Datum :=
+  #[.ctor .array, .prototype .array, .builtin "Array.speciesGetter", .builtin "ThrowTypeError"] ++
+    ((prototypeMethods ++ staticMethods).map fun m => Datum.builtin ("Array." ++ m.1)).toArray
+
+private def methodProperties (methods : List (String × Nat)) (start : Nat) :=
+  methods.zipIdx.map fun (m, i) =>
+    (Heap.Key.name m.1, Heap.Property.data (.obj (start+i)) true false true)
+
+def prototype : Heap.Object :=
+  let obj := Heap.Object.array none 0
+  { obj with properties := obj.properties ++
+      [(.name "constructor", .data (.obj 0) true false true)] ++ methodProperties prototypeMethods 4 }
+
+def constructor : Heap.Object :=
+  { properties := [(.name "length", .data (.nat 1) false false true),
+      (.name "name", .data (.str "Array") false false true),
+      (.name "prototype", .data (.obj 1) false false false)] ++
+      methodProperties staticMethods (4 + prototypeMethods.length) ++
+      [(.sym 0, .accessor (some 2) none false true)] }
+
+def functionObject (name : String) : Heap.Object :=
+  let array := name.take 6 == "Array."
+  let label := if name == "Array.speciesGetter" then "get [Symbol.species]" else
+    if array then name.drop 6 else name
+  let entries := if array then prototypeMethods ++ staticMethods else Heap.Objects.statics
+  let arity := (entries.lookup label).getD 0
+  { properties := [(.name "length", .data (.nat arity) false false true),
+      (.name "name", .data (.str label) false false true)] }
+
+end Arrays
 
 -- Private elements and ordinary property descriptors share receiver IDs.
 structure ClassHeap where
   templates : Array ClassSpec := #[]
   cells : Array (Bool × Option Datum) := #[]
   classes : List ClassInfo := []
+  strictFunctions : List Constructor := []
   -- Private slots are separate from string properties and object rest.
   -- One brand installs all methods and accessors for an owner at once.
   brands : List (Address × Constructor × Bool) := []
   slots : List (Address × Constructor × String × Datum) := []
   objects : List (Address × Heap.Object) := []
-  refs : Array Datum := #[]
+  refs : Array Datum := Arrays.initialRefs
 
 namespace ClassHeap
 
@@ -104,7 +149,12 @@ def privateOwner (heap : ClassHeap) (key : String) : Bindings → Option Constru
     else heap.privateOwner key rest
 
 def objectAt (heap : ClassHeap) (a : Address) : Heap.Object :=
-  (heap.objects.lookup a).getD {}
+  match heap.objects.lookup a, a with
+  | some obj, _ => obj
+  | none, .classObject .array => Arrays.constructor
+  | none, .prototype .array => Arrays.prototype
+  | none, .intrinsic name => Arrays.functionObject name
+  | _, _ => {}
 
 -- The pinned Test262 suite includes nonextensible-applies-to-private.
 -- Check only installation. Freezing an existing receiver preserves access
@@ -147,6 +197,7 @@ def intern (heap : ClassHeap) (v : Datum) : Nat × ClassHeap :=
 
 def encode (heap : ClassHeap) : Datum → Heap.Val × ClassHeap
   | .primitive p => (.prim p, heap)
+  | .species => (.sym 0, heap)
   | v =>
     let (id, next) := heap.intern v
     (.obj id, next)
@@ -154,6 +205,7 @@ def encode (heap : ClassHeap) : Datum → Heap.Val × ClassHeap
 def decode (heap : ClassHeap) : Heap.Val → Option Datum
   | .prim p => some (.primitive p)
   | .obj id => heap.refs[id]?
+  | .sym 0 => some .species
   | .sym _ => none
 
 def arrayLength (heap : ClassHeap) (v : Datum) : Option Nat := do
@@ -181,11 +233,11 @@ def arrayLiteral (heap : ClassHeap) (serial : Nat) (items : List (Option Datum))
 -- Array length assignment converts primitives before the heap operation.
 -- Keep the resulting heap on refusal: shrinking may have already deleted
 -- higher indices before meeting a non-configurable element.
-def defineChecked (heap : ClassHeap) (a : Address) (key : String) (d : Heap.Descriptor) :
+def defineChecked (heap : ClassHeap) (a : Address) (key : PropKey) (d : Heap.Descriptor) :
     Except (Option Fault) (ClassHeap × Bool) := do
   let obj := heap.objectAt a
   let mut desc := d
-  if obj.isArray && key == "length" then
+  if obj.isArray && key == .name "length" then
     if let some val := d.value then
       let n ← match val with
         | .prim (.number n) => pure n
@@ -197,16 +249,16 @@ def defineChecked (heap : ClassHeap) (a : Address) (key : String) (d : Heap.Desc
         | _ => throw none
       let .ok length := Heap.arrayLength n | throw (some .rangeError)
       desc := { d with value := some (.nat length) }
-  let (updated, ok) := obj.define (.name key) desc
+  let (updated, ok) := obj.define key.heapKey desc
   return (heap.putObject a updated, ok)
 
-def define (heap : ClassHeap) (a : Address) (key : String) (d : Heap.Descriptor) :
+def define (heap : ClassHeap) (a : Address) (key : PropKey) (d : Heap.Descriptor) :
     Option ClassHeap := do
-  let (obj, ok) := (heap.objectAt a).define (.name key) d
+  let (obj, ok) := (heap.objectAt a).define key.heapKey d
   guard ok
   return heap.putObject a obj
 
-def createData (heap : ClassHeap) (a : Address) (key : String) (v : Datum) : Option ClassHeap := do
+def createData (heap : ClassHeap) (a : Address) (key : PropKey) (v : Datum) : Option ClassHeap := do
   let (value, heap) := heap.encode v
   heap.define a key (.data value)
 
@@ -241,12 +293,12 @@ def privateLookup (heap : ClassHeap) (receiver : Datum) (owner : Constructor) (k
 
 -- Method references preserve their original home even when detached or
 -- installed as an accessor on an unrelated object.
-def methodBody (heap : ClassHeap) (owner : Constructor) (key : String) (isStatic isPrivate : Bool)
+def methodBody (heap : ClassHeap) (owner : Constructor) (key : PropKey) (isStatic isPrivate : Bool)
     (access : Option Bool) : Option (Pattern × List Stmt) := do
   let info ← heap.find owner
   info.members.reverse.findSome? fun
     | .privateFn flag name kind param body =>
-      if isPrivate && access == kind && flag == isStatic && name == key then some (param, body) else none
+      if isPrivate && access == kind && flag == isStatic && .name name == key then some (param, body) else none
     | .method flag name param body =>
       if !isPrivate && access.isNone && flag == isStatic && name == key then some (param, body) else none
     | .accessor flag setter name param body =>
@@ -259,20 +311,26 @@ private def parameterCount : Pattern → Nat
   | _ :: tail => parameterCount tail
   | [] => 0
 
+private def installFunction (heap : ClassHeap) (id : Constructor) (arity : Nat) (strict : Bool) : ClassHeap :=
+  let (protoRef, h₁) := heap.encode (.prototype id)
+  let (ctorRef, h₂) := h₁.encode (.ctor id)
+  let function : Heap.Object := { properties := [
+    (.name "length", .data (.nat arity) false false true),
+    (.name "name", .data (.str id.name) false false true),
+    (.name "prototype", .data protoRef (!(id matches .classId ..)) false false)] }
+  let h := (h₂.putObject (.classObject id) function).putObject (.prototype id)
+    { properties := [(.name "constructor", .data ctorRef true false true)] }
+  if strict then { h with strictFunctions := id :: h.strictFunctions } else h
+
+def installDeclarations (heap : ClassHeap) (decls : List Decl) : ClassHeap :=
+  decls.foldr (fun d h => h.installFunction (.declared d.name) (if d.param.isEmpty then 0 else 1) d.strict) heap
+
 def installClass (heap : ClassHeap) (info : ClassInfo) : ClassHeap := Id.run do
   let id := info.id
   let ctor := Address.classObject id
   let proto := Address.prototype id
-  let mut h := { heap with classes := info :: heap.classes }
-  let (protoRef, h₁) := h.encode (.prototype id)
-  let (ctorRef, h₂) := h₁.encode (.ctor id)
-  let length := (info.constructor?.map fun (param, _) => parameterCount param).getD 0
-  let function : Heap.Object := { properties := [
-    (.name "length", .data (.nat length) false false true),
-    (.name "name", .data (.str id.name) false false true),
-    (.name "prototype", .data protoRef false false false)] }
-  h := (h₂.putObject ctor function).putObject proto
-    { properties := [(.name "constructor", .data ctorRef true false true)] }
+  let arity := (info.constructor?.map fun (param, _) => parameterCount param).getD 0
+  let mut h := installFunction { heap with classes := info :: heap.classes } id arity info.strict
   for member in info.members do
     let (flag, key, access) ← match member with
       | .method flag name .. => pure (flag, name, none)
@@ -288,9 +346,9 @@ def installClass (heap : ClassHeap) (info : ClassInfo) : ClassHeap := Id.run do
 
 -- Lookup starting at the home object's prototype for super, otherwise at
 -- the receiver. A super access never falls back to the receiver's storage.
-def findProperty (heap : ClassHeap) (v : Datum) (key : String)
+def findProperty (heap : ClassHeap) (v : Datum) (key : PropKey)
     (home : Option (Constructor × Bool) := none) : Option Heap.Property := do
-  let k := Heap.Key.name key
+  let k := key.heapKey
   let mut chain := []
   let mut stat := false
   if let some (owner, flag) := home then
@@ -300,6 +358,7 @@ def findProperty (heap : ClassHeap) (v : Datum) (key : String)
     let a ← v.address
     if let some p := (heap.objectAt a).getOwn k then return p
     match v with
+    | .object _ => if (heap.objectAt a).isArray then chain := [.array]
     | .constructed id .. => chain := heap.chain id
     | .prototype id => chain := (heap.chain id).drop 1
     | .ctor id =>
@@ -309,21 +368,28 @@ def findProperty (heap : ClassHeap) (v : Datum) (key : String)
   for id in chain do
     let a := if stat then Address.classObject id else Address.prototype id
     if let some p := (heap.objectAt a).getOwn k then return p
+  -- Function.prototype's restricted properties throw on reads and writes.
+  if key == .name "arguments" || key == .name "caller" then
+    if let .ctor id := v then
+      if heap.strictFunctions.contains id || id == .array then
+        return .accessor (some 3) (some 3) false true
   failure
 
-def lookup (heap : ClassHeap) (v : Datum) (key : String)
+def lookup (heap : ClassHeap) (v : Datum) (key : PropKey)
     (home : Option (Constructor × Bool) := none) : Lookup :=
-  match heap.findProperty v key home with
-  | some (.data val ..) => (heap.decode val).map Lookup.value |>.getD .unsupported
-  | some (.accessor getter ..) => .descriptor (getter.bind fun i => heap.refs[i]?)
-  | none =>
+  match heap.findProperty v key home, key with
+  | some (.data val ..), _ => (heap.decode val).map Lookup.value |>.getD .unsupported
+  | some (.accessor getter ..), _ => .descriptor (getter.bind fun i => heap.refs[i]?)
+  | none, .species => .value (.primitive .undefined)
+  | none, .name key =>
     if let some (owner, stat) := home then
       if stat && ["name", "length", "prototype", "call", "bind", "apply", "caller", "arguments"].contains key ||
           owner.nativeBase.isSome && ["name", "message", "stack"].contains key then .unsupported
       else (Datum.missingProperty key).map Lookup.value |>.getD .unsupported
-    else if v matches .ctor (.classId ..) then
+    else if v matches .ctor (.classId ..) | .ctor (.closure ..) | .ctor .array then
       if ["call", "bind", "apply", "caller", "arguments"].contains key then .unsupported
       else (Datum.missingProperty key).map Lookup.value |>.getD .unsupported
+    else if v matches .builtin _ then (Datum.missingProperty key).map Lookup.value |>.getD .unsupported
     else (v.property key).map Lookup.value |>.getD .unsupported
 
 end ClassHeap

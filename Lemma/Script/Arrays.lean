@@ -6,14 +6,6 @@ open Source
 
 namespace Arrays
 
-def methods := ["push", "pop", "shift", "unshift", "splice", "slice", "reverse", "fill", "copyWithin"]
-
--- These inherited names are present, but reading their values is unsupported.
-def otherMethods := ["at", "concat", "entries", "every", "filter", "find", "findIndex", "findLast", "findLastIndex",
-  "flat", "flatMap", "forEach", "includes", "indexOf", "join", "keys", "lastIndexOf", "map",
-  "reduce", "reduceRight", "some", "sort", "toReversed", "toSorted", "toSpliced", "values",
-  "with"]
-
 -- Each step runs on the script machine. Reads and writes may call user
 -- functions, so presence checks happen as we visit each index.
 inductive Op where
@@ -23,6 +15,11 @@ inductive Op where
   | remove (index : Nat)
   | copyOut (index : Nat)
   | resize (length : Nat)
+  | finishCopy (length : Nat)
+  | visit (index : Nat)
+  | append (value : Datum)
+  | finishConcat
+  | flatten (source : Datum) (index limit depth : Nat)
 
 structure Plan where
   source : Datum
@@ -30,6 +27,8 @@ structure Plan where
   stack : List (Option Datum) := []
   result : Datum := .primitive .undefined
   outputLength : Option Nat := none
+  callback : Option (String × Datum × Datum) := none
+  selected : Nat := 0
 
 def number (n : Nat) : Datum := .primitive (.number (.ofNat n))
 
@@ -39,6 +38,12 @@ private def numeric : Datum → Option JS.Number
   | .primitive .null => some .zero
   | .primitive (.bool b) => some (.ofNat (if b then 1 else 0))
   | _ => none
+
+def lengthOf (v : Datum) : Option Nat := do
+  if v matches .primitive .undefined then return 0
+  let n ← numeric v
+  if !n.isFinite then return if n.isNaN || n.signBit then 0 else 9007199254740991
+  return min n.truncInt.toNat 9007199254740991
 
 private def relative (len fallback : Nat) (arg : Option Datum) : Option Nat := do
   match arg with
@@ -57,8 +62,8 @@ private def move (src dst count : Nat) (backward : Bool) : List Op :=
 private def stores (start : Nat) (args : List Datum) : List Op :=
   args.zipIdx.map fun (v, i) => .store (start + i) v
 
-private def copy (start count : Nat) : List Op :=
-  (List.range count).flatMap fun i => [.read (start + i) false, .copyOut i]
+def copy (start count : Nat) (offset := 0) : List Op :=
+  (List.range count).flatMap fun i => [.read (start + i) false, .copyOut (offset+i)]
 
 -- Limit the expanded instruction list. Array lengths themselves remain sparse.
 def scanLimit := 16384
@@ -99,10 +104,20 @@ def plan (method : String) (source : Datum) (len : Nat) (args : List Datum) : Op
     -- observe the difference even when both ranges have the same values.
     let backward := src < dst && dst < src + count
     return { base with pending := move src dst count backward, result := source }
+  | "flat" =>
+    let depth ← match args.head? with
+      | none | some (.primitive .undefined) => pure 1
+      | some v => lengthOf v
+    return { base with pending := [.flatten source 0 len depth], outputLength := some 0 }
+  | "map" | "flatMap" | "filter" | "forEach" =>
+    let fn := args.head?.getD (.primitive .undefined)
+    let receiver := args[1]?.getD (.primitive .undefined)
+    let size := if method == "forEach" then none else some (if method == "map" then len else 0)
+    return { base with pending := (List.range len).map Op.visit, outputLength := size, callback := some (method, fn, receiver) }
   | "slice" =>
     let start ← relative len 0 args[0]?
     let stop ← relative len len args[1]?
-    return { base with pending := copy start (stop-start), outputLength := some (stop-start) }
+    return { base with pending := copy start (stop-start) ++ [.finishCopy (stop-start)], outputLength := some (stop-start) }
   | "splice" =>
     let start ← relative len 0 args[0]?
     let count ← match (args[1]? : Option Datum) with
@@ -116,7 +131,7 @@ def plan (method : String) (source : Datum) (len : Nat) (args : List Datum) : Op
     let moves := if count == insert.length then []
       else move (start+count) (start+insert.length) (len-start-count) (insert.length > count)
     let deletes := (List.range (len-size)).map fun i => Op.remove (len-1-i)
-    let ops := copy start count ++ moves ++ deletes ++ stores start insert ++ [.resize size]
+    let ops := copy start count ++ [.finishCopy count] ++ moves ++ deletes ++ stores start insert ++ [.resize size]
     return { base with pending := ops, outputLength := some count }
   | _ => failure
 

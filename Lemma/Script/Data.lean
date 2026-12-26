@@ -10,12 +10,16 @@ inductive Constructor where
   | native (fault : Fault)
   | declared (name : String)
   | classId (serial : Nat) (name : String) (base : Option Fault)
+  | array
+  | closure (serial : Nat) (name : String)
   | test262
   deriving DecidableEq
 
 def Constructor.name : Constructor → String
   | .native fault => fault.constructorName
   | .declared name | .classId _ name _ => name
+  | .array => "Array"
+  | .closure _ name => name
   | .test262 => "Test262Error"
 
 def Constructor.nativeBase : Constructor → Option Fault
@@ -23,19 +27,38 @@ def Constructor.nativeBase : Constructor → Option Fault
   | .classId _ _ base => base
   | _ => none
 
+-- The script layer exposes just the well-known species symbol. Preserve
+-- its distinct key type through reflection, lookup and assignment.
+inductive PropKey where
+  | name (text : String)
+  | species
+  deriving DecidableEq, Repr
+
+instance : Coe String PropKey := ⟨.name⟩
+
+def PropKey.heapKey : PropKey → Heap.Key
+  | .name s => .name s
+  | .species => .sym 0
+
+def PropKey.display : PropKey → String
+  | .name s => s
+  | .species => "[Symbol.species]"
+
 -- Script arrays and ordinary objects both use object identities. Internal
 -- argument and string iteration lists never escape as script values.
 inductive Datum where
   -- Internal indirection for local bindings captured by class expressions.
   | cell (index : Nat)
+  | selfBinding (id : Constructor)
   | primitive (value : Value)
   | values (items : List Datum)
   | object (serial : Nat)
   | prototype (owner : Constructor)
+  | species
   | builtin (name : String)
   | boundFn (serial : Nat) (fn receiver : Datum) (args : List Datum)
   | ctor (identity : Constructor)
-  | methodRef (owner : Constructor) (key : String) (isStatic isPrivate : Bool) (access : Option Bool)
+  | methodRef (owner : Constructor) (key : PropKey) (isStatic isPrivate : Bool) (access : Option Bool)
   | constructed (identity : Constructor) (serial : Nat) (fields : List (String × Datum))
 
 abbrev Bindings := Env Datum
@@ -47,6 +70,7 @@ def same (a b : Datum) : Option Bool :=
   match a, b with
   | .primitive x, .primitive y => some (decide (x = y))
   | .ctor x, .ctor y | .prototype x, .prototype y => some (x == y)
+  | .species, .species => some true
   | .builtin x, .builtin y => some (x == y)
   | .methodRef a x s p f, .methodRef b y t q g =>
     some (a == b && x == y && s == t && p == q && f == g)
@@ -95,7 +119,7 @@ def missingProperty (key : String) : Option Datum := do
 def property (v : Datum) (key : String) : Option Datum := do
   match v with
   | .methodRef _ keyName _ isPrivate access =>
-    let name := if isPrivate then "#" ++ keyName else keyName
+    let name := if isPrivate then "#" ++ keyName.display else keyName.display
     let tag := match access with | none => "" | some true => "set " | some false => "get "
     if key == "name" then return .primitive (.string (Heap.utf16 (tag ++ name)))
     failure

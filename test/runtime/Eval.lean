@@ -39,7 +39,7 @@ private def unsupported (s : String) : Bool :=
 example : file "const x=new Date();" = none := by decide +kernel
 example : unsupported "const f=()=>true;" = true := by decide +kernel
 example : unsupported "const x={method(){}};" = true := by decide +kernel
-example : unsupported "(function(){})();" = true := by decide +kernel
+example : file "(function(){})();" = some ⟨[], .normal⟩ := by decide +kernel
 
 -- Directives affect the containing Script or function, including calls
 -- made after leaving a strict callee. An escaped literal is not a directive.
@@ -140,6 +140,15 @@ example : file "let a=[];a.length=undefined;" =
     some ⟨[], .threw .rangeError⟩ := by decide +kernel
 example : file "let o={};Object.defineProperty(o,'x',{get value(){return 2;}});console.log(o.x);" =
     some ⟨[.log (.ofNat 2)], .normal⟩ := by decide +kernel
+
+-- Function expressions capture their defining scope, and a custom species
+-- can select a constructor before the first element is copied.
+example : file "let f=function(x){return function(){return x;};};console.log(f(3)());" =
+    some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "console.log(Array.isArray(Array.prototype));" =
+    some ⟨[.boolean true], .normal⟩ := by decide +kernel
+example : file "let a=[];a.constructor={[Symbol.species]:3};a.slice();" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
 
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =

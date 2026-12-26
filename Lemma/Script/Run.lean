@@ -30,6 +30,7 @@ def Scope.lookup (env : Scope) (name : String) : Option (Except Fault Datum) :=
   if bound name env.locals then
     match env.locals.read name with
     | .ok (.cell index) => some (env.heap.readCell index)
+    | .ok (.selfBinding id) => some (.ok (.ctor id))
     | result => some result
   else if bound name env.globals then some (env.globals.read name)
   else if name == "undefined" then some (.ok (.primitive .undefined))
@@ -40,6 +41,8 @@ private def Scope.store (env : Scope) (name : String) (v : Datum) (initializing 
   if bound name env.locals then
     if let .ok (.cell index) := env.locals.read name then
       return { env with heap := ← env.heap.writeCell index v initializing }
+    -- Only a named function expression's own name ignores sloppy writes.
+    if !env.strict && !initializing && (env.locals.read name matches .ok (.selfBinding _)) then return env
     return { env with locals := ← env.locals.update name v initializing }
   if !initializing && name == "undefined" && !bound name env.globals then
     if env.strict then throw .typeError
@@ -62,6 +65,7 @@ def resolveCtor (env : Scope) (ds : List Decl) (name : String) : Option Construc
   | some _ => none
   | none =>
     if ds.any (·.name == name) then some (.declared name)
+    else if name == "Array" then some .array
     else (errorConstructor name).map Constructor.native
 
 inductive Abrupt where
@@ -69,7 +73,6 @@ inductive Abrupt where
   | returned (v : Datum)
 
 inductive Callback where
-  | named (callee : Decl)
   | method (fn : Datum)
   | anonymous (body : List Stmt) (ownStrict : Bool)
   | nonCallable
@@ -84,12 +87,19 @@ abbrev ParsedMember := Member Stmt (Key Term)
 
 inductive Kont where
   | defineBatch (span : Span) (batch : ObjectApi.Batch)
-  | descriptorInput (span : Span) (batch : ObjectApi.Batch) (key : String)
-  | descriptor (span : Span) (batch : ObjectApi.Batch) (key : String) (input : Datum)
+  | descriptorInput (span : Span) (batch : ObjectApi.Batch) (key : PropKey)
+  | descriptor (span : Span) (batch : ObjectApi.Batch) (key : PropKey) (input : Datum)
       (desc : Heap.Descriptor) (fields : List String)
-  | descriptorField (span : Span) (batch : ObjectApi.Batch) (key : String) (input : Datum)
+  | descriptorField (span : Span) (batch : ObjectApi.Batch) (key : PropKey) (input : Datum)
       (desc : Heap.Descriptor) (field : String) (fields : List String)
   | sequenceItem (span : Span) (source : Datum) (index : Nat) (fixedSize : Option Nat) (rev : List Datum)
+  | arrayLength (span : Span) (method : String) (receiver : Datum) (args : List Datum)
+  | arrayConstructor (span : Span) (plan : Arrays.Plan)
+  | species (span : Span) (plan : Arrays.Plan)
+  | speciesResult (span : Span) (plan : Arrays.Plan)
+  | flattenValue (span : Span) (plan : Arrays.Plan) (depth : Nat)
+  | visitItem (span : Span) (plan : Arrays.Plan) (index : Nat)
+  | visitResult (span : Span) (plan : Arrays.Plan) (index : Nat) (item : Datum)
   | arrayOfTarget (span : Span) (items : List Datum)
   | arraySteps (span : Span) (plan : Arrays.Plan)
   | arrayRead (span : Span) (plan : Arrays.Plan)
@@ -115,14 +125,14 @@ inductive Kont where
   | invokeValue (span : Span) (fn receiver : Datum)
   | explicitCall (span : Span) (fn : Datum) (apply : Bool)
   | bindMethod (fn : Datum)
-  | copyRest (span : Span) (source : Datum) (key : String) (keys : List String)
-      (rev : List (String × Datum))
-  | writeField (span : Span) (receiver : Datum) (key : String) (home : Option (Constructor × Bool))
+  | copyRest (span : Span) (source : Datum) (key : PropKey) (keys : List PropKey)
+      (rev : List (PropKey × Datum))
+  | writeField (span : Span) (receiver : Datum) (key : PropKey) (home : Option (Constructor × Bool))
   | write (name : String)
   | leave (next : List Stmt)
   | right (span : Span) (op : Op) (rhs : Term)
   | apply (span : Span) (op : BinOp) (lhs : Datum)
-  | invoke (callee : Option Decl)
+  | constructValue (span : Span) (fn : Datum)
   | resume (caller : Bindings) (strict : Bool)
   | raise
   | returning
@@ -133,13 +143,15 @@ inductive Kont where
   | bindThis (span : Span) (home : Constructor)
   | supply (value : Datum)
   | callMethod (owner : Constructor) (receiver : Datum) (isStatic : Bool) (param : Pattern) (body : List Stmt)
-  | setField (address : Address) (key : String) (next : List Stmt)
+  | setField (address : Address) (key : PropKey) (next : List Stmt)
   | finishCtor (derived : Bool)
-  | literalProperty (id : Nat) (key : String) (access : Option Bool) (tail : List (String × Term))
+  | literalKey (span : Span) (id : Nat) (expr : Term) (tail : List (String × Term))
+  | literalProperty (id : Nat) (key : PropKey) (access : Option Bool) (tail : List (String × Term))
   | inTarget (span : Span) (rhs : Term)
   | inKey (span : Span) (key : Datum)
   | testCtor (rhs : Term)
   | checkInstance (lhs : Datum)
+  | hostCallback (expected : Constructor) (message : Option Term) (next : List Stmt)
   | hostStart (expected : Constructor) (callback : Callback) (next : List Stmt)
   | hostGuard (expected : Constructor) (strict : Bool) (next : List Stmt)
 
@@ -198,7 +210,9 @@ private def invoke (d : Decl) (arg : Datum) (env : Scope) (rest : List Kont)
 
 private def methodLocals (info : ClassInfo) (receiver : Option Datum) (isStatic := false) : Bindings :=
   let outer := match info.binding with
-    | some name => Env.bind name false (some (.ctor info.id)) info.captured
+    | some name =>
+      let self := if info.id matches .closure .. then Datum.selfBinding info.id else .ctor info.id
+      Env.bind name false (some self) info.captured
     | none => info.captured
   let outer := Env.bind "@static" false (some (.primitive (.bool isStatic))) outer
   .bind "this" false receiver (.bind "@home" false (some (.ctor info.id)) outer)
@@ -232,12 +246,12 @@ private def memberName : ParsedMember → Option (Key Term)
   | .field _ key _ | .method _ key .. | .accessor _ _ key .. => some key
   | _ => none
 
-private def resolveMember (item : ParsedMember) (key : String) : Member Stmt :=
+private def resolveMember (item : ParsedMember) (key : PropKey) : Member Stmt PropKey :=
   match item with
   | .constructor param body => .constructor param body
   | .privateFn s name access param body => .privateFn s name access param body
   | .privateField s name init => .privateField s name (inferName ("#" ++ name) init)
-  | .field s _ init => .field s key (inferName key init)
+  | .field s _ init => .field s key (inferName key.display init)
   | .method s _ param body => .method s key param body
   | .accessor s w _ param body => .accessor s w key param body
   | .staticBlock span body => .staticBlock span body
@@ -291,7 +305,7 @@ private def classConstructor (span : Span) (info : ClassInfo) (target : Construc
   let locals := outer.enter ((names param).map (·, true))
   let stack := Kont.unpack param true [] :: .beginBody body :: .finishCtor derived ::
     .resume env.locals env.strict :: rest
-  let inner := { env with locals, strict := true }
+  let inner := { env with locals, strict := info.strict }
   if derived then .value args inner stack
   else initializeFields info receiver false { inner with nextId := env.nextId + 1 } stack args
 
@@ -306,6 +320,14 @@ private def construct (ds : List Decl) (span : Span) (id target : Constructor) (
   let serial := env.nextId
   let env := { env with nextId := serial + 1 }
   match id with
+  | .array =>
+    let mut heap := env.heap
+    if let [.primitive (.number n)] := values then
+      let .ok size := Heap.arrayLength n | return raiseFault env rest .rangeError
+      heap := heap.newArray serial size
+    else heap := heap.arrayLiteral serial (values.map some)
+    let value := if target == .array then Datum.object serial else .constructed target serial []
+    return .value value { env with heap } rest
   | .declared name =>
     match ds.find? (·.name == name) with
     | none => return .rejected ⟨.unsupported, span, "unknown constructor"⟩
@@ -320,7 +342,7 @@ private def construct (ds : List Decl) (span : Span) (id target : Constructor) (
   | .test262 =>
     let msg := if arg.truthy then arg else .primitive (.string [])
     return .value (.constructed target serial [("message", msg)]) env rest
-  | .classId .. => return .rejected ⟨.unsupported, span, "missing class definition"⟩
+  | .closure .. | .classId .. => return .rejected ⟨.unsupported, span, "missing class definition"⟩
 
 private def superCall (span : Span) (args : Term) (env : Scope) (k : List Kont) : Control := Id.run do
   let .ok (.ctor home) := env.locals.read "@home" | return .rejected ⟨.unsupported, span, "super context"⟩
@@ -353,7 +375,7 @@ private def refused (v : Datum) (env : Scope) (k : List Kont) (mustSucceed : Boo
 
 -- OrdinarySet calls an inherited setter with the original receiver.
 -- A writable data property updates the receiver's own descriptor instead.
-private def writeField (span : Span) (receiver : Datum) (key : String)
+private def writeField (span : Span) (receiver : Datum) (key : PropKey)
     (home : Option (Constructor × Bool)) (v : Datum)
     (env : Scope) (k : List Kont) (mustSucceed : Bool := false) : Control := Id.run do
   match env.heap.findProperty receiver key home with
@@ -365,7 +387,7 @@ private def writeField (span : Span) (receiver : Datum) (key : String)
   if receiver.nullish then return raiseFault env k .typeError
   let some a := receiver.address | return .rejected ⟨.unsupported, span, "unsupported field target"⟩
   let (value, heap) := env.heap.encode v
-  let desc : Heap.Descriptor ← match (heap.objectAt a).getOwn (.name key) with
+  let desc : Heap.Descriptor ← match (heap.objectAt a).getOwn key.heapKey with
     | some (.data _ true ..) => pure { value := some value }
     | some _ => return refused v env k mustSucceed
     | none => pure (Heap.Descriptor.data value)
@@ -398,7 +420,7 @@ private def compound (span : Span) (old : Datum) (op : AssignOp) (rhs : Term)
       | _ => false
     if skip then .value old env k else .eval rhs env (write :: k)
 
-private def memberAccess (span : Span) (receiver : Datum) (key : String) (isPrivate : Bool)
+private def memberAccess (span : Span) (receiver : Datum) (key : PropKey) (isPrivate : Bool)
     (action : Access) (env : Scope) (k : List Kont) : Control := Id.run do
   let fromSuper := match action with
     | .delete => false
@@ -411,26 +433,21 @@ private def memberAccess (span : Span) (receiver : Datum) (key : String) (isPriv
     home := some (id, stat)
   let mut owner := none
   if isPrivate then
-    owner := env.heap.privateOwner key env.locals
+    owner := env.heap.privateOwner key.display env.locals
     if owner.isNone then return .rejected ⟨.unsupported, span, "private member context"⟩
-  if !isPrivate && !fromSuper then
-    let arrayMethod := if receiver matches .builtin "Array" then
-        ["isArray", "of"].contains key
-      else (env.heap.arrayLength receiver).isSome && (env.heap.findProperty receiver key).isNone &&
-        Arrays.methods.contains key
-    if arrayMethod then
-      let fn := Datum.builtin ("Array." ++ key)
-      match action with
-      | .read _ => return .value fn env k
-      | .call args _ => return .eval args env (.invokeValue span fn receiver :: k)
-      | _ => pure ()
+  if let .builtin "Symbol" := receiver then
+    if key == .name "species" && (action matches .read _) then return .value .species env k
+    return .rejected ⟨.unsupported, span, "unsupported Symbol operation"⟩
   if let .builtin "" := receiver then
+    let key := key.display
     if !(ObjectApi.methods.contains key) then return .rejected ⟨.unsupported, span, "Object method"⟩
     match action with
     | .read _ => return .value (.builtin key) env k
     | .call args _ => return .eval args env (.invokeValue span (.builtin key) receiver :: k)
     | _ => return .rejected ⟨.unsupported, span, "Object intrinsic mutation"⟩
-  if !isPrivate && !fromSuper && (receiver matches .methodRef .. | .boundFn .. | .ctor (.declared _) | .builtin _) then
+  if !isPrivate && !fromSuper && (receiver matches .methodRef .. | .boundFn .. | .ctor _ | .builtin _) &&
+      (env.heap.findProperty receiver key).isNone then
+    let key := key.display
     if let .call args _ := action then
       if key == "bind" then return .eval args env (.bindMethod receiver :: k)
       if key == "call" || key == "apply" then
@@ -440,19 +457,19 @@ private def memberAccess (span : Span) (receiver : Datum) (key : String) (isPriv
   | .delete =>
     if receiver.nullish then return raiseFault env k .typeError
     let some a := receiver.address | return .rejected ⟨.unsupported, span, "delete target"⟩
-    let (obj, ok) := (env.heap.objectAt a).delete (.name key)
+    let (obj, ok) := (env.heap.objectAt a).delete key.heapKey
     if !ok && env.strict then return raiseFault env k .typeError
     return .value (.primitive (.bool ok)) { env with heap := env.heap.putObject a obj } k
   | .read _ => pure ()
   | .call args _ => rest := .callValue span receiver args :: k
   | .assign op rhs _ =>
     if !isPrivate then
-      if key == "__proto__" then
+      if key == .name "__proto__" then
         return .rejected ⟨.unsupported, span, "constructor or prototype mutation"⟩
       if receiver.address.isNone && !receiver.nullish && !fromSuper then
         return .rejected ⟨.unsupported, span, "unsupported field target"⟩
     let write := match owner with
-      | some id => Kont.writePrivate receiver id key
+      | some id => Kont.writePrivate receiver id key.display
       | none => Kont.writeField span receiver key home
     -- Simple assignment checks the brand after RHS evaluation. Compound
     -- assignment must perform the read (including any getter) first.
@@ -460,13 +477,9 @@ private def memberAccess (span : Span) (receiver : Datum) (key : String) (isPriv
     rest := .compoundField span op rhs write :: k
   if receiver.nullish && !fromSuper then return raiseFault env k .typeError
   if let some id := owner then
-    let some member := env.heap.privateLookup receiver id key | return raiseFault env k .typeError
-    return readMember span receiver key true member env rest
-  if !fromSuper && (env.heap.arrayLength receiver).isSome &&
-      (env.heap.findProperty receiver key).isNone then
-    if key == "constructor" then return .value (.builtin "Array") env rest
-    if Arrays.otherMethods.contains key then return .rejected ⟨.unsupported, span, "array prototype method"⟩
-  return readMember span receiver key false (env.heap.lookup receiver key home) env rest
+    let some member := env.heap.privateLookup receiver id key.display | return raiseFault env k .typeError
+    return readMember span receiver key.display true member env rest
+  return readMember span receiver key.display false (env.heap.lookup receiver key home) env rest
 
 -- Nested f(x) = x + x can double a string on each call within the
 -- step budget. Check every computed value before passing it to a caller.
@@ -478,12 +491,19 @@ private def freshObject (fields : List (String × Datum)) (env : Scope) (k : Lis
 
 -- Collect rest properties in own-key order. Each Get can run an accessor
 -- before the next selected property is read.
-private def copyRest (span : Span) (source : Datum) (keys : List String)
-    (rev : List (String × Datum)) (env : Scope) (k : List Kont) : Control :=
-  match keys with
-  | [] => freshObject rev.reverse env k
-  | key :: tail =>
-    memberAccess span source key false (.read false) env (.copyRest span source key tail rev :: k)
+private def copyRest (span : Span) (source : Datum) (keys : List PropKey)
+    (rev : List (PropKey × Datum)) (env : Scope) (k : List Kont) : Control := Id.run do
+  let some a := source.address | return .rejected ⟨.unsupported, span, "rest source"⟩
+  let mut tail := keys
+  for key in keys do
+    tail := tail.drop 1
+    if ((env.heap.objectAt a).getOwn key.heapKey).any (·.enumerable) then
+      return memberAccess span source key false (.read false) env (.copyRest span source key tail rev :: k)
+  let mut heap := env.heap
+  for (key, value) in rev.reverse do
+    let some next := heap.createData (.object env.nextId) key value | return raiseFault env k .typeError
+    heap := next
+  return .value (.object env.nextId) { env with heap, nextId := env.nextId+1 } k
 
 private def freshArray (items : List Datum) (env : Scope) (k : List Kont) : Control :=
   let heap := env.heap.arrayLiteral env.nextId (items.map some)
@@ -499,7 +519,7 @@ private def sequenceRead (span : Span) (source : Datum) (index : Nat) (fixedSize
   else memberAccess span source (toString index) false (.read false) env
     (.sequenceItem span source (index+1) fixedSize rev :: k)
 
-private def beginDescriptor (span : Span) (batch : ObjectApi.Batch) (key : String)
+private def beginDescriptor (span : Span) (batch : ObjectApi.Batch) (key : PropKey)
     (input : Datum) (env : Scope) (k : List Kont) : Control :=
   if input matches .primitive _ then raiseFault env k .typeError
   else if input.address.isNone then .rejected ⟨.unsupported, span, "descriptor source"⟩
@@ -510,7 +530,7 @@ private def defineProperties (span : Span) (batch : ObjectApi.Batch)
   if let key :: remaining := batch.remaining then
     let some a := batch.source.address | return .rejected ⟨.unsupported, span, "properties source"⟩
     let batch := { batch with remaining }
-    if ((env.heap.objectAt a).getOwn (.name key)).any (·.enumerable) then
+    if ((env.heap.objectAt a).getOwn key.heapKey).any (·.enumerable) then
       return memberAccess span batch.source key false (.read false) env (.descriptorInput span batch key :: k)
     return .value batch.source env (.defineBatch span batch :: k)
   let mut heap := env.heap
@@ -536,10 +556,10 @@ private def startDefinition (span : Span) (many : Bool) (args : List Datum)
     if let .string (_ :: _) := p then return raiseFault env k .typeError
     return .value target env k
   let some a := source.address | return .rejected ⟨.unsupported, span, "properties source"⟩
-  let remaining := ownNames (env.heap.objectAt a) false
+  let remaining := ownPropertyKeys (env.heap.objectAt a)
   return defineProperties span { target, address, source, remaining } env k
 
-private def convertDescriptor (span : Span) (batch : ObjectApi.Batch) (key : String)
+private def convertDescriptor (span : Span) (batch : ObjectApi.Batch) (key : PropKey)
     (input : Datum) (d : Heap.Descriptor) (fields : List String)
     (env : Scope) (k : List Kont) : Control := Id.run do
   let mut tail := fields
@@ -563,6 +583,31 @@ private def arrayStep (span : Span) (p : Arrays.Plan) (env : Scope) (k : List Ko
       (.arraySteps span plan :: k)
     else raiseFault env k .typeError
   match op with
+  | .flatten source i limit depth =>
+    if i >= limit then return .value source env resume
+    let tail := { next with pending := .flatten source (i+1) limit depth :: pending }
+    let key := toString i
+    if (env.heap.findProperty source key).isNone then
+      return .value source env (.arraySteps span tail :: k)
+    return memberAccess span source key false (.read false) env (.flattenValue span tail depth :: k)
+  | .append item =>
+    -- concat obtains each array's current length only after the preceding
+    -- part has finished. Earlier indexed getters can change later inputs.
+    if let some size := env.heap.arrayLength item then
+      if size > Arrays.scanLimit then return .rejected ⟨.unsupported, span, "concat scan length"⟩
+      let steps := Arrays.copy 0 size p.selected ++ pending
+      let next := { next with source := item, pending := steps, selected := p.selected + size }
+      return .value item env (.arraySteps span next :: k)
+    let some target := p.result.address | return .rejected ⟨.unsupported, span, "concat result"⟩
+    let some heap := env.heap.createData target (toString p.selected) item | return raiseFault env k .typeError
+    return .value item { env with heap } (.arraySteps span { next with selected := p.selected + 1 } :: k)
+  | .finishConcat => return writeField span p.result "length" none (Arrays.number p.selected) env resume true
+  | .visit i =>
+    let key := toString i
+    if (env.heap.findProperty p.source key).isNone then return .value p.source env resume
+    return memberAccess span p.source key false (.read false) env (.visitItem span next i :: k)
+  | .finishCopy len =>
+    return writeField span p.result "length" none (Arrays.number len) env resume true
   | .read i includeHoles =>
     let key := toString i
     if !includeHoles && (env.heap.findProperty p.source key).isNone then
@@ -583,6 +628,27 @@ private def arrayStep (span : Span) (p : Arrays.Plan) (env : Scope) (k : List Ko
     let some heap := env.heap.createData result (toString i) value | return raiseFault env k .typeError
     return .value p.source { env with heap } rest
 
+-- Keep suspended traversals on the machine stack. A self-referential
+-- array cannot cause recursive calls on the native stack.
+private def flattenValue (span : Span) (p : Arrays.Plan) (depth : Nat) (item : Datum)
+    (env : Scope) (k : List Kont) : Control := Id.run do
+  match depth, env.heap.arrayLength item with
+  | n + 1, some len =>
+    if len > Arrays.scanLimit then return .rejected ⟨.unsupported, span, "flatten scan length"⟩
+    let pending := Arrays.Op.flatten item 0 len n :: p.pending
+    return .value item env (.arraySteps span { p with pending } :: k)
+  | _, _ =>
+    match p.result.address.bind (fun a => env.heap.createData a (toString p.selected) item) with
+    | none => return raiseFault env k .typeError
+    | some heap =>
+      return .value item { env with heap } (.arraySteps span { p with selected := p.selected+1 } :: k)
+
+-- Bound calls prepend arguments, but construction ignores the bound receiver.
+private def constructorTarget : Datum → List Datum → Option (Constructor × List Datum)
+  | .ctor id, args => some (id, args)
+  | .boundFn _ fn _ prefixArgs, args => constructorTarget fn (prefixArgs ++ args)
+  | _, _ => none
+
 -- Array.of.call(C, ...) constructs C with the item count. Define own data
 -- properties before the final ordinary Set of length, which can run a setter.
 private def populateArrayOf (span : Span) (target : Datum) (items : List Datum)
@@ -594,34 +660,71 @@ private def populateArrayOf (span : Span) (target : Datum) (items : List Datum)
     heap := next
   return writeField span target "length" none (Arrays.number items.length) { env with heap } (.supply target :: k) true
 
+private def arraySpecies (span : Span) (plan : Arrays.Plan) (env : Scope) (rest : List Kont) : Control :=
+  if (env.heap.arrayLength plan.source).isNone then
+    .value (.primitive .undefined) env (.species span plan :: rest)
+  else memberAccess span plan.source "constructor" false (.read false) env (.arrayConstructor span plan :: rest)
+
 private def arrayBuiltin (span : Span) (method : String) (receiver : Datum) (args : List Datum)
     (env : Scope) (rest : List Kont) : Control := Id.run do
   if method == "Array.isArray" then
     let first := args.head?.getD (.primitive .undefined)
     return .value (.primitive (.bool (env.heap.arrayLength first).isSome)) env rest
   if method == "Array.of" then
-    if let .ctor id := receiver then
-      return .value (.values [Arrays.number args.length]) env
+    if let some (id, values) := constructorTarget receiver [Arrays.number args.length] then
+      return .value (.values values) env
         (.construct span id id :: .arrayOfTarget span args :: rest)
-    if receiver matches .boundFn .. | .builtin "" then
+    if receiver matches .builtin "" then
       return .rejected ⟨.unsupported, span, "Array.of constructor"⟩
     return freshArray args env rest
-  if method == "Array" then
-    if let [.primitive (.number n)] := args then
-      let .ok len := Heap.arrayLength n | return raiseFault env rest .rangeError
-      let heap := env.heap.newArray env.nextId len
-      return .value (.object env.nextId) { env with heap, nextId := env.nextId+1 } rest
-    return freshArray args env rest
+  if method == "Array.speciesGetter" then return .value receiver env rest
   if receiver.nullish then return raiseFault env rest .typeError
-  let some len := env.heap.arrayLength receiver | return .rejected ⟨.unsupported, span, "array receiver"⟩
-  let some plan := Arrays.plan (method.drop 6) receiver len args
+  if receiver.address.isNone then return .rejected ⟨.unsupported, span, "array-like receiver"⟩
+  if method == "Array.concat" then
+    let pending := (receiver :: args).map Arrays.Op.append ++ [.finishConcat]
+    return arraySpecies span { source := receiver, pending, outputLength := some 0 } env rest
+  return memberAccess span receiver "length" false (.read false) env
+    (.arrayLength span (method.drop 6) receiver args :: rest)
+
+-- Length is read once. Validate the callback before reading constructor
+-- or @@species, then carry the plan across any user-defined calls.
+private def startArray (span : Span) (method : String) (receiver : Datum) (args : List Datum)
+    (length : Datum) (env : Scope) (rest : List Kont) : Control := Id.run do
+  let some len := Arrays.lengthOf length | return .rejected ⟨.unsupported, span, "array-like length"⟩
+  if (method == "push" || method == "unshift") && len + args.length > 9007199254740991 then
+    return raiseFault env rest .typeError
+  let some plan := Arrays.plan method receiver len args
     | return .rejected ⟨.unsupported, span, "array operation or scan length"⟩
-  if let some size := plan.outputLength then
-    if (env.heap.findProperty receiver "constructor").isSome then
-      return .rejected ⟨.unsupported, span, "custom array species"⟩
-    let heap := env.heap.newArray env.nextId size
-    return arrayStep span { plan with result := .object env.nextId } { env with heap, nextId := env.nextId+1 } rest
-  return arrayStep span plan env rest
+  if let some (_, fn, _) := plan.callback then
+    unless fn matches .ctor _ | .methodRef .. | .boundFn .. | .builtin _ do
+      return raiseFault env rest .typeError
+  if plan.outputLength.isNone then return arrayStep span plan env rest
+  return arraySpecies span plan env rest
+
+private def selectSpecies (span : Span) (plan : Arrays.Plan) (ctor : Datum)
+    (env : Scope) (rest : List Kont) : Control := Id.run do
+  if ctor matches .primitive .undefined then return .value ctor env (.species span plan :: rest)
+  if ctor matches .primitive _ | .species then return raiseFault env rest .typeError
+  return memberAccess span ctor .species false (.read false) env (.species span plan :: rest)
+
+private def createSpecies (span : Span) (plan : Arrays.Plan) (candidate : Datum)
+    (env : Scope) (rest : List Kont) : Control := Id.run do
+  let size := plan.outputLength.getD 0
+  let ctor := if candidate.nullish then Datum.ctor .array else candidate
+  if ctor matches .builtin "" then return .rejected ⟨.unsupported, span, "boxed species constructor"⟩
+  let some (id, args) := constructorTarget ctor [Arrays.number size] | return raiseFault env rest .typeError
+  return .value (.values args) env (.construct span id id :: .speciesResult span plan :: rest)
+
+private def visitResult (span : Span) (p : Arrays.Plan) (i : Nat) (item value : Datum)
+    (env : Scope) (k : List Kont) : Control := Id.run do
+  let some (method, _, _) := p.callback | return .rejected ⟨.unsupported, span, "missing callback"⟩
+  if method == "flatMap" then return flattenValue span p 1 value env k
+  if method == "forEach" || (method == "filter" && !value.truthy) then
+    return arrayStep span p env k
+  let some a := p.result.address | return .rejected ⟨.unsupported, span, "species result"⟩
+  let (index, data) := if method == "map" then (i, value) else (p.selected, item)
+  let some heap := env.heap.createData a (toString index) data | return raiseFault env k .typeError
+  return arrayStep span { p with selected := p.selected + 1 } { env with heap } k
 
 -- Each selection keeps its source until pop. A default runs in the current
 -- environment, after earlier bindings and before later initializations.
@@ -669,7 +772,9 @@ private def unpack (ds : List Decl) (v : Datum) (env : Scope) (rest : List Kont)
     | .objectRest keys =>
       let stack := Kont.unpack tail initializing (v :: parents) :: rest
       if let some a := v.address then
-        let names := (ownNames (env.heap.objectAt a) true).filter (!keys.contains ·)
+        let names := (ownPropertyKeys (env.heap.objectAt a)).filter fun
+          | .name name => !keys.contains name
+          | .species => true
         copyRest ⟨0, 0⟩ v names [] env stack
       else freshObject (v.excluding keys) env stack
     | .pop =>
@@ -683,11 +788,16 @@ private def objectFields (id : Nat) (items : List (String × Term))
     (env : Scope) (k : List Kont) : Control :=
   match items with
   | [] => .value (.object id) env k
+  | (_, .computedItem span key expr) :: tail => .eval key env (.literalKey span id expr tail :: k)
   | (key, expr) :: tail =>
     let access := match expr with | .accessor _ _ _ setter _ => some setter | _ => none
-    .eval expr env (.literalProperty id key access tail :: k)
+    if let .accessor span index .. := expr then
+      match (env.heap.templates[index]?.map ClassSpec.members : Option (List ParsedMember)) with
+      | some [.accessor _ _ (.computed e) ..] => .eval e env (.literalKey span id expr tail :: k)
+      | _ => .eval expr env (.literalProperty id key access tail :: k)
+    else .eval expr env (.literalProperty id key access tail :: k)
 
-private def literalAccessor (span : Span) (index : Nat) (key : String) (setter strict : Bool)
+private def literalAccessor (span : Span) (index : Nat) (key : PropKey) (setter strict : Bool)
     (env : Scope) (k : List Kont) : Control := Id.run do
   let some spec := env.heap.templates[index]? | return .rejected ⟨.unsupported, span, "accessor template"⟩
   let owner := Constructor.classId env.nextId "" none
@@ -696,7 +806,7 @@ private def literalAccessor (span : Span) (index : Nat) (key : String) (setter s
   let heap := { heap with classes := info :: heap.classes }
   return .value (.methodRef owner key false false (some setter)) { env with locals, heap, nextId := env.nextId + 1 } k
 
-private def literalProperty (id : Nat) (key : String) (access : Option Bool) (v : Datum)
+private def literalProperty (id : Nat) (key : PropKey) (access : Option Bool) (v : Datum)
     (heap : ClassHeap) : Option ClassHeap := do
   let some setter := access | heap.createData (.object id) key v
   let (ref, heap) := heap.intern v
@@ -716,6 +826,17 @@ private def collect (kind : LiteralKind) (pending : List (String × Term))
     .value (.object env.nextId) { env with heap, nextId := env.nextId + 1 } k
   | _, (key, expr) :: tail => .eval expr env (.collect kind key tail rev :: k)
 
+-- A function expression has a fresh identity and prototype on every
+-- evaluation. Only an explicit name creates a private recursive binding.
+private def functionExpression (span : Span) (index : Nat) (inferred : String) (strict : Bool)
+    (env : Scope) (k : List Kont) : Control := Id.run do
+  let some spec := env.heap.templates[index]? | return .rejected ⟨.unsupported, span, "function template"⟩
+  let id := Constructor.closure env.nextId (spec.name.getD inferred)
+  let (locals, heap) := env.heap.capture env.locals
+  let info : ClassInfo := ⟨id, [], spec.members.map (resolveMember · ""), spec.name, locals, strict || env.strict⟩
+  let heap := heap.installClass info
+  return .value (.ctor id) { env with locals, heap, nextId := env.nextId + 1 } k
+
 private def invokeValue (ds : List Decl) (span : Span) (fn receiver args : Datum)
     (env : Scope) (rest : List Kont) : Control := Id.run do
   let .values values := args | return .rejected ⟨.unsupported, span, "call arguments"⟩
@@ -726,15 +847,23 @@ private def invokeValue (ds : List Decl) (span : Span) (fn receiver args : Datum
     let some (param, body) := env.heap.methodBody owner name flag priv access
       | return .rejected ⟨.unsupported, span, "missing method"⟩
     return .value args env (.callMethod owner receiver flag param body :: rest)
+  | .ctor id@(.closure ..) =>
+    let some info := env.heap.find id | return .rejected ⟨.unsupported, span, "function closure"⟩
+    let some (param, body) := info.constructor? | return .rejected ⟨.unsupported, span, "function body"⟩
+    let self := if receiver.nullish && !info.strict then none else some receiver
+    let locals := (methodLocals info self).enter ((names param).map (·, true))
+    let stack := Kont.unpack param true [] :: .beginBody body :: .resume env.locals env.strict :: rest
+    return .value args { env with locals, strict := info.strict } stack
   | .ctor (.declared name) =>
     let some d := ds.find? (·.name == name) | return .rejected ⟨.unsupported, span, "missing function"⟩
     let thisArg := if receiver.nullish && !d.strict then none else some receiver
     return invoke d (values.head?.getD (.primitive .undefined)) env rest thisArg
-  | .ctor id@(.native _) | .ctor id@(.test262) =>
+  | .ctor id@(.native _) | .ctor id@(.test262) | .ctor id@(.array) =>
     return construct ds span id id args env rest
   | .builtin method =>
+    if method == "ThrowTypeError" then return raiseFault env rest .typeError
     -- String.startsWith does not reduce in kernel-checked script examples.
-    if method == "Array" || method.take 6 == "Array." then
+    if method.take 6 == "Array." then
       return arrayBuiltin span method receiver values env rest
     if method == "defineProperty" || method == "defineProperties" then
       return startDefinition span (method == "defineProperties") values env rest
@@ -815,6 +944,11 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .boolean _ b => some ([], .value (.primitive (.bool b)) env k)
     | .undefinedLit _ => some ([], .value (.primitive .undefined) env k)
     | .nullLit _ => some ([], .value (.primitive .null) env k)
+    | .functionExpr span index inferred strict =>
+      some ([], functionExpression span index inferred strict env k)
+    | .invoke span callee args =>
+      some ([], .eval callee env (.callValue span (.primitive .undefined) args :: k))
+    | .computedItem span .. => some ([], .rejected ⟨.unsupported, span, "computed item outside object"⟩)
     | .accessor span index key setter strict => some ([], literalAccessor span index key setter strict env k)
     | .literal _ kind items => some ([], collect kind items [] env k)
     | .hasProperty span lhs rhs => some ([], .eval lhs env (.inTarget span rhs :: k))
@@ -852,7 +986,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         match resolveCtor env ds name with
         | some id => some ([], .value (.ctor id) env k)
         | none => if name == "Object" then some ([], .value (.builtin "") env k)
-          else if name == "Array" then some ([], .value (.builtin "Array") env k)
+          else if name == "Symbol" then some ([], .value (.builtin "Symbol") env k)
           else some ([], raiseFault env k .referenceError)
     | .receiver span =>
       match env.lookup "this" with
@@ -869,8 +1003,8 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       let dispatch := fun (fn : Datum) =>
         match e, fn with
         | .construct .., .ctor id => Control.eval args env (.construct span id id :: k)
-        | .construct .., .builtin "" | .construct .., .builtin "Array" => .eval args env (.invokeValue span fn (.primitive .undefined) :: k)
-        | .construct .., _ => .eval args env (.invoke none :: k)
+        | .construct .., .builtin "" => .eval args env (.invokeValue span fn (.primitive .undefined) :: k)
+        | .construct .., _ => .eval args env (.constructValue span fn :: k)
         | _, _ => .eval args env (.invokeValue span fn (.primitive .undefined) :: k)
       match env.lookup name, resolveCtor env ds name with
       | some (.error err), _ => some ([], raiseFault env k err)
@@ -878,7 +1012,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | none, some id => some ([], dispatch (.ctor id))
       | none, none =>
         if name == "Object" then some ([], dispatch (.builtin ""))
-        else if name == "Array" then some ([], dispatch (.builtin "Array"))
+        else if name == "Symbol" then some ([], .rejected ⟨.unsupported, span, "Symbol construction"⟩)
         else if e matches .construct .. then some ([], .rejected ⟨.unsupported, span, "unknown constructor"⟩)
         else some ([], raiseFault env k .referenceError)
   | .value v env k =>
@@ -893,11 +1027,23 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | .ok (heap, desc) => some ([], convertDescriptor span batch key input desc fields { env with heap } rest)
     | .sequenceItem span source index fixed rev :: rest =>
       some ([], sequenceRead span source index fixed (v :: rev) env rest)
+    | .arrayLength span method receiver args :: rest => some ([], startArray span method receiver args v env rest)
+    | .arrayConstructor span plan :: rest => some ([], selectSpecies span plan v env rest)
+    | .species span plan :: rest => some ([], createSpecies span plan v env rest)
+    | .speciesResult span plan :: rest => some ([], arrayStep span { plan with result := v } env rest)
+    | .flattenValue span plan depth :: rest => some ([], flattenValue span plan depth v env rest)
+    | .visitItem span plan i :: rest =>
+      match plan.callback with
+      | none => none
+      | some (_, fn, receiver) =>
+        some ([], .value (.values [v, Arrays.number i, plan.source]) env
+          (.invokeValue span fn receiver :: .visitResult span plan i v :: rest))
+    | .visitResult span plan i item :: rest => some ([], visitResult span plan i item v env rest)
     | .arrayOfTarget span items :: rest => some ([], populateArrayOf span v items env rest)
     | .arraySteps span plan :: rest => some ([], arrayStep span plan env rest)
     | .arrayRead span plan :: rest =>
       some ([], arrayStep span { plan with stack := some v :: plan.stack } env rest)
-    | .hostStart .. :: _ | .hostGuard .. :: _ => none
+    | .hostCallback .. :: _ | .hostStart .. :: _ | .hostGuard .. :: _ => none
     | .raise :: rest => some ([], .abrupt (.raised v) env rest)
     | .returning :: rest => some ([], .abrupt (.returned v) env rest)
     | .construct span id target :: rest => some ([], construct ds span id target v env rest)
@@ -915,6 +1061,13 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         let locals := (methodLocals info (some receiver) flag).enter ((names param).map (·, true))
         let stack := Kont.unpack param true [] :: .beginBody body :: .resume env.locals env.strict :: rest
         some ([], .value v { env with locals, strict := info.strict } stack)
+    | .literalKey span id expr tail :: rest =>
+      match propertyName v with
+      | none => some ([], .rejected ⟨.unsupported, span, "computed property key"⟩)
+      | some key =>
+        if let .accessor _ index _ setter strict := expr then
+          some ([], literalAccessor span index key setter strict env (.literalProperty id key (some setter) tail :: rest))
+        else some ([], .eval (inferName key.display expr) env (.literalProperty id key none tail :: rest))
     | .literalProperty id key access tail :: rest =>
       match literalProperty id key access v env.heap with
       | some heap => some ([], objectFields id tail { env with heap } rest)
@@ -923,18 +1076,21 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .inKey span lhs :: rest =>
       if v matches .primitive _ then some ([], raiseFault env rest .typeError)
       else if let some key := propertyName lhs then
-        if (env.heap.findProperty v key).isSome ||
-            ((env.heap.arrayLength v).isSome &&
-              (key == "constructor" || Arrays.methods.contains key || Arrays.otherMethods.contains key)) then
+        if (env.heap.findProperty v key).isSome then
           some ([], .value (.primitive (.bool true)) env rest)
-        else if v.address.isNone || (Datum.missingProperty key).isNone then
+        else if v.address.isNone || (Datum.missingProperty key.display).isNone then
           some ([], .rejected ⟨.unsupported, span, "unmodeled prototype"⟩)
         else some ([], .value (.primitive (.bool false)) env rest)
       else some ([], .rejected ⟨.unsupported, span, "property key"⟩)
     | .testCtor rhs :: rest => some ([], .eval rhs env (.checkInstance v :: rest))
     | .checkInstance lhs :: rest =>
       match v with
-      | .builtin "Array" => some ([], .value (.primitive (.bool (env.heap.arrayLength lhs).isSome)) env rest)
+      | .boundFn _ fn .. => some ([], .value fn env (.checkInstance lhs :: rest))
+      | .ctor .array =>
+        let yes := match lhs with
+          | .prototype id => ((env.heap.chain id).drop 1).contains .array
+          | _ => (env.heap.arrayLength lhs).isSome
+        some ([], .value (.primitive (.bool yes)) env rest)
       | .builtin "" => some ([], .value (.primitive (.bool (!(lhs matches .primitive _)))) env rest)
       | .ctor expected =>
         let matchesCtor := match lhs with
@@ -966,7 +1122,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .newExpr span args :: rest =>
       match v with
       | .ctor id => some ([], .eval args env (.construct span id id :: rest))
-      | _ => some ([], .eval args env (.invoke none :: rest))
+      | _ => some ([], .eval args env (.constructValue span v :: rest))
     | .endKeys strict :: rest =>
       some ([], .value v { env with locals := env.locals.leave, strict } rest)
     | .classKey span info item pending :: rest =>
@@ -977,7 +1133,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         let isStatic := match member with
           | .method s .. | .accessor s .. | .field s .. => s
           | _ => false
-        if isStatic && key == "prototype" then some ([], raiseFault env rest .typeError)
+        if isStatic && key == .name "prototype" then some ([], raiseFault env rest .typeError)
         else
           let info := { info with members := member :: info.members }
           some ([], classKeys info pending env rest)
@@ -1050,8 +1206,12 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
           else some ([], .value (.primitive (.string units)) env rest)
         | .ok result => some ([], .value (.primitive result) env rest)
       | _, _ => some ([], .rejected ⟨.unsupported, span, "aggregate coercion"⟩)
-    | .invoke none :: _ => some ([], raiseFault env k .typeError)
-    | .invoke (some d) :: rest => some ([], invoke d v env rest)
+    | .constructValue span fn :: rest =>
+      if let .values args := v then
+        match constructorTarget fn args with
+        | some (id, values) => some ([], construct ds span id id (.values values) env rest)
+        | none => some ([], raiseFault env rest .typeError)
+      else none
     | .beginCatch body :: rest => some ([], enterBlock body env rest)
     | .beginBody body :: rest =>
       let locals := env.locals.enter (declarations body)
@@ -1108,7 +1268,8 @@ theorem run_fallthrough (host : Host) (ds : List Decl) (fuel : Nat)
   rfl
 
 def evaluate (host : Host) (fuel : Nat) (script : ScriptBody) : Except Diagnostic Outcome :=
-  let env : Scope := ⟨.empty, (Env.empty : Bindings).enter (declarations script.body), script.strict, 0, { templates := script.templates }⟩
+  let heap := ClassHeap.installDeclarations { templates := script.templates } script.decls
+  let env : Scope := ⟨.empty, (Env.empty : Bindings).enter (declarations script.body), script.strict, 0, heap⟩
   let (events, state) := (machine host script.decls).run fuel (.ready script.body env [])
   match state with
   | .done => .ok ⟨events, .normal⟩

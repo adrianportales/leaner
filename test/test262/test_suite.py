@@ -205,20 +205,25 @@ class SuiteTests(unittest.TestCase):
                 "class A{n=1;#sum(x){return this.n+x;}add(x){this.n=this.#sum(x);}"
                 "get #total(){return this.n;}get total(){return this.#total;}}"
                 "let first=new A();let data={};let entries=[first];"
+                "const capture=function(n){return function(){return n+=1;};};"
                 "function make(){return class{#n=3;read(){return this.#n;}};}")
             (folder / "use.js").write_text(
                 "first.add(4);const alias=data;class B extends A{constructor(){super();this.n+=1;}}"
                 "Object.defineProperty(alias,'x',{value:4});Object.preventExtensions(alias);"
-                "const add=first.add;const list=entries;list.push(data);")
+                "const add=first.add;const list=entries;list.push(data);"
+                "Array.prototype.increment=capture(1);delete Array[Symbol.species];")
             (Path(tmp) / "after.js").write_text(
                 "assert.sameValue(first.n,5);assert.sameValue(new B().n,2);assert.notSameValue(first,new A());"
                 "assert.sameValue(alias,data);assert.notSameValue(data,{});assert.sameValue(first.total,5);"
                 "assert(!Object.isExtensible(data));assert.sameValue(data.x,4);"
                 "assert(!Object.getOwnPropertyDescriptor(data,'x').writable);"
                 "assert.sameValue(list,entries);assert.compareArray(entries,[first,alias]);"
+                "assert.sameValue(entries.increment(),2);assert.sameValue([].increment(),3);"
+                "assert.sameValue(Array[Symbol.species],undefined);"
                 "add.call(first,2);assert.sameValue(first.n,7);"
                 "let C=make();assert.sameValue(new C().read(),3);")
             (Path(tmp) / "fresh.js").write_text(
+                "assert.sameValue([].increment,undefined);assert.sameValue(Array[Symbol.species],Array);"
                 "assert.compareArray(entries,[first]);assert.sameValue(first.n,1);assert(Object.isExtensible(data));assert(!Object.hasOwn(data,'x'));")
             rows = [dict(path="after.js", mode="strict", includes=["base.js", "use.js"], negative=None),
                     dict(path="fresh.js", mode="sloppy", includes=["base.js"], negative=None)]
@@ -488,6 +493,189 @@ class SuiteTests(unittest.TestCase):
             "class A{static x=1;}Object.seal(A);A.x=4;assert.sameValue(A.x,4);"
             "assert(Object.isSealed(A));assert(!Object.isFrozen(A));",
             "let Object={freeze:4};assert.sameValue(Object.freeze,4);",
+        ]
+        self.check_class_cases(cases)
+
+    def test_species_and_function_expressions(self):
+        cases = [
+            "const p=Array.prototype;assert(Array.isArray(p));assert.sameValue(p.length,0);"
+            "assert.sameValue(p.constructor,Array);assert.sameValue(Object.getPrototypeOf([]),p);"
+            "assert(!(p instanceof Array));",
+            "const d=Object.getOwnPropertyDescriptor(Array,'prototype');"
+            "assert.sameValue(d.value,Array.prototype);assert(!d.writable);assert(!d.enumerable);"
+            "assert(!d.configurable);",
+            "const p=Array.prototype;let d=Object.getOwnPropertyDescriptor(p,'push');"
+            "assert.sameValue(d.value,[].push);assert(d.writable);assert(d.configurable);"
+            "assert(!d.enumerable);assert.sameValue(p.push.name,'push');"
+            "assert.sameValue(p.push.length,1);",
+            "let a=[,2];Array.prototype[0]=7;assert.sameValue(a[0],7);assert(0 in a);"
+            "assert(!Object.hasOwn(a,0));assert.compareArray(a.slice(),[7,2]);"
+            "delete Array.prototype[0];assert(!(0 in a));",
+            "const p=Array.prototype;const push=p.push;const a=[];delete p.push;"
+            "assert.sameValue(a.push,undefined);p.push=push;assert.sameValue(a.push(1),1);",
+            "let a=[];let push=Array.prototype.push;assert.sameValue(push.call(a,4,7),2);"
+            "assert.sameValue(Array.prototype.pop.apply(a,[]),7);assert.compareArray(a,[4]);",
+            "let a={0:1,length:1};assert.sameValue(Array.prototype.push.call(a,3),2);"
+            "assert.sameValue(a[1],3);assert.sameValue(a.length,2);"
+            "assert.compareArray(Array.prototype.slice.call(a),[1,3]);",
+            "let a={length:3,2:4};assert.sameValue(Array.prototype.reverse.call(a),a);"
+            "assert.sameValue(a[0],4);assert(!Object.hasOwn(a,2));",
+            "assert.throws(TypeError,()=>Array.prototype.push.call(null,1));"
+            "assert.throws(TypeError,()=>Array.prototype.slice.call(undefined));",
+            "assert.sameValue(Array[Symbol.species],Array);"
+            "const d=Object.getOwnPropertyDescriptor(Array,Symbol.species);"
+            "assert.sameValue(d.get.call(7),7);assert.sameValue(d.set,undefined);assert(!d.enumerable);"
+            "assert(d.configurable);",
+            "let a=[1,,3];class C{constructor(n){this.count=n;}}a.constructor={[Symbol.species]:C};"
+            "const b=a.slice(1);assert(b instanceof C);assert(!Array.isArray(b));"
+            "assert.sameValue(b.count,2);assert.sameValue(b.length,2);assert(!Object.hasOwn(b,0));"
+            "assert.sameValue(b[1],3);",
+            "class A extends Array{}const a=new A(1,2,3);assert(Array.isArray(a));"
+            "assert(a instanceof A);assert(a instanceof Array);assert.sameValue(A[Symbol.species],A);"
+            "const b=a.slice(1);assert(b instanceof A);assert.compareArray(b,[2,3]);",
+            "class A extends Array{static get [Symbol.species](){return Array;}}const a=new A(4,5);"
+            "const b=a.splice(0,1);assert(!(b instanceof A));assert.compareArray(b,[4]);"
+            "assert.compareArray(a,[5]);",
+            "let a=[1,2];a.constructor={};a.constructor[Symbol.species]=null;"
+            "assert.compareArray(a.slice(),[1,2]);a.constructor[Symbol.species]=3;"
+            "assert.throws(TypeError,()=>a.slice());",
+            "let a=[1,2];a.constructor=null;assert.throws(TypeError,()=>a.splice(0,1));"
+            "assert.sameValue(a.length,2);a.constructor=undefined;assert.compareArray(a.slice(),[1,2]);",
+            "let a=[1];let count=0;const C={get [Symbol.species](){count+=1;throw new RangeError();}};"
+            "a.constructor=C;assert.throws(RangeError,()=>a.slice());assert.sameValue(count,1);",
+            "let a=[1,2];let order='';let C={};"
+            "Object.defineProperty(a,'constructor',{get:function(){order+='c';return C;}});"
+            "Object.defineProperty(C,Symbol.species,{get:function(){order+='s';"
+            "return function(n){order+=n;};}});let b=a.slice();assert.sameValue(order,'cs2');"
+            "assert.sameValue(b[1],2);",
+            "let a=[1,2];a.constructor={[Symbol.species]:function(n){a.push(n);return {};}};"
+            "let b=a.splice(0,1);assert.sameValue(b.length,1);assert.sameValue(b[0],1);"
+            "assert.compareArray(a,[2]);",
+            "let a=[1,2];a.constructor={[Symbol.species]:function(){return Object.freeze({});}};"
+            "assert.throws(TypeError,()=>a.splice(0,1));assert.compareArray(a,[1,2]);",
+            "const C={};Object.defineProperty(C,Symbol.species,{value:Array});"
+            "assert.sameValue(C[Symbol.species],Array);assert(Object.hasOwn(C,Symbol.species));"
+            "assert.compareArray(Object.getOwnPropertyNames(C),[]);"
+            "assert.sameValue(C['Symbol.species'],undefined);",
+            "let f=function(a,b){return a+b;};assert.sameValue(f(2,3),5);assert.sameValue(f.name,'f');"
+            "assert.sameValue(f.length,2);",
+            "let f=function self(n){if(n)return self(false);return self;};assert.sameValue(f(true),f);"
+            "assert.throws(ReferenceError,()=>self);",
+            "const make=function(x){return function(y){x+=y;return x;};};let f=make(4);let g=make(4);"
+            "assert.notSameValue(f,g);assert.sameValue(f(3),7);assert.sameValue(f(2),9);"
+            "assert.sameValue(g(1),5);",
+            "let o={n:3,add:function(x){return this.n+=x;}};assert.sameValue(o.add(2),5);let f=o.add;"
+            "assert.sameValue(f.call(o,3),8);assert.sameValue(f.apply(o,[2]),10);",
+            "const C=function Box(x){this.x=x;};C.prototype.read=function(){return this.x;};"
+            "let b=new C(3);assert(b instanceof C);assert.sameValue(b.constructor,C);"
+            "assert.sameValue(b.read(),3);",
+            "assert.sameValue((function(n){return n*2;})(4),8);let n=0;(function(){n+=1;})();"
+            "assert.sameValue(n,1);",
+            "let o={};let value=1;Object.defineProperty(o,'x',{get:function(){return value;}"
+            ",set:function(v){value=v;}});o.x=4;assert.sameValue(o.x,4);",
+            "const f=function(){'use strict';return this;};assert.sameValue(f(),undefined);"
+            "assert.sameValue(f.call(null),null);",
+            "let f=function(){throw new TypeError();};assert.throws(TypeError,f);"
+            "assert.throws(TypeError,function(){f();});",
+            "let a=[1,2];const b=a.map(function(x,i,v){assert.sameValue(v,a);return x+i;});"
+            "assert.compareArray(b,[1,3]);",
+            "let a=[1,,3];let b=a.filter(function(x){return x;});assert.compareArray(b,[1,3]);"
+            "assert.sameValue(b.length,2);",
+            "let a=[1,,3];let s=0;a.forEach(function(v,i){s+=v+i;});assert.sameValue(s,6);",
+            "let a=[1,,3];let f=function(x){a.push(4);return x;};let b=a.map(f);"
+            "assert.sameValue(a.length,5);assert.sameValue(b.length,3);assert(!Object.hasOwn(b,1));",
+            "let a=[1,2];const C=function(n){this.size=n;};a.constructor={[Symbol.species]:C};"
+            "let x=a.map(function(v){return v*2;});assert(x instanceof C);assert.sameValue(x.size,2);"
+            "assert.sameValue(x[1],4);assert(!Object.hasOwn(x,'length'));"
+            "let y=a.filter(function(v){return v;});assert.sameValue(y.size,0);"
+            "assert.sameValue(y[1],2);",
+            "let a=[,1];let b=a.concat([2,,3],4);assert.compareArray(b,[undefined,1,2,undefined,3,4]);"
+            "assert(!Object.hasOwn(b,0));assert(!Object.hasOwn(b,3));assert.sameValue(a.length,2);",
+            "class A extends Array{}const a=new A(1,2);const b=a.concat(3);assert(b instanceof A);"
+            "assert.compareArray(b,[1,2,3]);",
+            "let a=[1];let b=[2];Object.defineProperty(a,0,{get:function(){b.push(3);return 1;}});"
+            "assert.compareArray(a.concat(b),[1,2,3]);",
+            "let a=[1,2];let C=function(n){this.size=n;};a.constructor={[Symbol.species]:C};"
+            "let b=a.concat([3]);assert(b instanceof C);assert.sameValue(b.size,0);"
+            "assert.sameValue(b.length,3);assert.sameValue(b[2],3);",
+            "let a=[1];let order='';a.constructor={get [Symbol.species](){order+='s';"
+            "return function(n){order+=n;};}};let b=a.concat();assert.sameValue(order,'s0');"
+            "assert.sameValue(b[0],1);",
+            "let a=[1];let n=0;Object.defineProperty(a,'constructor',{get:function(){n+=1;"
+            "throw new TypeError();}});assert.throws(TypeError,()=>a.map(null));assert.sameValue(n,0);"
+            "assert.throws(TypeError,()=>a.concat());assert.sameValue(n,1);",
+            "let d={get [Symbol.species](){return Array;}};assert.sameValue(d[Symbol.species],Array);"
+            "assert.compareArray(Object.getOwnPropertySymbols(d),[Symbol.species]);"
+            "assert.compareArray(Object.keys(d),[]);",
+            "const old=Array.prototype.push;Array.prototype.push=function(n){return this.length+n;};"
+            "assert.sameValue([1].push(4),5);Array.prototype.push=old;assert.sameValue([1].push(4),2);",
+            "class A extends Array{constructor(x,y){super(x,y);this.n=3;}}let a=new A(2,4);"
+            "assert.sameValue(a.n,3);assert.sameValue(a[1],4);"
+            "assert.sameValue(Object.getPrototypeOf(A.prototype),Array.prototype);"
+            "assert.sameValue(Object.getPrototypeOf(A),Array);",
+            "let a=[1,2];let ctx={n:0};a.forEach(function(x){this.n+=x;},ctx);"
+            "assert.sameValue(ctx.n,3);",
+            "let a=[1,2,3];let b=a.map(function(x,i){delete a[1];return x*2;});"
+            "assert(!Object.hasOwn(b,1));assert.sameValue(b[2],6);",
+            "let C=function(n){this.size=n;};let a=[2];a.constructor={[Symbol.species]:C};"
+            "const b=a.slice();assert.sameValue(b.size,1);assert.sameValue(b.length,1);"
+            "assert.sameValue(b[0],2);",
+            "let a=[1,2];a.constructor={[Symbol.species]:function(){return Object.freeze({});}};"
+            "assert.throws(TypeError,()=>a.map(function(x){return x;}));",
+            "let x=2;let f=function(a,b=x){return a+b;};x=5;assert.sameValue(f(2),7);"
+            "assert.sameValue(f.length,1);",
+            "const o={x:2};let f=function(a,b){return this.x+a+b;};let bound=f.bind(o,3);"
+            "assert.sameValue(bound(4),9);",
+            "let C=function(){this.x=3;};let o=new C();"
+            "assert.sameValue(Object.getPrototypeOf(o),C.prototype);assert.sameValue(o.x,3);",
+            "const make=function(){let v=1;return {get:function(){return v;},set:function(n){v=n;}};};"
+            "let o=make();o.set(6);assert.sameValue(o.get(),6);",
+            "let f=function(){throw new RangeError();};assert.throws(RangeError,()=>[1].filter(f));",
+            "let a=[1,2];let o={};Object.defineProperty(o,Symbol.species,{value:function(n){a.length=1;"
+            "return [];}});a.constructor=o;let b=a.slice();assert.sameValue(b.length,2);"
+            "assert(!Object.hasOwn(b,1));",
+            "let a=[];Object.defineProperties(a,{[Symbol.species]:{value:7}});"
+            "assert.sameValue(a[Symbol.species],7);"
+            "assert.sameValue(Object.getOwnPropertyDescriptors(a)[Symbol.species].value,7);",
+            "let f=function strict(){'use strict';strict=4;};assert.throws(TypeError,f);"
+            "assert.throws(TypeError,()=>{f.caller=1;});assert.throws(TypeError,()=>f.arguments);",
+            "const C=function(){};const d=Object.getOwnPropertyDescriptor(C,'prototype');"
+            "assert(!d.configurable);assert(d.writable);assert(!d.enumerable);",
+            "const f=function(a,b){};const d=Object.getOwnPropertyDescriptor(f,'length');"
+            "assert.sameValue(d.value,2);assert(!d.writable);assert(d.configurable);"
+            "assert(!d.enumerable);",
+            "const d=Object.getOwnPropertyDescriptor(Array.prototype,'map');"
+            "assert.sameValue(d.value.length,1);assert.sameValue(d.value.name,'map');"
+            "assert.sameValue([].map,d.value);",
+            "let a=[1,2];Object.defineProperty(Array,Symbol.species,{value:function(n){this.size=n;}});"
+            "let b=a.slice();assert(!Array.isArray(b));assert.sameValue(b.size,2);"
+            "assert.sameValue(b[1],2);",
+            "const o={get length(){this.seen=1;return 3;},0:'a',2:'b'};"
+            "const b=Array.prototype.slice.call(o);assert.sameValue(o.seen,1);"
+            "assert.sameValue(b.length,3);assert(!Object.hasOwn(b,1));",
+            "let n=0;const a=[1,2];"
+            "a.constructor={[Symbol.species]:function(){return {set length(v){n=v;}};}};"
+            "let b=a.slice();assert.sameValue(n,2);assert.sameValue(b[0],1);",
+            "let a=[1,2];"
+            "a.constructor={[Symbol.species]:function(){return {set length(v){throw new RangeError();}}"
+            ";}};assert.throws(RangeError,()=>a.splice(0,1));assert.compareArray(a,[1,2]);",
+            "let a=[1,,[2,,[3]]];let b=a.flat(2);assert.compareArray(b,[1,2,3]);"
+            "assert.compareArray(a.flat(0),[1,a[2]]);assert.sameValue(a.flat()[2],a[2][2]);",
+            "let a=[1,,3];let b=a.flatMap(function(v,i){return [v,,i];});"
+            "assert.compareArray(b,[1,0,3,2]);",
+            "class C extends Array{}let a=new C(1,2);assert(a.flat() instanceof C);"
+            "assert(a.flatMap(function(x){return x;}) instanceof C);",
+            "let a=[[3]];const C=function(n){this.n=n;};a.constructor={[Symbol.species]:C};"
+            "let b=a.flat();assert(b instanceof C);assert.sameValue(b.n,0);assert.sameValue(b[0],3);"
+            "assert(!Object.hasOwn(b,'length'));",
+            "let count=0;let a=[1,2];let b=a.flatMap(function(v){count+=1;return [[v]];});"
+            "assert.sameValue(count,2);assert.sameValue(b[0][0],1);assert.sameValue(b[1][0],2);",
+            "const x=[1,2];Object.defineProperty(x,0,{get:function(){delete x[1];return 3;}});"
+            "assert.compareArray([x,4].flat(),[3,4]);",
+            "const C={a:1,[Symbol.species]:Array};const {a,...copy}=C;"
+            "assert.sameValue(copy[Symbol.species],Array);assert(!Object.hasOwn(copy,'a'));",
+            "const C=function(n){this.n=n;};let a=[1,2];a.constructor={[Symbol.species]:C.bind(null)};"
+            "let b=a.map(function(v){return v;});assert(b instanceof C);assert.sameValue(b.n,2);",
         ]
         self.check_class_cases(cases)
 

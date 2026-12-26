@@ -92,7 +92,7 @@ private def standardGlobal (name : String) : Bool :=
 private def missing (e : Term) (env : Scope) (ds : List Decl) (k : List Kont) : Bool :=
   match e with
   | .ref _ name | .call _ name _ | .assign _ name .. =>
-    name != "Object" && name != "Array" && (env.lookup name).isNone && (resolveCtor env ds name).isNone &&
+    name != "Object" && name != "Array" && name != "Symbol" && (env.lookup name).isNone && (resolveCtor env ds name).isNone &&
       (standardGlobal name || !k.any (· matches .hostGuard .. | .handler ..))
   | _ => false
 
@@ -130,16 +130,17 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
     if let some (.error err) := env.lookup ctor then
       return ← execute ds fuel (raiseFault env k err)
     let some expected := resolveCtor env ds ctor | throw "unsupported"
-    let mut target := Callback.anonymous body ownStrict
-    if let some name := callback then
-      match env.lookup name with
-      | some (.error fault) => return ← execute ds fuel (raiseFault env k fault)
-      | some (.ok (.ctor _)) | none =>
-        let some (.declared fn) := resolveCtor env ds name | throw "unsupported"
-        let some d := ds.find? (·.name == fn) | throw "unsupported"
-        target := .named d
-      | some (.ok fn@(.methodRef ..)) | some (.ok fn@(.boundFn ..)) => target := .method fn
-      | some (.ok _) => target := .nonCallable
+    if let some expr := callback then
+      return ← execute ds fuel (.eval expr env (.hostCallback expected message next :: k))
+    let target := Callback.anonymous body ownStrict
+    let stack := Kont.hostStart expected target next :: k
+    match message with
+    | some expr => execute ds fuel (.eval expr env stack)
+    | none => execute ds fuel (.value (.primitive .undefined) env stack)
+  | fuel + 1, .value fn env (.hostCallback expected message next :: k) => do
+    let target := match fn with
+      | .ctor _ | .methodRef .. | .boundFn .. | .builtin _ => Callback.method fn
+      | _ => .nonCallable
     -- Evaluate the message outside the guard with the first two arguments
     -- already resolved, even if the message reassigns a constructor alias.
     let stack := Kont.hostStart expected target next :: k
@@ -152,7 +153,6 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
     | .nonCallable => execute ds fuel (assertion env k)
     | .method fn => execute ds fuel (.value (.values []) env
         (.invokeValue ⟨0, 0⟩ fn (.primitive .undefined) :: guardFrame))
-    | .named d => execute ds fuel (.value (.primitive .undefined) env (.invoke (some d) :: guardFrame))
     | .anonymous body ownStrict =>
       let locals := env.locals.enter (declarations body)
       let inner := { env with locals, strict := env.strict || ownStrict }
@@ -182,6 +182,7 @@ def runScript (realm : Realm) (bytes : List UInt8) : Except String Realm := do
   if cells.any (existing ·.1) || body.decls.any (existing ·.name) then
     throw "unsupported"
   let heap := { realm.heap with templates := realm.heap.templates ++ body.templates }
+  let heap := heap.installDeclarations body.decls
   let env : Scope := ⟨.empty, realm.globals.enter cells, body.strict, realm.nextId, heap⟩
   execute (body.decls ++ realm.functions) defaultFuel (.ready body.body env [])
 

@@ -19,6 +19,9 @@ combines private methods and accessors with writes through `super`.
 method updates a non-extensible object before it is frozen.
 [Arrays](examples/runtime/arrays.js) shows how aliases share mutations and
 how a descriptor getter can supply the value at a new index.
+[Array species](examples/runtime/species.js) combines an Array subclass with
+a function expression that captures a local variable. It uses `Symbol.species`
+to choose the result type of `map`.
 Loops and imports are still unsupported.
 
 ## Run a script

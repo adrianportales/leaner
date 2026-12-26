@@ -1,4 +1,5 @@
 import Lemma.Script.Parse
+import Lemma.Script.Data
 
 /-! The R2 grammar shares tokens and precedence with the arithmetic parser.
 Keep the latter's syntax type closed so its exact cost proof still applies. -/
@@ -16,6 +17,9 @@ inductive LiteralKind where
   deriving Repr
 
 inductive Term where
+  | functionExpr (span : Span) (index : Nat) (inferred : String) (strict : Bool)
+  | invoke (span : Span) (callee args : Term)
+  | computedItem (span : Span) (key value : Term)
   | accessor (span : Span) (index : Nat) (key : String) (setter strict : Bool)
   | hasProperty (span : Span) (lhs rhs : Term)
   | classExpr (span : Span) (index : Nat) (inferred : String)
@@ -45,6 +49,7 @@ inductive Term where
   deriving Repr
 
 def Term.span : Term → Span
+  | .functionExpr s .. | .invoke s .. | .computedItem s .. => s
   | .accessor s .. | .hasProperty s .. | .delete s .. | .classExpr s .. | .newExpr s .. | .privateIn s .. => s
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
   | .literal s .. | .property s .. | .receiver s | .superProperty s .. | .fieldAssign s .. | .superCall s .. | .methodCall s .. | .construct s .. | .instanceOf s ..
@@ -97,8 +102,8 @@ inductive Stmt where
   | raise (span : Span) (value : Term)
   | protect (span : Span) (body : List Stmt) (handler : Option (Pattern × List Stmt))
       (cleanup : Option (List Stmt))
-  | setField (span : Span) (key : String) (rhs : Term)
-  | hostTry (span : Span) (ctor : String) (callback : Option String) (body : List Stmt)
+  | setField (span : Span) (key : PropKey) (rhs : Term)
+  | hostTry (span : Span) (ctor : String) (callback : Option Term) (body : List Stmt)
       (ownStrict : Bool) (message : Option Term)
   | hostCall (span : Span) (name : String) (args : List Term)
   | discard (span : Span) (call : Term)
@@ -151,6 +156,7 @@ private def staticKey (t : Token) : Except Diagnostic String := do
 
 def inferName (name : String) : Term → Term
   | .classExpr span index _ => .classExpr span index name
+  | .functionExpr span index _ strict => .functionExpr span index name strict
   | .group span inner => .group span (inferName name inner)
   | e => e
 
@@ -177,14 +183,16 @@ mutual
         | .bang => do
           let (arg, rest) ← term fuel 3 rest
           pure (.neg ⟨t.span.start, arg.span.stop⟩ arg, rest)
+        | .functionBody index strict => pure (.functionExpr t.span index "" strict, rest)
         | .classBody index _ => pure (.classExpr t.span index "", rest)
         | .privateName key => do
           let (_, rest) ← expect .inKw "'in'" rest
           let (rhs, tail) ← term fuel 1 rest
           pure (.privateIn ⟨t.span.start, rhs.span.stop⟩ key rhs, tail)
         | .newKw => do
-          if (peek rest).kind matches .classBody .. | .lparen then
+          if (peek rest).kind matches .classBody .. | .functionBody .. | .lparen then
             let (callee, tail) ← match (peek rest).kind with
+              | .functionBody index strict => pure (Term.functionExpr (peek rest).span index "" strict, rest.drop 1)
               | .classBody index _ => pure (Term.classExpr (peek rest).span index "", rest.drop 1)
               | _ => do
                 let (expr, tail) ← term fuel 0 (rest.drop 1)
@@ -273,6 +281,13 @@ mutual
           more fuel prec (.methodCall ⟨left.span.start, args.span.stop⟩ left name args false) tail
         else
           more fuel prec (.property ⟨left.span.start, last.span.stop⟩ left name) tail
+      else if (peek ts).kind == .lparen then
+        let (args, tail) ← arguments fuel (peek ts).span (ts.drop 1) []
+        let span : Span := ⟨left.span.start, args.span.stop⟩
+        let call := match left with
+          | .group _ (.property _ base key) => Term.methodCall span base key args false
+          | _ => Term.invoke span left args
+        more fuel prec call tail
       else if prec == 0 && (peek ts).kind == .inKw then
         let (rhs, rest) ← term fuel 1 (ts.drop 1)
         more fuel prec (.hasProperty ⟨left.span.start, rhs.span.stop⟩ left rhs) rest
@@ -309,6 +324,16 @@ mutual
         -- A hole counts towards length but has no own property.
         return ← items fuel start true (ts.drop 1) (("hole", .undefinedLit t.span) :: acc)
       if t.kind == .spread then throw ⟨.unsupported, t.span, "spread literal"⟩
+      if !array && t.kind == .lbracket then
+        let (key, rest) ← term fuel 0 (ts.drop 1)
+        let (_, rest) ← expect .rbracket "']'" rest
+        let (_, rest) ← expect .colon "':'" rest
+        let (expr, rest) ← term fuel 0 rest
+        let sep := peek rest
+        unless sep.kind == .comma || sep.kind == .rbrace do
+          throw ⟨.syntaxError, sep.span, "expected comma or end of literal"⟩
+        let item := Term.computedItem t.span key expr
+        return ← items fuel start false (if sep.kind == .comma then rest.drop 1 else rest) (("", item) :: acc)
       if let .accessorBody index key setter strict := t.kind then
         if array then throw ⟨.syntaxError, t.span, "unexpected accessor"⟩
         let sep := peek (ts.drop 1)
@@ -533,7 +558,9 @@ mutual
       let (ctor, ts) ← identifier ts
       let (_, ts) ← expect .comma "','" ts
       let (callback, body, ownStrict, ts) ← match ts with
-        | ⟨.ident name, _, _⟩ :: tail => pure (some name, [], false, tail)
+        | ⟨.ident name, span, _⟩ :: tail => pure (some (Term.ref span name), [], false, tail)
+        | ⟨.functionBody index strict, span, _⟩ :: tail =>
+          pure (some (Term.functionExpr span index "" strict), [], false, tail)
         | _ => do
           let arrow := (peek ts).kind != .functionKw
           let (_, ts) ← expect .lparen "'('" (if arrow then ts else ts.drop 1)
@@ -578,8 +605,10 @@ mutual
       let (_, ts) ← expect .rparen "')'" ts
       let (last, ts) ← expect .semi "';'" ts
       return (.print ⟨s.start, last.span.stop⟩ arg, ts)
-    | _ + 1, _, ⟨.lparen, _, _⟩ :: ⟨.functionKw, s, _⟩ :: _ =>
-      .error ⟨.unsupported, s, "function expression"⟩
+    | fuel + 1, _, ts@(⟨.lparen, s, _⟩ :: ⟨.functionBody .., _, _⟩ :: _) => do
+      let (call, tail) ← term (2 * fuel) 0 ts
+      let (last, tail) ← expect .semi "';'" tail
+      return (.discard ⟨s.start, last.span.stop⟩ call, tail)
     | _ + 1, _, ⟨.ident _, s, _⟩ :: ⟨.colon, _, _⟩ :: _ =>
       .error ⟨.unsupported, s, "labeled statement"⟩
     | fuel + 1, _, ts@(⟨.lbracket, _, _⟩ :: _)
@@ -599,7 +628,7 @@ mutual
     | fuel + 1, _, ts@(⟨.newKw, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: _) => do
       let (call, ts) ← term (2 * fuel) 0 ts
-      unless call matches .delete .. | .call .. | .assign .. | .ref .. | .newExpr .. | .construct .. | .property ..
+      unless call matches .invoke .. | .delete .. | .call .. | .assign .. | .ref .. | .newExpr .. | .construct .. | .property ..
           | .methodCall .. | .superCall .. | .receiver .. | .fieldAssign .. | .superProperty .. do
         throw ⟨.unsupported, s, "unsupported expression statement"⟩
       let (last, ts) ← expect .semi "';'" ts
@@ -759,15 +788,26 @@ private def literalPosition : List Token → Bool
     (prev.kind matches .assign | .lparen | .comma | .colon | .lbracket | .returnKw | .throwKw | .compound _)
   | _ => false
 
--- Like classes, accessor bodies can contain more literals. Parse inside out
--- so the expression parser only needs a reference to the validated body.
-private def literalAccessor (t : Token) (ts : List Token) (index : Nat) (setter : Bool) :
+-- Parse the body once, including nested function expressions. Evaluating
+-- the template later captures the current lexical environment.
+private def callableTemplate (t : Token) (ts : List Token) (index : Nat) (access : Option Bool) :
     Except Diagnostic (Token × ClassSpec × List Token) := do
-  let key ← staticKey (peek ts)
   let fuel := ts.length
-  let (param, count, tail) ← parameters fuel (ts.drop 2) 0 []
-  unless (if setter then count == 1 else param.isEmpty) do
-    throw ⟨.syntaxError, t.span, "invalid accessor parameter count"⟩
+  let (name, key, args) ← if access.isSome then do
+      if (peek ts).kind == .lbracket then
+        let (expr, tail) ← term fuel 0 (ts.drop 1)
+        let (_, tail) ← expect .rbracket "']'" tail
+        pure (none, Key.computed expr, tail)
+      else pure (none, Key.named (← staticKey (peek ts)), ts.drop 1)
+    else if (peek ts).kind == .lparen then pure (none, Key.named "", ts)
+    else do
+      let (name, tail) ← identifier ts
+      pure (some name, Key.named "", tail)
+  let (_, args) ← expect .lparen "'('" args
+  let (param, count, tail) ← parameters fuel args 0 []
+  if let some setter := access then
+    unless (if setter then count == 1 else param.isEmpty) do
+      throw ⟨.syntaxError, t.span, "invalid accessor parameter count"⟩
   unless (names param).Nodup do throw ⟨.syntaxError, t.span, "duplicate parameter"⟩
   let (_, tail) ← expect .lbrace "'{'" tail
   let (strict, tail) := directives tail
@@ -776,22 +816,26 @@ private def literalAccessor (t : Token) (ts : List Token) (index : Nat) (setter 
   let (body, tail) ← blockBody fuel true tail []
   let (close, rest) ← expect .rbrace "'}'" tail
   checkBindings body (names param)
-  for token in ts do
+  for token in args do
     if token.span.start >= close.span.start then break
     if token.kind matches .superKw | .privateName _ then
-      throw ⟨.unsupported, token.span, "super or private name in literal accessor"⟩
-  if strict then strictNames (ts.drop 1) close.span.stop
-  else if let .error err := strictNames (ts.drop 1) close.span.stop then
-    throw ⟨.unsupported, err.span, "context-dependent strict accessor"⟩
-  let item := Member.accessor false setter (Key.named key) param body
-  let kind := Kind.accessorBody index key setter strict
-  return (⟨kind, ⟨t.span.start, close.span.stop⟩, t.lineBreakBefore⟩, ⟨none, none, [item], []⟩, rest)
+      throw ⟨.unsupported, token.span, "super or private name in nested callable"⟩
+  let region := if access.isSome then args else ts
+  if strict then strictNames region close.span.stop
+  else if let .error err := strictNames region close.span.stop then
+    throw ⟨.unsupported, err.span, "context-dependent strict identifier"⟩
+  let (kind, item) := match access with
+    | some setter =>
+      let label := match key with | .named s => s | _ => ""
+      (Kind.accessorBody index label setter strict, Member.accessor false setter key param body)
+    | none => (Kind.functionBody index strict, Member.constructor param body)
+  return (⟨kind, ⟨t.span.start, close.span.stop⟩, t.lineBreakBefore⟩, ⟨name, none, [item], []⟩, rest)
 
 -- Compile nested class bodies first. Expressions keep a stable index into
 -- the script's parsed templates. Evaluation allocates a fresh class each time.
 private def classTemplates (tokens : List Token) (offset : Nat) :
     Except Diagnostic (List Token × Array ClassSpec) := do
-  if !tokens.any (fun t => t.kind matches .classKw | .ident "get" | .ident "set") then
+  if !tokens.any (fun t => t.kind matches .classKw | .functionKw | .ident "get" | .ident "set") then
     return (tokens, #[])
   let mut ts := []
   let mut templates : Array ClassSpec := #[]
@@ -799,10 +843,14 @@ private def classTemplates (tokens : List Token) (offset : Nat) :
   let mut before := rev
   for t in rev do
     before := before.drop 1
-    if (t.kind matches .ident "get" | .ident "set") && literalPosition before &&
-        ((peek ts).kind matches .ident _ | .number _ | .stringLiteral ..) &&
-        (peek (ts.drop 1)).kind == .lparen then
-      let (token, spec, rest) ← literalAccessor t ts (offset + templates.size) (t.kind == .ident "set")
+    let functionExpr := t.kind == .functionKw && ((peek before).kind matches
+      .assign | .compound _ | .comma | .lparen | .lbracket | .colon | .returnKw | .throwKw | .newKw | .bang)
+    let accessor := (t.kind matches .ident "get" | .ident "set") && literalPosition before &&
+      ((peek ts).kind == .lbracket || (((peek ts).kind matches .ident _ | .number _ | .stringLiteral ..) &&
+        (peek (ts.drop 1)).kind == .lparen))
+    if functionExpr || accessor then
+      let access := if accessor then some (t.kind == .ident "set") else none
+      let (token, spec, rest) ← callableTemplate t ts (offset + templates.size) access
       templates := templates.push spec
       ts := token :: rest
       continue

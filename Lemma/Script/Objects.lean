@@ -5,11 +5,17 @@ order and integrity levels use the same ordinary objects as the heap model. -/
 namespace Lemma.Script.Functions
 open Source
 
-def propertyName (v : Datum) : Option String := do
+def propertyName (v : Datum) : Option PropKey := do
+  if v matches .species then return .species
   let .primitive p := v | failure
   let units := p.text
   if units.any (fun u => 0xd800 ≤ u && u ≤ 0xdfff) then failure
-  return Strings.display units
+  return .name (Strings.display units)
+
+def ownPropertyKeys (obj : Heap.Object) : List PropKey :=
+  obj.ownKeys.map fun
+    | .str units => .name (Strings.display units)
+    | .sym _ => .species
 
 def ownNames (obj : Heap.Object) (enumerable : Bool) : List String :=
   obj.ownKeys.filterMap fun k => do
@@ -19,7 +25,7 @@ def ownNames (obj : Heap.Object) (enumerable : Bool) : List String :=
 
 namespace ObjectApi
 
-def methods := ["defineProperty", "defineProperties", "getOwnPropertyDescriptor",
+def methods := ["getPrototypeOf", "getOwnPropertySymbols", "defineProperty", "defineProperties", "getOwnPropertyDescriptor",
   "getOwnPropertyDescriptors", "keys", "getOwnPropertyNames", "hasOwn", "is",
   "preventExtensions", "isExtensible", "freeze", "isFrozen", "seal", "isSealed"]
 
@@ -52,8 +58,8 @@ structure Batch where
   target : Datum
   address : Address
   source : Datum := .primitive .undefined
-  remaining : List String := []
-  ready : List (String × Heap.Descriptor) := []
+  remaining : List PropKey := []
+  ready : List (PropKey × Heap.Descriptor) := []
 
 def descriptorKeys := ["enumerable", "configurable", "value", "writable", "get", "set"]
 
@@ -87,7 +93,7 @@ private def fromProperty (p : Heap.Property) : M Datum := do
     | .accessor g s .. => pure [("get", function g), ("set", function s)]
   fresh (fields ++ [("enumerable", bool p.enumerable), ("configurable", bool p.configurable)])
 
-private def keyOf (v : Datum) : M String := do
+private def keyOf (v : Datum) : M PropKey := do
   let some key := propertyName v | throw .unsupported
   return key
 
@@ -130,7 +136,23 @@ def run (method : String) (args : List Datum) : M Datum := do
       else obj.restrict (method == "freeze")
     modify fun s => { s with heap := heap.putObject a updated }
     return target
-  | "hasOwn" => return bool (obj.getOwn (.name (← keyOf second))).isSome
+  | "getPrototypeOf" =>
+    match target with
+    | .object _ => if obj.isArray then return .prototype .array else throw .unsupported
+    | .constructed id .. => return .prototype id
+    | .prototype id =>
+      let some base := (heap.chain id)[1]? | throw .unsupported
+      return .prototype base
+    | .ctor id =>
+      let some base := (heap.chain id)[1]? | throw .unsupported
+      return .ctor base
+    | _ => throw .unsupported
+  | "getOwnPropertySymbols" =>
+    let items := if (obj.getOwn (.sym 0)).isSome then [some Datum.species] else []
+    let s ← get
+    set (State.mk (s.heap.arrayLiteral s.nextId items) (s.nextId + 1))
+    return .object s.nextId
+  | "hasOwn" => return bool (obj.getOwn (← keyOf second).heapKey).isSome
   | "keys" | "getOwnPropertyNames" =>
     let keys := ownNames obj (method == "keys")
     let items := keys.map fun key => some (Datum.primitive (.string (Heap.utf16 key)))
@@ -138,14 +160,20 @@ def run (method : String) (args : List Datum) : M Datum := do
     set (State.mk (s.heap.arrayLiteral s.nextId items) (s.nextId + 1))
     return .object s.nextId
   | "getOwnPropertyDescriptor" =>
-    let some p := obj.getOwn (.name (← keyOf second)) | return .primitive .undefined
+    let some p := obj.getOwn (← keyOf second).heapKey | return .primitive .undefined
     fromProperty p
   | "getOwnPropertyDescriptors" =>
     let mut fields := []
     for k in ownNames obj false do
       if let some p := obj.getOwn (.name k) then
         fields := (k, ← fromProperty p) :: fields
-    fresh fields.reverse
+    let result ← fresh fields.reverse
+    if let some p := obj.getOwn (.sym 0) then
+      let d ← fromProperty p
+      let some a := result.address | throw .unsupported
+      let some h := (← get).heap.createData a .species d | throw .unsupported
+      modify fun st => { st with heap := h }
+    return result
   | _ => throw .unsupported
 
 end ObjectApi

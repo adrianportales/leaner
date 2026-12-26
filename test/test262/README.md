@@ -88,8 +88,8 @@ its origin, so an uncaught assertion cannot satisfy a negative test.
 Only a test's explicit `Test262Error` can match that runtime negative.
 Errors in includes cannot satisfy a negative test.
 
-`assert.throws` accepts a declared function by name, an anonymous
-zero-parameter function or a zero-parameter arrow. The runner invokes it
+`assert.throws` accepts a callable binding, a function expression or a
+zero-parameter arrow. The runner invokes it
 with no arguments and checks the exact constructor, including declared
 functions, classes with explicit or default constructors and the native
 `Test262Error` override. Class definitions, instance identity and field
@@ -110,7 +110,10 @@ Built-ins include `Error`, `EvalError`, `RangeError`, `ReferenceError`,
 `TypeError` has a different identity from the built-in. The script's own
 handlers and finalizers run before an escaping throw reaches the assertion.
 `assert.sameValue` compares constructed instances, arrays and plain objects
-by identity across includes. Aliases share array mutations within a variant. For `assert.throws`, a normal return or a different
+by identity across includes. Aliases share array mutations within a variant.
+Each variant starts with fresh `Array.prototype` and `Array[Symbol.species]`
+descriptors. Function expressions and closures use the same execution
+path in the CLI and the harness. For `assert.throws`, a normal return or a different
 error fails the assertion. An exception in the message argument occurs
 before invocation.
 Missing standard globals and unsupported operations cannot satisfy the assertion.
