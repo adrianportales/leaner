@@ -35,11 +35,11 @@ Binding    ::= Name | Init
 Init       ::= Target "=" Expr
 Target     ::= Name | ArrayPattern | ObjectPattern
 Statement  ::= ";" | Block | "console" "." "log" "(" Expr ")" ";"
-             | Name "(" Expr? ")" ";" | Name AssignOp Expr ";"
+             | Name Arguments ";" | Name AssignOp Expr ";"
              | Name ";" | StringLiteral ";" | "throw" Expr ";"
              | "try" Block (Catch Finally? | Finally)
              | "new" (Name | ClassExpr | "(" Expr ")") Arguments? ";" | "super" Arguments ";"
-             | Atom Access+ ";" | Atom Access+ AssignOp Expr ";"
+             | Atom Access+ ";" | Atom Access+ AssignOp Expr ";" | "delete" Atom Access+ ";"
              | ArrayPattern "=" Expr ";" | "(" Target "=" Expr ")" ";"
              | "if" "(" Expr ")" Statement ("else" Statement)?
              | "return" Expr? ";"  (inside a function only)
@@ -51,10 +51,10 @@ AssignOp   ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
              | "<<=" | ">>=" | ">>>=" | "&=" | "|=" | "^=" | "&&=" | "||=" | "??="
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
-Unary      ::= "!" Unary | Atom Access*
+Unary      ::= "!" Unary | "delete" Atom Access+ | Atom Access*
 Access     ::= ("." (Name | PrivateName) | "[" Expr "]") Arguments?
 Atom       ::= Decimal | StringLiteral | "(" Expr ")" | "true" | "false" | "null"
-             | Name | Name "(" Expr? ")" | ArrayLiteral | ObjectLiteral | ClassExpr
+             | Name | Name Arguments | ArrayLiteral | ObjectLiteral | ClassExpr
              | "new" (Name | ClassExpr | "(" Expr ")") Arguments?
              | "this" | "super" Arguments | "super" ("." Name | "[" Expr "]") Arguments?
 Name       ::= IdentifierStart IdentifierPart*
@@ -80,8 +80,9 @@ Top-level functions are available throughout the script, with the last
 declaration of a name taking precedence. Each call has a fresh scope.
 Ordinary functions accept zero or one parameter. A missing argument supplies
 `undefined`. A call used as a statement runs for its side
-effects and discards its result. Only direct calls are supported.
-A binding can hold a reference to a top-level function or error constructor.
+effects and discards its result. A binding can hold a reference to a
+top-level function, class method, supported Object operation or error
+constructor. Additional arguments are evaluated in order.
 Nested declarations and general function expressions remain unsupported.
 Negation tests truthiness. Arithmetic converts Booleans to 0 or 1.
 
@@ -244,10 +245,69 @@ key once, reads the parent property, evaluates the right side and writes
 the result. Logical assignments can skip the right side and the write.
 Private names on `super` are syntax errors.
 
-Async and generator methods, spread arguments, rest parameters, detached
-method calls and prototype mutation remain unsupported. Field writes require
-a constructed receiver or a class. Plain object and array literals remain immutable.
+Async and generator methods, spread arguments, rest parameters and
+replacing an object's prototype remain unsupported.
 Explicit semicolons are required between fields.
+
+### Property descriptors and detached calls
+
+[descriptors.js](../examples/runtime/descriptors.js) prints `5`, `false`,
+`false` and `true`. It defines a writable property, prevents additions,
+updates the existing property with a detached method and freezes the result.
+
+```js
+class Meter {
+  add(amount) { return this.count += amount; }
+}
+const meter = new Meter();
+Object.defineProperty(meter, "count", { value: 2, writable: true });
+const add = meter.add;
+Object.preventExtensions(meter);
+console.log(add.call(meter, 3));
+```
+
+A direct call such as `add(3)` supplies `undefined` as the class method's
+`this`. It throws here because the method reads `this.count`. Use
+`add.call(meter, 3)`, `add.apply(meter, [3])` or save
+`const increment = add.bind(meter, 3);` and call `increment()`. A method
+retains its lexical scope, private names and home class for `super`.
+Assigning the method to a property and calling it there supplies the new
+receiver. Class methods cannot be constructed with `new`.
+
+The [Object operations](../Lemma/Script/Objects.lean) use the
+[ordinary heap algorithms](../Lemma/Source/Heap/Object.lean) for plain
+objects, class instances, class constructors and their prototypes.
+
+- `Object.defineProperty` and `Object.defineProperties` accept data or
+  accessor descriptors. Use declared functions or class methods for
+  getters and setters. Omitted flags on a new property default to false.
+  Omitted flags on an existing property retain their values when the
+  descriptor stays the same kind. Invalid changes throw a `TypeError`.
+- `Object.getOwnPropertyDescriptor` and `Object.getOwnPropertyDescriptors`
+  return fresh objects. Reading the descriptor never calls the property's
+  getter. `Object.hasOwn`, `Object.keys` and `Object.getOwnPropertyNames`
+  query own properties. Numeric indices precede other names in creation
+  order. `Object.keys` and object rest include only enumerable properties.
+- `Object.preventExtensions` blocks new properties. `Object.seal` also
+  makes existing properties non-configurable. `Object.freeze` additionally
+  makes data properties non-writable. Accessor setters can still run.
+  Query these states with `Object.isExtensible`, `Object.isSealed` and
+  `Object.isFrozen`. A refused ordinary assignment silently leaves the
+  property unchanged in sloppy code. A refused `delete` returns false.
+  Both throw a `TypeError` in strict code.
+
+The pinned suite includes the [TC39 proposal for non-extensible objects
+and private elements](https://github.com/tc39/proposal-nonextensible-applies-to-private).
+Lemma follows that proposal for new private fields, methods and accessors
+on non-extensible receivers. The [ECMAScript 2025 default](https://tc39.es/ecma262/2025/multipage/abstract-operations.html#sec-hostensurecanaddprivateelement)
+and Node 24 permit this addition. Existing private fields remain writable
+after freezing.
+
+The subset supports descriptor reads on primitive strings and dense
+arrays. Array writes, Symbol keys, proxies, object-to-primitive key
+conversion, and descriptor inputs that require invoking a getter during
+conversion remain unsupported. `apply` accepts a dense array, `null` or
+`undefined` as its argument list.
 
 ### Lexical scope
 
@@ -297,9 +357,9 @@ the function's body scope is entered.
 Array literals contain comma-separated expressions. Plain object literals
 accept shorthand names or static keys followed by a colon and expression.
 Keys can be names, decimal integers or strings without surrogate units.
-The machine supports static reads of plain fields, indices and length.
-It excludes sparse and spread literals, computed object literal keys, custom iterators,
-general prototype lookup, writes to literal properties, implicit object conversion, aggregate
+Plain objects support property writes through aliases and computed keys.
+The subset excludes sparse and spread literals, computed object literal keys,
+custom iterators, general prototype mutation, array writes, implicit object conversion, aggregate
 console output and destructuring embedded in a larger expression.
 
 ### Control flow

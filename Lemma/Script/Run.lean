@@ -1,5 +1,5 @@
 import Lemma.Script.Eval
-import Lemma.Script.Classes
+import Lemma.Script.Objects
 import Lemma.Source.Operators
 
 namespace Lemma.Script.Functions
@@ -70,10 +70,12 @@ inductive Abrupt where
 
 inductive Callback where
   | named (callee : Decl)
+  | method (fn : Datum)
   | anonymous (body : List Stmt) (ownStrict : Bool)
   | nonCallable
 
 inductive Access where
+  | delete
   | read (fromSuper : Bool)
   | call (args : Term) (fromSuper : Bool)
   | assign (op : AssignOp) (rhs : Term) (fromSuper : Bool)
@@ -100,7 +102,12 @@ inductive Kont where
   | collect (array : Bool) (key : String) (tail : List (String × Term)) (rev : List (String × Datum))
   | compoundField (span : Span) (op : AssignOp) (rhs : Term) (write : Kont)
   | callValue (span : Span) (receiver : Datum) (args : Term)
-  | writeField (span : Span) (receiver : Datum) (key : String) (home : Option Constructor)
+  | invokeValue (span : Span) (fn receiver : Datum)
+  | explicitCall (span : Span) (fn : Datum) (apply : Bool)
+  | bindMethod (fn : Datum)
+  | copyRest (span : Span) (source : Datum) (key : String) (keys : List String)
+      (rev : List (String × Datum))
+  | writeField (span : Span) (receiver : Datum) (key : String) (home : Option (Constructor × Bool))
   | write (name : String)
   | leave (next : List Stmt)
   | right (span : Span) (op : Op) (rhs : Term)
@@ -115,7 +122,7 @@ inductive Kont where
   | construct (span : Span) (id target : Constructor)
   | bindThis (span : Span) (home : Constructor)
   | supply (value : Datum)
-  | callMethod (owner : Constructor) (receiver : Datum) (param : Pattern) (body : List Stmt)
+  | callMethod (owner : Constructor) (receiver : Datum) (isStatic : Bool) (param : Pattern) (body : List Stmt)
   | setField (address : Address) (key : String) (next : List Stmt)
   | finishCtor (derived : Bool)
   | testCtor (rhs : Term)
@@ -166,19 +173,21 @@ private def unwind (reason : Abrupt) (env : Scope) (frame : Kont) (rest : List K
   | _ => .abrupt reason env rest
 
 private def invoke (d : Decl) (arg : Datum) (env : Scope) (rest : List Kont)
-    (receiver : Option Datum := none) : Control :=
+    (receiver : Option Datum := none) (constructing : Bool := false) : Control :=
   let resumeStack := Kont.resume env.locals env.strict :: rest
   let (outer, cont) := match receiver with
     | none => (Env.empty, resumeStack)
-    | some obj => (Env.bind "this" true (some obj) .empty, Kont.finishCtor false :: resumeStack)
+    | some obj => (Env.bind "this" true (some obj) .empty,
+        if constructing then Kont.finishCtor false :: resumeStack else resumeStack)
   let locals := outer.enter ((names d.param).map (·, true))
   let stack := Kont.unpack d.param true [] :: .beginBody d.body :: cont
   .value arg { env with locals, strict := d.strict } stack
 
-private def methodLocals (info : ClassInfo) (receiver : Option Datum) : Bindings :=
+private def methodLocals (info : ClassInfo) (receiver : Option Datum) (isStatic := false) : Bindings :=
   let outer := match info.binding with
     | some name => Env.bind name false (some (.ctor info.id)) info.captured
     | none => info.captured
+  let outer := Env.bind "@static" false (some (.primitive (.bool isStatic))) outer
   .bind "this" false receiver (.bind "@home" false (some (.ctor info.id)) outer)
 
 -- The derived constructor's receiver is an uninitialized binding. Reach it
@@ -202,15 +211,9 @@ private def initializeFields (info : ClassInfo) (receiver : Datum) (isStatic : B
     let body := info.initializers isStatic
     if body.isEmpty then .value result env rest
     else
-      let locals := methodLocals info (some receiver)
+      let locals := methodLocals info (some receiver) isStatic
       .ready body { env with locals, strict := true }
         (.resume env.locals env.strict :: .supply result :: rest)
-
-private def propertyName (v : Datum) : Option String := do
-  let .primitive p := v | failure
-  let units := p.text
-  if units.any (fun u => 0xd800 ≤ u && u ≤ 0xdfff) then failure
-  return Strings.display units
 
 private def memberName : ParsedMember → Option (Key Term)
   | .field _ key _ | .method _ key .. | .accessor _ _ key .. => some key
@@ -240,7 +243,7 @@ private def classKeys (info : ClassInfo) (pending : List ParsedMember)
     | some (.named key) => rev := resolveMember item key :: rev
     | _ => rev := resolveMember item "" :: rev
   let info := { info with members := rev.reverse, captured := env.locals.leave }
-  let heap := { env.heap with classes := info :: env.heap.classes }
+  let heap := env.heap.installClass info
   return initializeFields info (.ctor info.id) true { env with heap } k (.ctor info.id)
 
 private def defineClass (ds : List Decl) (span : Span) (index : Nat) (inferred : String)
@@ -293,7 +296,7 @@ private def construct (ds : List Decl) (span : Span) (id target : Constructor) (
   | .declared name =>
     match ds.find? (·.name == name) with
     | none => return .rejected ⟨.unsupported, span, "unknown constructor"⟩
-    | some d => return invoke d arg env rest (some (.constructed target serial []))
+    | some d => return invoke d arg env rest (some (.constructed target serial [])) true
   | .native _ =>
     if values.length > 1 then return .rejected ⟨.unsupported, span, "error options"⟩
     match arg with
@@ -319,40 +322,48 @@ private def readMember (span : Span) (receiver : Datum) (key : String) (isPrivat
     (member : ClassHeap.Lookup) (env : Scope) (k : List Kont) : Control :=
   match member with
   | .value result => .value result env k
+  | .descriptor none => .value (.primitive .undefined) env k
+  | .descriptor (some fn) =>
+    .value (.array []) env (.invokeValue span fn receiver :: k)
   | .method owner param body =>
     match k with
-    | .callValue _ _ args :: rest => .eval args env (.callMethod owner receiver param body :: rest)
-    | _ => .value (.methodRef owner key (receiver matches .ctor _) isPrivate) env k
+    | .callValue _ _ args :: rest => .eval args env (.callMethod owner receiver (receiver matches .ctor _) param body :: rest)
+    | _ => .value (.methodRef owner key (receiver matches .ctor _) isPrivate none) env k
   | .accessor _ none =>
     if isPrivate then raiseFault env k .typeError else .value (.primitive .undefined) env k
   | .accessor owner (some (params, body)) =>
-    .value (.array []) env (.callMethod owner receiver params body :: k)
+    .value (.array []) env (.callMethod owner receiver (receiver matches .ctor _) params body :: k)
   | .unsupported => .rejected ⟨.unsupported, span, "unsupported property lookup"⟩
 
-private def writeField (span : Span) (receiver : Datum) (key : String) (home : Option Constructor)
-    (v : Datum) (env : Scope) (k : List Kont) : Control := Id.run do
+private def refused (v : Datum) (env : Scope) (k : List Kont) : Control :=
+  if env.strict then raiseFault env k .typeError else .value v env k
+
+-- OrdinarySet calls an inherited setter with the original receiver.
+-- A writable data property updates the receiver's own descriptor instead.
+private def writeField (span : Span) (receiver : Datum) (key : String)
+    (home : Option (Constructor × Bool)) (v : Datum)
+    (env : Scope) (k : List Kont) : Control := Id.run do
+  match env.heap.findProperty receiver key home with
+  | some (.accessor _ (some id) ..) =>
+    let some fn := env.heap.refs[id]? | return .rejected ⟨.unsupported, span, "setter reference"⟩
+    return .value (.array [v]) env (.invokeValue span fn receiver :: .supply v :: k)
+  | some (.accessor ..) | some (.data _ false ..) => return refused v env k
+  | _ => pure ()
   if receiver.nullish then return raiseFault env k .typeError
-  let some address := receiver.address | return .rejected ⟨.unsupported, span, "unsupported field target"⟩
-  match env.heap.lookup receiver key home true with
-  | .accessor _ none =>
-    if env.strict then return raiseFault env k .typeError
-    return .value v env k
-  | .accessor owner (some (params, body)) =>
-    return .value (.array [v]) env (.callMethod owner receiver params body :: .supply v :: k)
-  | _ =>
-    -- OrdinarySetWithOwnDescriptor cannot replace a receiver's own accessor.
-    -- Instance accessors live on the prototype, static ones on the class.
-    if home.isSome then
-      if let .ctor id := receiver then
-        if let .accessor owner _ := env.heap.lookup receiver key none true then
-          if owner == id then return raiseFault env k .typeError
-    return .value v { env with heap := env.heap.write address key v } k
+  let some a := receiver.address | return .rejected ⟨.unsupported, span, "unsupported field target"⟩
+  let (value, heap) := env.heap.encode v
+  let desc : Heap.Descriptor ← match (heap.objectAt a).getOwn (.name key) with
+    | some (.data _ true ..) => pure { value := some value }
+    | some _ => return refused v env k
+    | none => pure (Heap.Descriptor.data value)
+  let some heap := heap.define a key desc | return refused v env k
+  return .value v { env with heap } k
 
 private def writePrivate (receiver : Datum) (owner : Constructor) (key : String) (v : Datum)
     (env : Scope) (k : List Kont) : Control :=
   match env.heap.privateLookup receiver owner key true with
   | some (.accessor _ (some (params, body))) =>
-    .value (.array [v]) env (.callMethod owner receiver params body :: .supply v :: k)
+    .value (.array [v]) env (.callMethod owner receiver (receiver matches .ctor _) params body :: .supply v :: k)
   | some (.value _) =>
     match env.heap.storeSlot receiver owner key v false with
     | .ok heap => .value v { env with heap } k
@@ -374,25 +385,44 @@ private def compound (span : Span) (old : Datum) (op : AssignOp) (rhs : Term)
 private def memberAccess (span : Span) (receiver : Datum) (key : String) (isPrivate : Bool)
     (action : Access) (env : Scope) (k : List Kont) : Control := Id.run do
   let fromSuper := match action with
+    | .delete => false
     | .read s | .call _ s | .assign _ _ s => s
   let mut home := none
   if fromSuper then
     let .ok (.ctor id) := env.locals.read "@home"
       | return .rejected ⟨.unsupported, span, "super context"⟩
-    home := some id
+    let stat := env.locals.read "@static" matches .ok (.primitive (.bool true))
+    home := some (id, stat)
   let mut owner := none
   if isPrivate then
     owner := env.heap.privateOwner key env.locals
     if owner.isNone then return .rejected ⟨.unsupported, span, "private member context"⟩
+  if let .builtin "" := receiver then
+    if !(ObjectApi.methods.contains key) then return .rejected ⟨.unsupported, span, "Object method"⟩
+    match action with
+    | .read _ => return .value (.builtin key) env k
+    | .call args _ => return .eval args env (.invokeValue span (.builtin key) receiver :: k)
+    | _ => return .rejected ⟨.unsupported, span, "Object intrinsic mutation"⟩
+  if !isPrivate && !fromSuper && (receiver matches .methodRef .. | .boundFn .. | .ctor (.declared _)) then
+    if let .call args _ := action then
+      if key == "bind" then return .eval args env (.bindMethod receiver :: k)
+      if key == "call" || key == "apply" then
+        return .eval args env (.explicitCall span receiver (key == "apply") :: k)
   let mut rest := k
   match action with
+  | .delete =>
+    if receiver.nullish then return raiseFault env k .typeError
+    let some a := receiver.address | return .rejected ⟨.unsupported, span, "delete target"⟩
+    let (obj, ok) := (env.heap.objectAt a).delete (.name key)
+    if !ok && env.strict then return raiseFault env k .typeError
+    return .value (.primitive (.bool ok)) { env with heap := env.heap.putObject a obj } k
   | .read _ => pure ()
   | .call args _ => rest := .callValue span receiver args :: k
   | .assign op rhs _ =>
     if !isPrivate then
-      if ["constructor", "__proto__", "prototype"].contains key then
+      if key == "__proto__" then
         return .rejected ⟨.unsupported, span, "constructor or prototype mutation"⟩
-      if receiver.address.isNone && !receiver.nullish then
+      if receiver.address.isNone && !receiver.nullish && !fromSuper then
         return .rejected ⟨.unsupported, span, "unsupported field target"⟩
     let write := match owner with
       | some id => Kont.writePrivate receiver id key
@@ -401,7 +431,7 @@ private def memberAccess (span : Span) (receiver : Datum) (key : String) (isPriv
     -- assignment must perform the read (including any getter) first.
     if op == .set then return .eval rhs env (write :: k)
     rest := .compoundField span op rhs write :: k
-  if receiver.nullish then return raiseFault env k .typeError
+  if receiver.nullish && !fromSuper then return raiseFault env k .typeError
   if let some id := owner then
     let some member := env.heap.privateLookup receiver id key | return raiseFault env k .typeError
     return readMember span receiver key true member env rest
@@ -410,6 +440,19 @@ private def memberAccess (span : Span) (receiver : Datum) (key : String) (isPriv
 -- Nested f(x) = x + x can double a string on each call within the
 -- step budget. Check every computed value before passing it to a caller.
 def maxStringUnits := 16384
+
+private def freshObject (fields : List (String × Datum)) (env : Scope) (k : List Kont) : Control :=
+  let heap := env.heap.literal env.nextId fields
+  .value (.object env.nextId) { env with heap, nextId := env.nextId + 1 } k
+
+-- Collect rest properties in own-key order. Each Get can run an accessor
+-- before the next selected property is read.
+private def copyRest (span : Span) (source : Datum) (keys : List String)
+    (rev : List (String × Datum)) (env : Scope) (k : List Kont) : Control :=
+  match keys with
+  | [] => freshObject rev.reverse env k
+  | key :: tail =>
+    memberAccess span source key false (.read false) env (.copyRest span source key tail rev :: k)
 
 -- Each selection keeps its source until pop. A default runs in the current
 -- environment, after earlier bindings and before later initializations.
@@ -443,31 +486,56 @@ private def unpack (ds : List Decl) (v : Datum) (env : Scope) (rest : List Kont)
       | .array xs => select (xs[i]?.getD (.primitive .undefined))
       | _ => raiseFault env rest .typeError
     | .get span key =>
-      match env.heap.property v key with
-      | some child => select child
-      | none => .rejected ⟨.unsupported, span, "unsupported property lookup"⟩
+      memberAccess span v key false (.read false) env
+        (.unpack tail initializing (v :: parents) :: rest)
     | .arrayRest i =>
       match v with
       | .array xs => select (.array (xs.drop i))
       | _ => raiseFault env rest .typeError
     | .objectRest keys =>
-      let result := env.heap.excluding v keys env.nextId
-      .value result { env with nextId := env.nextId + 1 }
-        (.unpack tail initializing (v :: parents) :: rest)
+      let stack := Kont.unpack tail initializing (v :: parents) :: rest
+      if let some a := v.address then
+        let names := (ownNames (env.heap.objectAt a) true).filter (!keys.contains ·)
+        copyRest ⟨0, 0⟩ v names [] env stack
+      else freshObject (v.excluding keys) env stack
     | .pop =>
       match parents with
       | p :: ps => .value p env (.unpack tail initializing ps :: rest)
       | [] => raiseFault env rest .typeError
 
--- Evaluate every literal element before the first pattern write. Reversed
--- object fields also make the final definition of a duplicate key win.
+-- Evaluate every literal element before the first pattern write.
 private def collect (array : Bool) (pending : List (String × Term))
     (rev : List (String × Datum)) (env : Scope) (k : List Kont) : Control :=
   match pending with
   | [] =>
     if array then .value (.array (rev.reverse.map Prod.snd)) env k
-    else .value (.object env.nextId rev) { env with nextId := env.nextId + 1 } k
+    else freshObject rev.reverse env k
   | (key, expr) :: tail => .eval expr env (.collect array key tail rev :: k)
+
+private def invokeValue (ds : List Decl) (span : Span) (fn receiver args : Datum)
+    (env : Scope) (rest : List Kont) : Control := Id.run do
+  let .array values := args | return .rejected ⟨.unsupported, span, "call arguments"⟩
+  match fn with
+  | .boundFn _ target thisArg boundArgs =>
+    return .value (.array (boundArgs ++ values)) env (.invokeValue span target thisArg :: rest)
+  | .methodRef owner name flag priv access =>
+    let some (param, body) := env.heap.methodBody owner name flag priv access
+      | return .rejected ⟨.unsupported, span, "missing method"⟩
+    return .value args env (.callMethod owner receiver flag param body :: rest)
+  | .ctor (.declared name) =>
+    let some d := ds.find? (·.name == name) | return .rejected ⟨.unsupported, span, "missing function"⟩
+    let thisArg := if receiver.nullish && !d.strict then none else some receiver
+    return invoke d (values.head?.getD (.primitive .undefined)) env rest thisArg
+  | .ctor id@(.native _) | .ctor id@(.test262) =>
+    return construct ds span id id args env rest
+  | .builtin method =>
+    let (result, state) := (ObjectApi.run method values).run ⟨env.heap, env.nextId⟩
+    let env := { env with heap := state.heap, nextId := state.nextId }
+    match result with
+    | .ok value => return .value value env rest
+    | .error .typeError => return raiseFault env rest .typeError
+    | .error .unsupported => return .rejected ⟨.unsupported, span, "unsupported Object operation"⟩
+  | _ => return raiseFault env rest .typeError
 
 def step (host : Host) (ds : List Decl) : Control → Option (List Event × Control)
   | .done | .abrupt _ _ [] | .rejected _ | .hostCall .. => none
@@ -542,6 +610,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .classExpr span index inferred => some ([], defineClass ds span index inferred env k)
     | .newExpr span callee args => some ([], .eval callee env (.newExpr span args :: k))
     | .privateIn span key rhs => some ([], .eval rhs env (.privateIn span key :: k))
+    | .delete span base key => some ([], .eval base env (.access span key .delete :: k))
     | .property span base key => some ([], .eval base env (.access span key (.read false) :: k))
     | .superProperty span key => some ([], .eval (.receiver span) env (.access span key (.read true) :: k))
     | .fieldAssign span base key op rhs fromSuper =>
@@ -549,7 +618,7 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .assign span name op rhs =>
       let write := Kont.write name :: k
       if !(bound name env.locals || bound name env.globals) && name != "undefined" then
-        if (resolveCtor env ds name).isSome || (op == .set && !env.strict) then
+        if name == "Object" || (resolveCtor env ds name).isSome || (op == .set && !env.strict) then
           some ([], .rejected ⟨.unsupported, span, "assignment requires a lexical binding"⟩)
         else if op == .set then
           -- PutValue on an unresolvable strict reference follows RHS evaluation.
@@ -571,7 +640,8 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | none =>
         match resolveCtor env ds name with
         | some id => some ([], .value (.ctor id) env k)
-        | none => some ([], raiseFault env k .referenceError)
+        | none => if name == "Object" then some ([], .value (.builtin "") env k)
+          else some ([], raiseFault env k .referenceError)
     | .receiver span =>
       match env.lookup "this" with
       | some (.ok obj) => some ([], .value obj env k)
@@ -581,24 +651,23 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
     | .methodCall span base key args fromSuper =>
       some ([], .eval base env (.access span key (.call args fromSuper) :: k))
     | .instanceOf _ lhs rhs => some ([], .eval lhs env (.testCtor rhs :: k))
-    | .call span name arg | .construct span name arg =>
-      -- Resolve before argument evaluation, even when the argument
-      -- overwrites a constructor alias or throws before invocation.
+    | .call span name args | .construct span name args =>
+      -- Resolve the callee before evaluating the argument list. Detaching a
+      -- method supplies undefined as this but retains its lexical home.
+      let dispatch := fun (fn : Datum) =>
+        match e, fn with
+        | .construct .., .ctor id => Control.eval args env (.construct span id id :: k)
+        | .construct .., .builtin "" => .eval args env (.invokeValue span fn (.primitive .undefined) :: k)
+        | .construct .., _ => .eval args env (.invoke none :: k)
+        | _, _ => .eval args env (.invokeValue span fn (.primitive .undefined) :: k)
       match env.lookup name, resolveCtor env ds name with
       | some (.error err), _ => some ([], raiseFault env k err)
+      | some (.ok fn), _ => some ([], dispatch fn)
+      | none, some id => some ([], dispatch (.ctor id))
       | none, none =>
-        if e matches .construct .. then
-          some ([], .rejected ⟨.unsupported, span, "unknown constructor"⟩)
+        if name == "Object" then some ([], dispatch (.builtin ""))
+        else if e matches .construct .. then some ([], .rejected ⟨.unsupported, span, "unknown constructor"⟩)
         else some ([], raiseFault env k .referenceError)
-      | some (.ok (.methodRef ..)), _ =>
-        some ([], .rejected ⟨.unsupported, span, "detached method invocation"⟩)
-      | _, none => some ([], .eval arg env (.invoke none :: k))
-      | _, some id =>
-        match e, id with
-        | .call .., .classId .. => some ([], .eval arg env (.invoke none :: k))
-        | .call .., .declared fn => some ([], .eval arg env (.invoke (ds.find? (·.name == fn)) :: k))
-        | .call .., _ => some ([], .eval (.literal span true [("", arg)]) env (.construct span id id :: k))
-        | _, _ => some ([], .eval arg env (.construct span id id :: k))
   | .value v env k =>
     match k with
     | .hostStart .. :: _ | .hostGuard .. :: _ => none
@@ -612,11 +681,11 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       | .ok locals, some info =>
         some ([], initializeFields info v false { env with locals } rest v)
       | _, none => some ([], .rejected ⟨.unsupported, span, "missing home class"⟩)
-    | .callMethod owner receiver param body :: rest =>
+    | .callMethod owner receiver flag param body :: rest =>
       match env.heap.find owner with
       | none => none
       | some info =>
-        let locals := (methodLocals info (some receiver)).enter ((names param).map (·, true))
+        let locals := (methodLocals info (some receiver) flag).enter ((names param).map (·, true))
         let stack := Kont.unpack param true [] :: .beginBody body :: .resume env.locals env.strict :: rest
         some ([], .value v { env with locals, strict := true } stack)
     | .testCtor rhs :: rest => some ([], .eval rhs env (.checkInstance v :: rest))
@@ -630,7 +699,9 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
         some ([], .value (.primitive (.bool matchesCtor)) env rest)
       | _ => some ([], raiseFault env rest .typeError)
     | .setField a key next :: rest =>
-      some ([], .ready next { env with heap := env.heap.write a key v } rest)
+      match env.heap.createData a key v with
+      | some heap => some ([], .ready next { env with heap } rest)
+      | none => some ([], raiseFault env rest .typeError)
     | .finishCtor derived :: rest =>
       match v with
       | .primitive p =>
@@ -690,15 +761,28 @@ def step (host : Host) (ds : List Decl) : Control → Option (List Event × Cont
       some ([], compound span v op rhs env write rest)
     | .writeField span receiver key home :: rest =>
       some ([], writeField span receiver key home v env rest)
+    | .copyRest span source key keys rev :: rest =>
+      some ([], copyRest span source keys ((key, v) :: rev) env rest)
     | .callValue span receiver args :: rest =>
+      some ([], .eval args env (.invokeValue span v receiver :: rest))
+    | .invokeValue span fn receiver :: rest =>
+      some ([], invokeValue ds span fn receiver v env rest)
+    | .bindMethod fn :: rest =>
       match v with
-      | .methodRef owner name flag priv =>
-        match env.heap.methodBody owner name flag priv with
-        | some (param, body) => some ([], .eval args env (.callMethod owner receiver param body :: rest))
-        | none => some ([], .rejected ⟨.unsupported, span, "missing method"⟩)
-      | .ctor (.native _) | .ctor (.declared _) | .ctor .test262 =>
-        some ([], .rejected ⟨.unsupported, span, "function-valued member"⟩)
-      | _ => some ([], .eval args env (.invoke none :: rest))
+      | .array values =>
+        let receiver := values.head?.getD (.primitive .undefined)
+        let bound := Datum.boundFn env.nextId fn receiver (values.drop 1)
+        some ([], .value bound { env with nextId := env.nextId + 1 } rest)
+      | _ => none
+    | .explicitCall span fn apply :: rest =>
+      match v with
+      | .array values =>
+        let receiver := values.head?.getD (.primitive .undefined)
+        let args := if apply then values[1]?.getD (.primitive .undefined) else .array (values.drop 1)
+        if args.nullish then some ([], invokeValue ds span fn receiver (.array []) env rest)
+        else if args matches .primitive _ then some ([], raiseFault env rest .typeError)
+        else some ([], invokeValue ds span fn receiver args env rest)
+      | _ => none
     | .neg :: rest => some ([], .value (.primitive (.bool (!v.truthy))) env rest)
     | .choose yes no :: rest => some ([], .ready (if v.truthy then yes else no) env rest)
     | .right span op r :: rest =>

@@ -113,7 +113,8 @@ class SuiteTests(unittest.TestCase):
                 ("assert.throws(TypeError,()=>{throw new ReferenceError();});", "failed"),
                 ("assert.throws(TypeError,()=>{return 7;});", "failed"),
                 ("assert.throws(TypeError,()=>{});", "failed"),
-                ("assert.throws(ReferenceError,()=>Object);", "unsupported"),
+                ("assert.throws(ReferenceError,()=>Array);", "unsupported"),
+                ("assert.throws(ReferenceError,()=>Object);", "failed"),
                 ("assert.throws(TypeError,()=>{assert(false);});", "failed"),
                 ("assert.throws(TypeError,()=>{let []=null;},null.x);", "failed"),
                 ("let TypeError=1;assert.throws(TypeError,()=>null.x);", "unsupported"),
@@ -136,7 +137,9 @@ class SuiteTests(unittest.TestCase):
                 path = f"strict-{i}.js"
                 (Path(tmp) / path).write_text(source)
                 rows.append(dict(path=path, mode="strict", includes=["helper.js"], negative=None))
-            rows.append(dict(rows[11], mode="sloppy"))
+            strict_case = next(row for row, (source, _) in zip(rows, cases, strict=True)
+                               if source.startswith("sloppy();"))
+            rows.append(dict(strict_case, mode="sloppy"))
             results = run_harness(rows)
             for (source, expected), (status, reason) in zip(cases, results[:-1], strict=True):
                 with self.subTest(source=source):
@@ -175,7 +178,8 @@ class SuiteTests(unittest.TestCase):
                 ("try{assert(false);}catch(e){throw e;}", "failed"),
                 ("let f=null;let x=0;try{assert.throws(TypeError,f,x=1);}catch(e){"
                  "assert.sameValue(e.constructor,Test262Error);}assert.sameValue(x,1);", "passed"),
-                ("try{Object();}catch{}", "unsupported"),
+                ("try{Array();}catch{}", "unsupported"),
+                ("try{Object();}catch{}", "passed"),
                 ("assert.throws(Test262Error,()=>{throw new Test262Error('test');});", "passed"),
             ]
             rows = []
@@ -201,12 +205,18 @@ class SuiteTests(unittest.TestCase):
                 "let first=new A();let data={};"
                 "function make(){return class{#n=3;read(){return this.#n;}};}")
             (folder / "use.js").write_text(
-                "first.add(4);const alias=data;class B extends A{constructor(){super();this.n+=1;}}")
+                "first.add(4);const alias=data;class B extends A{constructor(){super();this.n+=1;}}"
+                "Object.defineProperty(alias,'x',{value:4});Object.preventExtensions(alias);"
+                "const add=first.add;")
             (Path(tmp) / "after.js").write_text(
                 "assert.sameValue(first.n,5);assert.sameValue(new B().n,2);assert.notSameValue(first,new A());"
                 "assert.sameValue(alias,data);assert.notSameValue(data,{});assert.sameValue(first.total,5);"
+                "assert(!Object.isExtensible(data));assert.sameValue(data.x,4);"
+                "assert(!Object.getOwnPropertyDescriptor(data,'x').writable);"
+                "add.call(first,2);assert.sameValue(first.n,7);"
                 "let C=make();assert.sameValue(new C().read(),3);")
-            (Path(tmp) / "fresh.js").write_text("assert.sameValue(first.n,1);")
+            (Path(tmp) / "fresh.js").write_text(
+                "assert.sameValue(first.n,1);assert(Object.isExtensible(data));assert(!Object.hasOwn(data,'x'));")
             rows = [dict(path="after.js", mode="strict", includes=["base.js", "use.js"], negative=None),
                     dict(path="fresh.js", mode="sloppy", includes=["base.js"], negative=None)]
             self.assertEqual([s for s, _ in run_harness(rows)], ["passed", "passed"])
@@ -334,6 +344,147 @@ class SuiteTests(unittest.TestCase):
             "assert.throws(TypeError,()=>B.f());",
             "class A{set x(n){throw new RangeError();}}class B extends A{f(){super.x=1;}}"
             "assert.throws(RangeError,()=>new B().f());",
+        ]
+        self.check_class_cases(cases)
+
+    def test_refused_writes_and_private_installation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
+            rows = []
+            for i, expr in enumerate(["o.x=4", "o.y=4", "delete o.x"]):
+                for mode in ("sloppy", "strict"):
+                    source = "const o=Object.freeze({x:1});"
+                    if mode == "strict":
+                        source += f"assert.throws(TypeError,()=>{{{expr};}});"
+                    else:
+                        source += expr + ";"
+                    source += "assert.sameValue(o.x,1);assert(!Object.hasOwn(o,'y'));"
+                    path = f"refused-{i}-{mode}.js"
+                    (Path(tmp) / path).write_text(source)
+                    rows.append(dict(path=path, mode=mode, includes=[], negative=None))
+            # The pinned suite includes the nonextensible-applies-to-private proposal.
+            for i, member in enumerate(["#x;", "#x(){}", "get #x(){}"]):
+                source = ("class A{constructor(o){return o;}}class B extends A{" + member + "}"
+                          "const obj=Object.preventExtensions({});assert.throws(TypeError,()=>new B(obj));")
+                path = f"private-{i}.js"
+                (Path(tmp) / path).write_text(source)
+                rows.append(dict(path=path, mode="strict", includes=[], negative=None))
+            for row, (status, reason) in zip(rows, run_harness(rows), strict=True):
+                with self.subTest(**row):
+                    self.assertEqual(status, "passed", reason)
+
+    def test_descriptors_and_detached_calls(self):
+        cases = [
+            "const o={x:1};let a=o;a.x+=2;a.y=4;assert.sameValue(o.x,3);assert.sameValue(o.y,4);",
+            "const o={};assert.sameValue(Object.defineProperty(o,'x',{value:2}),o);"
+            "const d=Object.getOwnPropertyDescriptor(o,'x');assert.sameValue(d.value,2);"
+            "assert(!d.writable);assert(!d.configurable);assert(!d.enumerable);",
+            "const o={x:1};let d=Object.getOwnPropertyDescriptor(o,'x');assert(d.writable);"
+            "assert(d.enumerable);assert(d.configurable);d.value=8;assert.sameValue(o.x,1);"
+            "assert.sameValue(Object.getOwnPropertyDescriptor(o,'y'),undefined);",
+            "let o={};Object.defineProperty(o,'x',{value:3,writable:true});"
+            "Object.defineProperty(o,'x',{value:4,writable:false});assert.sameValue(o.x,4);"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',{value:3}));",
+            "const o={};Object.defineProperty(o,'x',{value:1});Object.defineProperty(o,'x',{value:1});"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',{configurable:true}));"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',{enumerable:true}));",
+            "let o={};assert.throws(TypeError,()=>Object.defineProperty(o,'x',{get:4}));"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',{get:undefined,value:2}));"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',null));",
+            "function read(){return this.n;}function write(v){this.n=v;}let o={n:1};"
+            "Object.defineProperty(o,'x',{get:read,set:write});assert.sameValue(o.x+=3,4);"
+            "assert.sameValue(o.n,4);let d=Object.getOwnPropertyDescriptor(o,'x');"
+            "assert.sameValue(d.get,read);assert.sameValue(d.set,write);",
+            "const o={x:3};Object.defineProperty(o,'x',{get:undefined});"
+            "assert.sameValue(o.x,undefined);Object.defineProperty(o,'x',{value:5});"
+            "assert.sameValue(o.x,5);assert(!Object.getOwnPropertyDescriptor(o,'x').writable);",
+            "let o={a:1,b:2};Object.defineProperty(o,'a',{enumerable:false});let {...rest}=o;"
+            "assert.sameValue(rest.a,undefined);assert.sameValue(rest.b,2);"
+            "assert.compareArray(Object.keys(o),['b']);"
+            "assert.compareArray(Object.getOwnPropertyNames(o),['a','b']);",
+            "let o={};Object.defineProperties(o,{x:{value:1},y:{value:2}});"
+            "let ds=Object.getOwnPropertyDescriptors(o);assert.sameValue(ds.x.value,1);"
+            "assert.sameValue(ds.y.value,2);",
+            "let o={};assert.throws(TypeError,()=>Object.defineProperties(o,{a:{value:1},b:{set:3}}));"
+            "assert(!Object.hasOwn(o,'a'));",
+            "let o={x:1};assert(Object.isExtensible(o));"
+            "assert.sameValue(Object.preventExtensions(o),o);assert(!Object.isExtensible(o));o.x=4;"
+            "assert.sameValue(o.x,4);assert.throws(TypeError,()=>Object.defineProperty(o,'y',{}));",
+            "let o={x:1};Object.seal(o);assert(Object.isSealed(o));assert(!Object.isFrozen(o));o.x=7;"
+            "assert.sameValue(o.x,7);"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',{configurable:true}));",
+            "let o={x:1};assert.sameValue(Object.freeze(o),o);assert(Object.isFrozen(o));"
+            "assert(Object.isSealed(o));assert(!Object.isExtensible(o));"
+            "assert(!Object.getOwnPropertyDescriptor(o,'x').writable);",
+            "let o={};Object.preventExtensions(o);assert(Object.isSealed(o));"
+            "assert(Object.isFrozen(o));assert(!Object.isExtensible(1));assert(Object.isFrozen(null));"
+            "assert.sameValue(Object.freeze(5),5);",
+            "let n=0;function set(n2){n=n2;}const o={};Object.defineProperty(o,'x',{set:set});"
+            "Object.freeze(o);o.x=4;assert.sameValue(n,4);assert(Object.isFrozen(o));",
+            "class A{#x=1;inc(){return this.#x+=1;}}const a=Object.freeze(new A());"
+            "assert.sameValue(a.inc(),2);assert(!Object.hasOwn(a,'#x'));",
+            "class A{constructor(){Object.preventExtensions(this);}}class B extends A{x=3;}"
+            "assert.throws(TypeError,()=>new B());",
+            "class A{n=1;f(){return this.n;}static g(){return this;}}const a=new A();let f=a.f;"
+            "let g=A.g;assert.throws(TypeError,()=>f());assert.sameValue(g(),undefined);",
+            "class A{add(a,b){return a+b;}}let f=new A().add;assert.sameValue(f(3,4),7);"
+            "assert.throws(TypeError,()=>new f());",
+            "class A{n=3;f(y){return this.n+y;}}let f=new A().f;assert.sameValue(f.call({n:4},5),9);"
+            "assert.sameValue(f.apply({n:2},[7]),9);",
+            "class A{get n(){return this.x;}}class B extends A{f(){return super.n;}}let f=new B().f;"
+            "assert.sameValue(f.call({x:7}),7);assert.throws(TypeError,()=>f());",
+            "class A{#x=3;#m(){return this.#x;}getF(){return this.#m;}}let a=new A();let f=a.getF();"
+            "assert.sameValue(f.call(a),3);assert.throws(TypeError,f);",
+            "class A{n=4;f(){return this.n;}}let a=new A();let {f}=a;let b={n:5,f};"
+            "assert.sameValue(b.f(),5);assert.throws(TypeError,()=>f());",
+            "class A{f(){return 1;}static n=3;}let d=Object.getOwnPropertyDescriptor(A.prototype,'f');"
+            "assert.sameValue(d.value,new A().f);assert(!d.enumerable);assert(d.writable);"
+            "assert(d.configurable);assert(Object.hasOwn(A,'n'));assert(!Object.hasOwn(new A(),'f'));",
+            "class A{get x(){return this.n;}set x(v){this.n=v;}}"
+            "let d=Object.getOwnPropertyDescriptor(A.prototype,'x');let o={n:4};"
+            "Object.defineProperty(o,'x',d);o.x=8;assert.sameValue(d.get.call(o),8);"
+            "assert.sameValue(o.n,8);",
+            "class A{get x(){return 2;}}let a=new A();Object.defineProperty(a,'x',{value:4});"
+            "assert.sameValue(a.x,4);assert.sameValue(new A().x,2);",
+            "let o={};Object.defineProperty(o,'x',{value:o});Object.defineProperty(o,'x',{value:o});"
+            "assert.sameValue(o.x,o);assert.throws(TypeError,()=>Object.defineProperty(o,'x',{value:{}}"
+            "));",
+            "let o={a:1};Object.defineProperty(o,'b',{value:2,configurable:false});assert(delete o.a);"
+            "assert(!Object.hasOwn(o,'a'));",
+            "let o={};function read(){return 7;}Object.defineProperty(o,'x',{get:read,enumerable:true}"
+            ");let {x,...r}=o;assert.sameValue(x,7);let {...a}=o;assert.sameValue(a.x,7);",
+            "class A{static f(){return 3;}}let f=A.f;Object.freeze(A);"
+            "assert.throws(TypeError,()=>Object.defineProperty(A,'f',{value:4}));"
+            "assert.sameValue(f(),3);",
+            "const o={};const p={a:2};Object.defineProperty(o,'x',{value:p,enumerable:true});"
+            "assert.sameValue(o.x,p);assert.sameValue(Object.getOwnPropertyDescriptor(o,'x').value,p);",
+            "class M{f(a,b){return this.n+a+b;}}const f=new M().f.bind({n:2},3);"
+            "assert.sameValue(f(4),9);assert.sameValue(f.call({n:9},1),6);"
+            "assert.notSameValue(f,f.bind({}));",
+            "function make(n){return class{add(a,b){n+=a+b;return n;}};}let A=make(1);"
+            "let f=new A().add;assert.sameValue(f(2,3),6);assert.sameValue(f(2,3),11);",
+            "const o={};Object.defineProperty(o,'x',{value:1});"
+            "assert.throws(TypeError,()=>Object.defineProperties(o,{a:{value:2},x:{value:3}}));"
+            "assert.sameValue(o.a,2);assert.sameValue(o.x,1);",
+            "const o={};Object.defineProperty(o,'x',{get:undefined});"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',{set:null}));"
+            "assert.sameValue(o.x,undefined);",
+            "let d=Object.getOwnPropertyDescriptor('abc',1);assert.sameValue(d.value,'b');"
+            "assert(!d.writable);assert(d.enumerable);assert(!d.configurable);"
+            "assert(!Object.hasOwn(false,'x'));",
+            "let d=Object.getOwnPropertyDescriptor([2,3],'length');assert.sameValue(d.value,2);"
+            "assert(d.writable);assert(!d.enumerable);assert(!d.configurable);"
+            "assert.compareArray(Object.keys([1,2]),['0','1']);",
+            "let o={x:1,y:2};let k='y';assert(delete o[k]);assert(!Object.hasOwn(o,k));"
+            "assert(delete o.missing);",
+            "let o={y:1,8:2,x:2,3:4};assert.compareArray(Object.keys(o),['3','8','y','x']);",
+            "class A{get x(){return this.y;}}"
+            "let fn=Object.getOwnPropertyDescriptor(A.prototype,'x').get;"
+            "assert.sameValue(fn.name,'get x');assert.sameValue(fn.call({y:3}),3);",
+            "class A{static x=1;}class B extends A{static f(){super.x=7;}}Object.freeze(A);"
+            "assert.throws(TypeError,()=>B.f());assert.sameValue(A.x,1);",
+            "class A{static x=1;}Object.seal(A);A.x=4;assert.sameValue(A.x,4);"
+            "assert(Object.isSealed(A));assert(!Object.isFrozen(A));",
+            "let Object={freeze:4};assert.sameValue(Object.freeze,4);",
         ]
         self.check_class_cases(cases)
 

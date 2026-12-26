@@ -30,21 +30,16 @@ def ClassInfo.constructor? (info : ClassInfo) : Option (Pattern × List Stmt) :=
 inductive Address where
   | object (serial : Nat)
   | classObject (id : Constructor)
+  | prototype (id : Constructor)
   deriving DecidableEq
 
 def Datum.address : Datum → Option Address
-  | .constructed _ serial _ => some (.object serial)
+  | .constructed _ serial _ | .object serial => some (.object serial)
+  | .prototype id => some (.prototype id)
   | .ctor id@(.classId ..) => some (.classObject id)
   | _ => none
 
--- A base constructor may return an existing object. Its private members
--- follow that object's identity even when public fields are immutable.
-def Datum.privateAddress : Datum → Option Address
-  | .object serial _ => some (.object serial)
-  | other => other.address
-
--- Only constructed objects and class constructors have mutable public fields.
--- References in locals, suspended callers and includes share one store.
+-- Private elements and ordinary property descriptors share receiver IDs.
 structure ClassHeap where
   templates : Array ClassSpec := #[]
   cells : Array (Bool × Option Datum) := #[]
@@ -53,7 +48,8 @@ structure ClassHeap where
   -- One brand installs all methods and accessors for an owner at once.
   brands : List (Address × Constructor × Bool) := []
   slots : List (Address × Constructor × String × Datum) := []
-  fields : List (Address × String × Datum) := []
+  objects : List (Address × Heap.Object) := []
+  refs : Array Datum := #[]
 
 namespace ClassHeap
 
@@ -106,42 +102,79 @@ def privateOwner (heap : ClassHeap) (key : String) : Bindings → Option Constru
       else heap.privateOwner key rest
     else heap.privateOwner key rest
 
+def objectAt (heap : ClassHeap) (a : Address) : Heap.Object :=
+  (heap.objects.lookup a).getD {}
+
+-- The pinned Test262 suite includes nonextensible-applies-to-private.
+-- Check only installation. Freezing an existing receiver preserves access
+-- to its previously initialized private elements.
 def installBrand (heap : ClassHeap) (info : ClassInfo) (receiver : Datum) (isStatic : Bool) :
     Except Fault ClassHeap := do
   unless info.members.any (fun
     | .privateFn flag .. => flag == isStatic
     | _ => false) do return heap
-  let some a := receiver.privateAddress | throw .typeError
+  let some a := receiver.address | throw .typeError
   let brand := (a, info.id, isStatic)
-  if heap.brands.contains brand then throw .typeError
+  if !(heap.objectAt a).extensible || heap.brands.contains brand then throw .typeError
   return { heap with brands := brand :: heap.brands }
 
 def chain (heap : ClassHeap) (id : Constructor) : List Constructor :=
   id :: ((heap.find id).map (·.ancestors)).getD []
 
 def slot (heap : ClassHeap) (receiver : Datum) (owner : Constructor) (key : String) : Option Datum := do
-  let address ← receiver.privateAddress
+  let address ← receiver.address
   heap.slots.findSome? fun (a, id, k, value) =>
     if a == address && id == owner && k == key then some value else none
 
 def storeSlot (heap : ClassHeap) (receiver : Datum) (owner : Constructor) (key : String)
     (value : Datum) (initializing : Bool) : Except Fault ClassHeap := do
-  let some address := receiver.privateAddress | throw .typeError
+  let some address := receiver.address | throw .typeError
+  if initializing && !(heap.objectAt address).extensible then throw .typeError
   if (heap.slot receiver owner key).isSome == initializing then throw .typeError
   let others := heap.slots.filter fun (a, id, k, _) => a != address || id != owner || k != key
   return { heap with slots := (address, owner, key, value) :: others }
 
-def write (heap : ClassHeap) (address : Address) (key : String) (v : Datum) : ClassHeap :=
-  let others := heap.fields.filter fun (a, k, _) => a != address || k != key
-  { heap with fields := (address, key, v) :: others }
+def putObject (heap : ClassHeap) (a : Address) (obj : Heap.Object) : ClassHeap :=
+  { heap with objects := (a, obj) :: heap.objects.filter (·.1 != a) }
 
-private def own (heap : ClassHeap) (address : Address) (key : String) : Option Datum :=
-  heap.fields.findSome? fun (a, k, v) => if a == address && k == key then some v else none
+-- Reuse the ordinary object algorithms, interning script references for
+-- SameValue checks. Script serials are independent of these table indices.
+def intern (heap : ClassHeap) (v : Datum) : Nat × ClassHeap :=
+  match heap.refs.findIdx? (fun other => v.same other == some true) with
+  | some id => (id, heap)
+  | none => (heap.refs.size, { heap with refs := heap.refs.push v })
+
+def encode (heap : ClassHeap) : Datum → Heap.Val × ClassHeap
+  | .primitive p => (.prim p, heap)
+  | v =>
+    let (id, next) := heap.intern v
+    (.obj id, next)
+
+def decode (heap : ClassHeap) : Heap.Val → Option Datum
+  | .prim p => some (.primitive p)
+  | .obj id => heap.refs[id]?
+  | .sym _ => none
+
+def define (heap : ClassHeap) (a : Address) (key : String) (d : Heap.Descriptor) :
+    Option ClassHeap := do
+  let (obj, ok) := (heap.objectAt a).define (.name key) d
+  guard ok
+  return heap.putObject a obj
+
+def createData (heap : ClassHeap) (a : Address) (key : String) (v : Datum) : Option ClassHeap := do
+  let (value, heap) := heap.encode v
+  heap.define a key (.data value)
+
+-- The input is in source order. Duplicate keys replace the old value
+-- without changing the insertion order of the property.
+def literal (heap : ClassHeap) (serial : Nat) (fields : List (String × Datum)) : ClassHeap :=
+  fields.foldl (fun h (k, v) => (h.createData (.object serial) k v).getD h) heap
 
 inductive Lookup where
   | value (v : Datum)
   | method (owner : Constructor) (params : Pattern) (body : List Stmt)
   | accessor (owner : Constructor) (fn : Option (Pattern × List Stmt))
+  | descriptor (fn : Option Datum)
   | unsupported
 
 -- Accessor halves share one brand. A missing half is distinct from an
@@ -149,7 +182,7 @@ inductive Lookup where
 def privateLookup (heap : ClassHeap) (receiver : Datum) (owner : Constructor) (key : String)
     (setter : Bool := false) : Option Lookup := do
   if let some value := heap.slot receiver owner key then return .value value
-  let some a := receiver.privateAddress | failure
+  let some a := receiver.address | failure
   let some info := heap.find owner | failure
   let mut accessor := false
   for member in info.members do
@@ -161,69 +194,92 @@ def privateLookup (heap : ClassHeap) (receiver : Datum) (owner : Constructor) (k
   if accessor then return .accessor owner none
   failure
 
--- Method values keep their defining class even if stored in a field.
-def methodBody (heap : ClassHeap) (owner : Constructor) (key : String) (isStatic isPrivate : Bool) :
-    Option (Pattern × List Stmt) := do
+-- Method references preserve their original home even when detached or
+-- installed as an accessor on an unrelated object.
+def methodBody (heap : ClassHeap) (owner : Constructor) (key : String) (isStatic isPrivate : Bool)
+    (access : Option Bool) : Option (Pattern × List Stmt) := do
   let info ← heap.find owner
   info.members.reverse.findSome? fun
-    | .privateFn flag name none param body =>
-      if isPrivate && flag == isStatic && name == key then some (param, body) else none
+    | .privateFn flag name kind param body =>
+      if isPrivate && access == kind && flag == isStatic && name == key then some (param, body) else none
     | .method flag name param body =>
-      if !isPrivate && flag == isStatic && name == key then some (param, body) else none
+      if !isPrivate && access.isNone && flag == isStatic && name == key then some (param, body) else none
+    | .accessor flag setter name param body =>
+      if !isPrivate && access == some setter && flag == isStatic && name == key then some (param, body) else none
     | _ => none
 
--- Start ordinary calls at the receiver. For super.m(), lookup starts at
--- the home class's parent while the receiver stays unchanged.
-def lookup (heap : ClassHeap) (v : Datum) (key : String) (home : Option Constructor := none)
-    (setter : Bool := false) : Lookup := Id.run do
-  let isStatic := v matches .ctor _
-  let id ← match v with
-    | .constructed id .. | .ctor id => pure id
-    | _ => return (v.property key).map Lookup.value |>.getD .unsupported
-  if home.isNone && !isStatic then
-    if let some address := v.address then
-      if let some val := heap.own address key then return .value val
-  let chain := match home with
-    | some owner => (heap.chain owner).drop 1
-    | none => heap.chain id
-  for owner in chain do
-    if isStatic then
-      if let some val := heap.own (.classObject owner) key then return .value val
-    if let some info := heap.find owner then
-      -- The last definition wins. An accessor preserves the opposite
-      -- half of an earlier accessor pair until a data method intervenes.
-      let mut accessor := false
-      for member in info.members.reverse do
-        match member with
-        | .method flag name param body =>
-          if flag == isStatic && name == key then
-            if accessor then return .accessor owner none
-            return .method owner param body
-        | .accessor flag write name param body =>
-          if flag == isStatic && name == key then
-            if write == setter then return .accessor owner (some (param, body))
-            accessor := true
-        | _ => pure ()
-      if accessor then return .accessor owner none
-  if home.isSome then
-    -- A missing super property does not fall back to the receiver's fields.
-    -- Keep inherited built-ins outside the modeled prototype chain.
-    if isStatic && ["name", "length", "prototype", "call", "bind", "apply", "caller", "arguments"].contains key then
-      return .unsupported
-    if chain.any (·.nativeBase.isSome) && ["name", "message", "stack"].contains key then
-      return .unsupported
-    return (Datum.missingProperty key).map Lookup.value |>.getD .unsupported
-  return (v.property key).map Lookup.value |>.getD .unsupported
+private def parameterCount : Pattern → Nat
+  | .element n :: .fallback _ :: _ => n
+  | .element n :: tail => max (n + 1) (parameterCount tail)
+  | _ :: tail => parameterCount tail
+  | [] => 0
 
-def property (heap : ClassHeap) (v : Datum) (key : String) : Option Datum :=
-  match heap.lookup v key with
-  | .value val => some val
-  | _ => none
+def installClass (heap : ClassHeap) (info : ClassInfo) : ClassHeap := Id.run do
+  let id := info.id
+  let ctor := Address.classObject id
+  let proto := Address.prototype id
+  let mut h := { heap with classes := info :: heap.classes }
+  let (protoRef, h₁) := h.encode (.prototype id)
+  let (ctorRef, h₂) := h₁.encode (.ctor id)
+  let length := (info.constructor?.map fun (param, _) => parameterCount param).getD 0
+  let function : Heap.Object := { properties := [
+    (.name "length", .data (.nat length) false false true),
+    (.name "name", .data (.str id.name) false false true),
+    (.name "prototype", .data protoRef false false false)] }
+  h := (h₂.putObject ctor function).putObject proto
+    { properties := [(.name "constructor", .data ctorRef true false true)] }
+  for member in info.members do
+    let (flag, key, access) ← match member with
+      | .method flag name .. => pure (flag, name, none)
+      | .accessor flag setter name .. => pure (flag, name, some setter)
+      | _ => continue
+    let (ref, next) := h.intern (.methodRef id key flag false access)
+    let desc : Heap.Descriptor := match access with
+      | none => { value := some (.obj ref), writable := some true, configurable := some true }
+      | some false => { getter := some (some ref), configurable := some true }
+      | some true => { setter := some (some ref), configurable := some true }
+    h := (next.define (if flag then ctor else proto) key desc).getD next
+  return h
 
-def excluding (heap : ClassHeap) (v : Datum) (keys : List String) (serial : Nat) : Datum :=
-  let extra := heap.fields.filterMap fun (a, k, val) =>
-    if v.address == some a && !keys.contains k then some (k, val) else none
-  .object serial (extra ++ v.excluding keys)
+-- Lookup starting at the home object's prototype for super, otherwise at
+-- the receiver. A super access never falls back to the receiver's storage.
+def findProperty (heap : ClassHeap) (v : Datum) (key : String)
+    (home : Option (Constructor × Bool) := none) : Option Heap.Property := do
+  let k := Heap.Key.name key
+  let mut chain := []
+  let mut stat := false
+  if let some (owner, flag) := home then
+    chain := (heap.chain owner).drop 1
+    stat := flag
+  else
+    let a ← v.address
+    if let some p := (heap.objectAt a).getOwn k then return p
+    match v with
+    | .constructed id .. => chain := heap.chain id
+    | .prototype id => chain := (heap.chain id).drop 1
+    | .ctor id =>
+      chain := (heap.chain id).drop 1
+      stat := true
+    | _ => failure
+  for id in chain do
+    let a := if stat then Address.classObject id else Address.prototype id
+    if let some p := (heap.objectAt a).getOwn k then return p
+  failure
+
+def lookup (heap : ClassHeap) (v : Datum) (key : String)
+    (home : Option (Constructor × Bool) := none) : Lookup :=
+  match heap.findProperty v key home with
+  | some (.data val ..) => (heap.decode val).map Lookup.value |>.getD .unsupported
+  | some (.accessor getter ..) => .descriptor (getter.bind fun i => heap.refs[i]?)
+  | none =>
+    if let some (owner, stat) := home then
+      if stat && ["name", "length", "prototype", "call", "bind", "apply", "caller", "arguments"].contains key ||
+          owner.nativeBase.isSome && ["name", "message", "stack"].contains key then .unsupported
+      else (Datum.missingProperty key).map Lookup.value |>.getD .unsupported
+    else if v matches .ctor (.classId ..) then
+      if ["call", "bind", "apply", "caller", "arguments"].contains key then .unsupported
+      else (Datum.missingProperty key).map Lookup.value |>.getD .unsupported
+    else (v.property key).map Lookup.value |>.getD .unsupported
 
 end ClassHeap
 end Lemma.Script.Functions

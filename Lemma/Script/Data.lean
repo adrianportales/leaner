@@ -1,4 +1,5 @@
 import Lemma.Source.Env
+import Lemma.Source.Heap.Object
 
 namespace Lemma.Script.Functions
 open Source
@@ -22,21 +23,37 @@ def Constructor.nativeBase : Constructor → Option Fault
   | .classId _ _ base => base
   | _ => none
 
--- Immutable aggregate values for literal sources and rest bindings. Property
--- mutation, prototypes and implicit object-to-primitive conversion need a heap.
+-- Ordinary objects are references. Array literals still carry their values.
 inductive Datum where
   -- Internal indirection for local bindings captured by class expressions.
   | cell (index : Nat)
   | primitive (value : Value)
   | array (items : List Datum)
-  | object (serial : Nat) (fields : List (String × Datum))
+  | object (serial : Nat)
+  | prototype (owner : Constructor)
+  | builtin (name : String)
+  | boundFn (serial : Nat) (fn receiver : Datum) (args : List Datum)
   | ctor (identity : Constructor)
-  | methodRef (owner : Constructor) (key : String) (isStatic isPrivate : Bool)
+  | methodRef (owner : Constructor) (key : String) (isStatic isPrivate : Bool) (access : Option Bool)
   | constructed (identity : Constructor) (serial : Nat) (fields : List (String × Datum))
 
 abbrev Bindings := Env Datum
 
 namespace Datum
+
+-- Stable identity for references in descriptors and the Test262 host.
+-- Array identity is not represented by this value type.
+def same (a b : Datum) : Option Bool :=
+  match a, b with
+  | .primitive x, .primitive y => some (decide (x = y))
+  | .ctor x, .ctor y | .prototype x, .prototype y => some (x == y)
+  | .builtin x, .builtin y => some (x == y)
+  | .methodRef a x s p f, .methodRef b y t q g =>
+    some (a == b && x == y && s == t && p == q && f == g)
+  | .constructed _ x _, .constructed _ y _ | .object x, .object y
+  | .boundFn x .., .boundFn y .. => some (x == y)
+  | .array _, .array _ => none
+  | _, _ => some false
 
 def truthy : Datum → Bool
   | .primitive v => v.truthy
@@ -77,9 +94,10 @@ def missingProperty (key : String) : Option Datum := do
 
 def property (v : Datum) (key : String) : Option Datum := do
   match v with
-  | .methodRef _ keyName _ isPrivate =>
+  | .methodRef _ keyName _ isPrivate access =>
     let name := if isPrivate then "#" ++ keyName else keyName
-    if key == "name" then return .primitive (.string (name.toList.map (·.toNat.toUInt16)))
+    let tag := match access with | none => "" | some true => "set " | some false => "get "
+    if key == "name" then return .primitive (.string (Heap.utf16 (tag ++ name)))
     failure
   | .ctor identity =>
     if key == "name" then return .primitive (.string (identity.name.toList.map (·.toNat.toUInt16)))
@@ -92,8 +110,7 @@ def property (v : Datum) (key : String) : Option Datum := do
       if key == "name" then return .primitive (.string (fault.constructorName.toList.map (·.toNat.toUInt16)))
       -- Implementation-dependent messages and stacks are not modeled.
       if key == "message" || key == "stack" then failure
-  | .object _ fields =>
-    if let some (_, value) := fields.find? (·.1 == key) then return value
+  | .object _ | .prototype _ => pure ()
   | .array xs =>
     if key == "length" then return .primitive (.number (.ofNat xs.length))
     if let some n := index? key then return xs[n]?.getD (.primitive .undefined)
@@ -109,7 +126,7 @@ def property (v : Datum) (key : String) : Option Datum := do
 
 def excluding (v : Datum) (keys : List String) : List (String × Datum) :=
   let fields : List (String × Datum) := match v with
-    | .object _ fields | .constructed (.declared _) _ fields | .constructed .test262 _ fields => fields
+    | .constructed (.declared _) _ fields | .constructed .test262 _ fields => fields
     | .array xs => xs.zipIdx.map fun (x, i) => (toString i, x)
     | .primitive (.string units) =>
       units.zipIdx.map fun (u, i) => (toString i, .primitive (.string [u]))

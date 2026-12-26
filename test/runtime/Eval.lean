@@ -118,6 +118,19 @@ example : file "class A{set x(n){this.y=n;}}class B extends A{f(){super.x=3;}}le
 example : file "class A{#m(){}#m(){}}" = none := by decide +kernel
 example : file "class A{static get #x(){}set #x(n){}}" = none := by decide +kernel
 
+-- The descriptor store is shared by aliases, detached calls lose their receiver,
+-- and freezing a receiver leaves its private elements writable.
+example : file "let o={x:1};let a=o;a.x=4;console.log(o.x);" =
+    some ⟨[.log (.ofNat 4)], .normal⟩ := by decide +kernel
+example : file "let o={};Object.defineProperty(o,'x',{value:3});console.log(delete o.x);" =
+    some ⟨[.boolean false], .normal⟩ := by decide +kernel
+example : file "'use strict';let o={};Object.preventExtensions(o);o.x=1;" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
+example : file "class C{f(){return this;}}let f=new C().f;console.log(f());" =
+    some ⟨[.undefined], .normal⟩ := by decide +kernel
+example : file "class C{#x=1;f(){return this.#x+=1;}}let c=Object.freeze(new C());console.log(c.f());" =
+    some ⟨[.log (.ofNat 2)], .normal⟩ := by decide +kernel
+
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =
     some ⟨[.boolean true], .exhausted⟩ := by decide +kernel

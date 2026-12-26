@@ -19,6 +19,7 @@ inductive Kind where
   | boolean (b : Bool)
   | stringLiteral (units : List UInt16) (escaped : Bool)
   | ident (name : String)
+  | deleteKw
   | privateName (name : String)
   | inKw
   -- The parser replaces a complete, validated class with its template index.
@@ -40,7 +41,7 @@ private def word (c : UInt8) : Bool :=
 private def identifierKind (s : Span) (name : String) (escaped property : Bool) :
     Except Diagnostic Kind := do
   if escaped && !property && ["function", "return", "if", "else", "const", "null", "true", "false",
-      "class", "extends", "super", "in", "try", "catch", "finally", "this", "throw", "new", "instanceof"].contains name then
+      "class", "extends", "delete", "super", "in", "try", "catch", "finally", "this", "throw", "new", "instanceof"].contains name then
     throw ⟨.syntaxError, s, "reserved word cannot contain escapes"⟩
   if property && name != "log" then return .ident name
   match name with
@@ -51,6 +52,7 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "if" => return .ifKw
   | "else" => return .elseKw
   | "with" => return .withKw
+  | "delete" => return .deleteKw
   | "super" => return .superKw
   | "in" => return .inKw
   | "class" => return .classKw
@@ -71,7 +73,7 @@ private def identifierKind (s : Span) (name : String) (escaped property : Bool) 
   | "false" => return .boolean false
   | _ =>
     if ["await", "break", "case", "continue", "debugger",
-        "default", "delete", "do", "enum", "export",
+        "default", "do", "enum", "export",
         "for", "import",
         "switch", "typeof", "var", "void", "while",
         "NaN", "Infinity"].contains name then

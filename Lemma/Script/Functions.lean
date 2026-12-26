@@ -25,6 +25,7 @@ inductive Term where
   | assign (span : Span) (name : String) (op : AssignOp) (rhs : Term)
   | ref (span : Span) (name : String)
   | group (span : Span) (inner : Term)
+  | delete (span : Span) (base : Term) (key : Key Term)
   | neg (span : Span) (inner : Term)
   | call (span : Span) (name : String) (arg : Term)
   | fieldAssign (span : Span) (base : Term) (key : Key Term) (op : AssignOp) (rhs : Term) (fromSuper : Bool)
@@ -38,7 +39,7 @@ inductive Term where
   deriving Repr
 
 def Term.span : Term → Span
-  | .classExpr s .. | .newExpr s .. | .privateIn s .. => s
+  | .delete s .. | .classExpr s .. | .newExpr s .. | .privateIn s .. => s
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
   | .literal s .. | .property s .. | .receiver s | .superProperty s .. | .fieldAssign s .. | .superCall s .. | .methodCall s .. | .construct s .. | .instanceOf s ..
   | .undefinedLit s | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
@@ -161,6 +162,12 @@ mutual
         | .lbracket | .lbrace => items fuel t.span (t.kind == .lbracket) rest []
         | .nullLit => pure (.nullLit t.span, rest)
         | .boolean b => pure (.boolean t.span b, rest)
+        | .deleteKw => do
+          let (arg, tail) ← term fuel 3 rest
+          let .property _ base key := arg
+            | throw ⟨.unsupported, t.span, "delete requires an ordinary property"⟩
+          if key matches .privateName _ then throw ⟨.syntaxError, t.span, "delete private name"⟩
+          pure (.delete ⟨t.span.start, arg.span.stop⟩ base key, tail)
         | .bang => do
           let (arg, rest) ← term fuel 3 rest
           pure (.neg ⟨t.span.start, arg.span.stop⟩ arg, rest)
@@ -212,11 +219,8 @@ mutual
             throw ⟨.unsupported, t.span, "eval and arguments values"⟩
           if (peek rest).kind != .lparen then pure (.ref t.span name, rest)
           else
-            let (arg, rest) ← if (peek (rest.drop 1)).kind == .rparen then
-                pure (Term.undefinedLit t.span, rest.drop 1)
-              else term fuel 0 (rest.drop 1)
-            let (close, rest) ← expect .rparen "')'" rest
-            pure (.call ⟨t.span.start, close.span.stop⟩ name arg, rest)
+            let (args, rest) ← arguments fuel (peek rest).span (rest.drop 1) []
+            pure (.call ⟨t.span.start, args.span.stop⟩ name args, rest)
         | .lparen => do
           let (inner, rest) ← term fuel 0 rest
           let (close, rest) ← expect .rparen "')'" rest
@@ -569,13 +573,14 @@ mutual
       let ts ← if grouped then do pure (← expect .rparen "')'" ts).2 else pure ts
       let (last, ts) ← expect .semi "';'" ts
       return (.unpack ⟨start.span.start, last.span.stop⟩ target rhs, ts)
+    | fuel + 1, _, ts@(⟨.deleteKw, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.thisKw, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.superKw, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.nullLit, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.newKw, s, _⟩ :: _)
     | fuel + 1, _, ts@(⟨.ident _, s, _⟩ :: _) => do
       let (call, ts) ← term (2 * fuel) 0 ts
-      unless call matches .call .. | .assign .. | .ref .. | .newExpr .. | .construct .. | .property ..
+      unless call matches .delete .. | .call .. | .assign .. | .ref .. | .newExpr .. | .construct .. | .property ..
           | .methodCall .. | .superCall .. | .receiver .. | .fieldAssign .. | .superProperty .. do
         throw ⟨.unsupported, s, "unsupported expression statement"⟩
       let (last, ts) ← expect .semi "';'" ts

@@ -15,6 +15,8 @@ public and private fields, accessors, instance and static methods, and static
 blocks. [Private counter](examples/runtime/private-counter.js) uses a class
 expression with a computed method name. [Team score](examples/runtime/score.js)
 combines private methods and accessors with writes through `super`.
+[Property descriptors](examples/runtime/descriptors.js) shows how a detached
+method updates a non-extensible object before it is frozen.
 Loops and imports are still unsupported.
 
 ## Run a script

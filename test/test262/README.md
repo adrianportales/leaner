@@ -97,7 +97,12 @@ includes available to their functions. Repeated evaluation of a class
 expression produces a fresh constructor and distinct private names.
 Private methods and accessors share the declaring class's identity.
 The harness compares method references by owner, key, static or instance
-placement and public or private visibility.
+placement, public or private visibility and accessor kind. Detached
+methods can be passed directly to `assert.throws`. Ordinary descriptors
+and extensibility persist across includes in the same realm. The
+[runtime guide](../../docs/runtime.md#property-descriptors-and-detached-calls)
+describes the pinned suite's rule for adding new private elements to
+non-extensible receivers and its difference from Node 24.
 Built-ins include `Error`, `EvalError`, `RangeError`, `ReferenceError`,
 `SyntaxError`, `TypeError` and `URIError`. A custom function named
 `TypeError` has a different identity from the built-in. The script's own

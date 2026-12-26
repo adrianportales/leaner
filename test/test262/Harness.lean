@@ -44,15 +44,9 @@ private def hostTokens (tokens : List Token) : Except String (List Token) := do
 -- Value equality identifies NaNs and distinguishes the signs of zero.
 -- Constructor bindings are unique per realm. Instance IDs span includes.
 private def same (a b : Datum) : Except String Bool :=
-  match a, b with
-  | .primitive x, .primitive y => .ok (decide (x = y))
-  | .ctor x, .ctor y => .ok (x == y)
-  | .methodRef a x s p, .methodRef b y t q => .ok (a == b && x == y && s == t && p == q)
-  | .constructed _ x _, .constructed _ y _ | .object x _, .object y _ => .ok (x == y)
-  | .object .., _ | _, .object .. => .ok false
-  | .primitive _, _ | _, .primitive _ | .ctor _, _ | _, .ctor _
-  | .constructed .., _ | _, .constructed .. | .methodRef .., _ | _, .methodRef .. => .ok false
-  | _, _ => .error "unsupported"
+  match a.same b with
+  | some result => .ok result
+  | none => .error "unsupported"
 
 private def compareItems : List Datum → List Datum → Except String Bool
   | [], [] => .ok true
@@ -93,7 +87,7 @@ private def standardGlobal (name : String) : Bool :=
 private def missing (e : Term) (env : Scope) (ds : List Decl) (k : List Kont) : Bool :=
   match e with
   | .ref _ name | .call _ name _ | .assign _ name .. =>
-    (env.lookup name).isNone && (resolveCtor env ds name).isNone &&
+    name != "Object" && (env.lookup name).isNone && (resolveCtor env ds name).isNone &&
       (standardGlobal name || !k.any (· matches .hostGuard .. | .handler ..))
   | _ => false
 
@@ -104,10 +98,11 @@ private def missing (e : Term) (env : Scope) (ds : List Decl) (k : List Kont) : 
 private def assertion (env : Scope) (k : List Kont) : Control :=
   .abrupt (.raised (.constructed .test262 env.nextId [])) { env with nextId := env.nextId + 1 } k
 
-private def matchesExpected (expected : Constructor) : Datum → Bool
+private def matchesExpected (heap : ClassHeap) (expected : Constructor) : Datum → Bool
   | .constructed id .. => id == expected
-  | .object _ fields => fields.find? (·.1 == "constructor") |>.any fun
-    | (_, .ctor id) => id == expected
+  | v@(.object _) =>
+    match heap.lookup v "constructor" with
+    | .value (.ctor id) => id == expected
     | _ => false
   | _ => false
 
@@ -124,7 +119,7 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
   | fuel + 1, .abrupt (.returned _) env (.hostGuard _ strict _ :: rest) =>
     execute ds fuel (assertion { env with strict } rest)
   | fuel + 1, .abrupt (.raised v) env (.hostGuard expected strict next :: rest) =>
-    if matchesExpected expected v then execute ds fuel (.ready next { env with strict } rest)
+    if matchesExpected env.heap expected v then execute ds fuel (.ready next { env with strict } rest)
     else execute ds fuel (assertion { env with strict } rest)
   | fuel + 1, .ready (.hostTry _ ctor callback body ownStrict message :: next) env k => do
     if let some (.error err) := env.lookup ctor then
@@ -138,6 +133,7 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
         let some (.declared fn) := resolveCtor env ds name | throw "unsupported"
         let some d := ds.find? (·.name == fn) | throw "unsupported"
         target := .named d
+      | some (.ok fn@(.methodRef ..)) | some (.ok fn@(.boundFn ..)) => target := .method fn
       | some (.ok _) => target := .nonCallable
     -- Evaluate the message outside the guard with the first two arguments
     -- already resolved, even if the message reassigns a constructor alias.
@@ -149,6 +145,8 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
     let guardFrame := Kont.hostGuard expected env.strict next :: k
     match target with
     | .nonCallable => execute ds fuel (assertion env k)
+    | .method fn => execute ds fuel (.value (.array []) env
+        (.invokeValue ⟨0, 0⟩ fn (.primitive .undefined) :: guardFrame))
     | .named d => execute ds fuel (.value (.primitive .undefined) env (.invoke (some d) :: guardFrame))
     | .anonymous body ownStrict =>
       let locals := env.locals.enter (declarations body)
