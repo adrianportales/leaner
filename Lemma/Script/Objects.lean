@@ -31,7 +31,6 @@ inductive Error where
   | typeError
   | unsupported
 
--- A defineProperties failure retains definitions made before the refusal.
 abbrev M := ExceptT Error (StateM State)
 
 private def bool (b : Bool) : Datum := .primitive (.bool b)
@@ -46,44 +45,38 @@ private def dataValue (p : Heap.Property) : M Datum := do
   let some value := (← get).heap.decode v | throw .unsupported
   return value
 
-private def accessor (input : Option Datum) : M (Option (Option Nat)) := do
-  match input with
-  | none => return none
-  | some (.primitive .undefined) => return some none
-  | some v =>
-    unless v matches .methodRef .. | .boundFn .. | .ctor _ | .builtin _ do throw .typeError
-    let (id, heap) := (← get).heap.intern v
-    modify fun s => { s with heap }
-    return some (some id)
+-- A batch is converted in source order before any definitions are applied.
+-- The source key list is a snapshot, but enumerability is checked again
+-- when each key is visited because earlier getters can mutate the source.
+structure Batch where
+  target : Datum
+  address : Address
+  source : Datum := .primitive .undefined
+  remaining : List String := []
+  ready : List (String × Heap.Descriptor) := []
 
--- Reading a descriptor supplied by the program must distinguish an absent
--- field from a present undefined. Effectful descriptor inputs need a script
--- continuation and are outside this synchronous conversion.
-private def toDescriptor (v : Datum) : M Heap.Descriptor := do
-  if v matches .primitive _ then throw .typeError
-  unless v.address.isSome do throw .unsupported
-  let heap := (← get).heap
-  let field := fun key => do
-    match heap.findProperty v key with
-    | none => pure none
-    | some p => some <$> dataValue p
-  let enumerable ← field "enumerable"
-  let configurable ← field "configurable"
-  let value ← field "value"
-  let writable ← field "writable"
-  let getter ← accessor (← field "get")
-  let setter ← accessor (← field "set")
-  let encoded ← match value with
-    | none => pure none
-    | some v => do
-      let (val, h) := (← get).heap.encode v
-      modify fun s => { s with heap := h }
-      pure (some val)
-  let d : Heap.Descriptor := {
-    value := encoded, getter, setter, writable := writable.map Datum.truthy,
-    enumerable := enumerable.map Datum.truthy, configurable := configurable.map Datum.truthy }
-  unless d.valid do throw .typeError
-  return d
+def descriptorKeys := ["enumerable", "configurable", "value", "writable", "get", "set"]
+
+-- Called after each Get. Validate callability immediately, but wait until
+-- both accessors have been read to reject a mixed descriptor.
+def addField (heap : ClassHeap) (d : Heap.Descriptor) (key : String) (v : Datum) :
+    Except Fault (ClassHeap × Heap.Descriptor) := do
+  match key with
+  | "enumerable" => return (heap, { d with enumerable := some v.truthy })
+  | "configurable" => return (heap, { d with configurable := some v.truthy })
+  | "writable" => return (heap, { d with writable := some v.truthy })
+  | "value" =>
+    let (value, heap) := heap.encode v
+    return (heap, { d with value := some value })
+  | _ =>
+    let (fn, heap) ← match v with
+      | .primitive .undefined => pure (none, heap)
+      | .methodRef .. | .boundFn .. | .ctor _ | .builtin _ =>
+        let (id, h) := heap.intern v
+        pure (some id, h)
+      | _ => throw .typeError
+    if key == "get" then return (heap, { d with getter := some fn })
+    return (heap, { d with setter := some fn })
 
 private def fromProperty (p : Heap.Property) : M Datum := do
   let heap := (← get).heap
@@ -94,16 +87,11 @@ private def fromProperty (p : Heap.Property) : M Datum := do
     | .accessor g s .. => pure [("get", function g), ("set", function s)]
   fresh (fields ++ [("enumerable", bool p.enumerable), ("configurable", bool p.configurable)])
 
-private def define (a : Address) (key : String) (d : Heap.Descriptor) : M Unit := do
-  let some heap := (← get).heap.define a key d | throw .typeError
-  modify fun s => { s with heap }
-
 private def keyOf (v : Datum) : M String := do
   let some key := propertyName v | throw .unsupported
   return key
 
--- Reflect the indexed properties of primitive strings and dense arrays
--- without making a mutable wrapper or giving arrays reference identity.
+-- Strings can be reflected without allocating a mutable wrapper.
 private def view (target : Datum) : M Heap.Object := do
   if let some a := target.address then return (← get).heap.objectAt a
   match target with
@@ -112,13 +100,6 @@ private def view (target : Datum) : M Heap.Object := do
       (Heap.Key.name (toString i), Heap.Property.data (.prim (.string [u])) false true false)
     return { properties := entries ++ [(.length, .data (.nat units.length) false false false)] }
   | .primitive _ => return {}
-  | .array items =>
-    let mut entries := []
-    for item in items, i in [:items.length] do
-      let (val, heap) := (← get).heap.encode item
-      modify fun s => { s with heap }
-      entries := (Heap.Key.name (toString i), Heap.Property.data val true true true) :: entries
-    return { properties := entries.reverse ++ [(.length, .data (.nat items.length) true false false)] }
   | _ => throw .unsupported
 
 def run (method : String) (args : List Datum) : M Datum := do
@@ -151,7 +132,11 @@ def run (method : String) (args : List Datum) : M Datum := do
     return target
   | "hasOwn" => return bool (obj.getOwn (.name (← keyOf second))).isSome
   | "keys" | "getOwnPropertyNames" =>
-    return .array ((ownNames obj (method == "keys")).map fun key => .primitive (.string (Heap.utf16 key)))
+    let keys := ownNames obj (method == "keys")
+    let items := keys.map fun key => some (Datum.primitive (.string (Heap.utf16 key)))
+    let s ← get
+    set (State.mk (s.heap.arrayLiteral s.nextId items) (s.nextId + 1))
+    return .object s.nextId
   | "getOwnPropertyDescriptor" =>
     let some p := obj.getOwn (.name (← keyOf second)) | return .primitive .undefined
     fromProperty p
@@ -161,21 +146,6 @@ def run (method : String) (args : List Datum) : M Datum := do
       if let some p := obj.getOwn (.name k) then
         fields := (k, ← fromProperty p) :: fields
     fresh fields.reverse
-  | "defineProperty" =>
-    let some a := target.address | throw .unsupported
-    let key ← keyOf second
-    define a key (← toDescriptor (args[2]?.getD (.primitive .undefined)))
-    return target
-  | "defineProperties" =>
-    let some a := target.address | throw .unsupported
-    if second.nullish then throw .typeError
-    let some source := second.address | throw .unsupported
-    let mut descriptors := []
-    for key in ownNames (heap.objectAt source) true do
-      let some p := (heap.objectAt source).getOwn (.name key) | throw .unsupported
-      descriptors := (key, ← toDescriptor (← dataValue p)) :: descriptors
-    for (k, d) in descriptors.reverse do define a k d
-    return target
   | _ => throw .unsupported
 
 end ObjectApi

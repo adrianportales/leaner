@@ -55,9 +55,9 @@ test('string indices and object rest read own properties', t => {
   assert.equal(execFileSync(bin, ['run', file], options), 'h\n7\ni\n');
 });
 
-test('unsupported array methods and index writes report no output', t => {
+test('unsupported array methods report no output', t => {
   const file = fixture(t);
-  for (const source of ['let [...x]=[1];x.join();', 'let a=[1];a[0]+=1;']) {
+  for (const source of ['let [...x]=[1];x.join();', 'let a=[1];a.sort();']) {
     writeFileSync(file, 'console.log(1);' + source);
     const result = spawnSync(bin, ['run', file], options);
     assert.ifError(result.error);

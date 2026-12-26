@@ -24,6 +24,7 @@ inductive Kind where
   | inKw
   -- The parser replaces a complete, validated class with its template index.
   | classBody (index : Nat) (name : Option String)
+  | accessorBody (index : Nat) (key : String) (setter strict : Bool)
   -- Only an embedding can reserve a name as a statement-level host call.
   | hostFn (name : String)
   deriving Repr, DecidableEq

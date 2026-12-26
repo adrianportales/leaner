@@ -113,7 +113,8 @@ class SuiteTests(unittest.TestCase):
                 ("assert.throws(TypeError,()=>{throw new ReferenceError();});", "failed"),
                 ("assert.throws(TypeError,()=>{return 7;});", "failed"),
                 ("assert.throws(TypeError,()=>{});", "failed"),
-                ("assert.throws(ReferenceError,()=>Array);", "unsupported"),
+                ("assert.throws(ReferenceError,()=>Map);", "unsupported"),
+                ("assert.throws(ReferenceError,()=>Array);", "failed"),
                 ("assert.throws(ReferenceError,()=>Object);", "failed"),
                 ("assert.throws(TypeError,()=>{assert(false);});", "failed"),
                 ("assert.throws(TypeError,()=>{let []=null;},null.x);", "failed"),
@@ -178,7 +179,8 @@ class SuiteTests(unittest.TestCase):
                 ("try{assert(false);}catch(e){throw e;}", "failed"),
                 ("let f=null;let x=0;try{assert.throws(TypeError,f,x=1);}catch(e){"
                  "assert.sameValue(e.constructor,Test262Error);}assert.sameValue(x,1);", "passed"),
-                ("try{Array();}catch{}", "unsupported"),
+                ("try{Map();}catch{}", "unsupported"),
+                ("try{Array();}catch{}", "passed"),
                 ("try{Object();}catch{}", "passed"),
                 ("assert.throws(Test262Error,()=>{throw new Test262Error('test');});", "passed"),
             ]
@@ -202,21 +204,22 @@ class SuiteTests(unittest.TestCase):
             (folder / "base.js").write_text(
                 "class A{n=1;#sum(x){return this.n+x;}add(x){this.n=this.#sum(x);}"
                 "get #total(){return this.n;}get total(){return this.#total;}}"
-                "let first=new A();let data={};"
+                "let first=new A();let data={};let entries=[first];"
                 "function make(){return class{#n=3;read(){return this.#n;}};}")
             (folder / "use.js").write_text(
                 "first.add(4);const alias=data;class B extends A{constructor(){super();this.n+=1;}}"
                 "Object.defineProperty(alias,'x',{value:4});Object.preventExtensions(alias);"
-                "const add=first.add;")
+                "const add=first.add;const list=entries;list.push(data);")
             (Path(tmp) / "after.js").write_text(
                 "assert.sameValue(first.n,5);assert.sameValue(new B().n,2);assert.notSameValue(first,new A());"
                 "assert.sameValue(alias,data);assert.notSameValue(data,{});assert.sameValue(first.total,5);"
                 "assert(!Object.isExtensible(data));assert.sameValue(data.x,4);"
                 "assert(!Object.getOwnPropertyDescriptor(data,'x').writable);"
+                "assert.sameValue(list,entries);assert.compareArray(entries,[first,alias]);"
                 "add.call(first,2);assert.sameValue(first.n,7);"
                 "let C=make();assert.sameValue(new C().read(),3);")
             (Path(tmp) / "fresh.js").write_text(
-                "assert.sameValue(first.n,1);assert(Object.isExtensible(data));assert(!Object.hasOwn(data,'x'));")
+                "assert.compareArray(entries,[first]);assert.sameValue(first.n,1);assert(Object.isExtensible(data));assert(!Object.hasOwn(data,'x'));")
             rows = [dict(path="after.js", mode="strict", includes=["base.js", "use.js"], negative=None),
                     dict(path="fresh.js", mode="sloppy", includes=["base.js"], negative=None)]
             self.assertEqual([s for s, _ in run_harness(rows)], ["passed", "passed"])
@@ -485,6 +488,149 @@ class SuiteTests(unittest.TestCase):
             "class A{static x=1;}Object.seal(A);A.x=4;assert.sameValue(A.x,4);"
             "assert(Object.isSealed(A));assert(!Object.isFrozen(A));",
             "let Object={freeze:4};assert.sameValue(Object.freeze,4);",
+        ]
+        self.check_class_cases(cases)
+
+    def test_arrays_and_descriptor_getters(self):
+        cases = [
+            "const a=[1,2];const b=a;assert.sameValue(a,b);assert.notSameValue(a,[1,2]);"
+            "assert(Object.is(a,b));assert(!Object.is(a,[]));",
+            "const a=[];a[0]=a;const o={a};assert.sameValue(o.a[0],a);"
+            "assert.sameValue(Object.getOwnPropertyDescriptor(a,0).value,a);",
+            "let a=[1,2];let b=a;b[0]+=3;a[3]=5;assert.sameValue(a.length,4);"
+            "assert(!Object.hasOwn(a,2));assert.compareArray(b,[4,2,undefined,5]);",
+            "const a=[,undefined,,4,];assert.sameValue(a.length,4);assert(!Object.hasOwn(a,0));"
+            "assert(Object.hasOwn(a,1));assert.compareArray(Object.keys(a),['1','3']);",
+            "const a=[];a['01']=1;a['4294967295']=3;assert.sameValue(a.length,0);a['4294967294']=7;"
+            "assert.sameValue(a.length,429496729*10+5);a.length=0;assert.sameValue(a['4294967295'],3);",
+            "const a=[1,2,3];delete a[1];assert.sameValue(a.length,3);assert.sameValue(a[1],undefined);"
+            "assert(!Object.hasOwn(a,1));a.length=1;assert(!Object.hasOwn(a,2));",
+            "let a=[1];a.length='3';assert.sameValue(a.length,3);assert(!Object.hasOwn(a,1));"
+            "a.length=null;assert.sameValue(a.length,0);",
+            "const a=[2];assert.throws(RangeError,()=>{a.length='1.5';});"
+            "assert.throws(RangeError,()=>{a.length='4294967296';});assert.sameValue(a.length,1);",
+            "let a=[];Object.defineProperty(a,'2',{value:7});assert.sameValue(a.length,3);"
+            "assert.sameValue(a[2],7);assert(!Object.getOwnPropertyDescriptor(a,2).enumerable);",
+            "let a=[0,1,2,3];Object.defineProperty(a,'1',{configurable:false});"
+            "assert.throws(TypeError,()=>Object.defineProperty(a,'length',{value:0,writable:false}));"
+            "assert.sameValue(a.length,2);assert(!Object.hasOwn(a,2));"
+            "assert(!Object.getOwnPropertyDescriptor(a,'length').writable);",
+            "const a=[1];Object.defineProperty(a,'length',{writable:false});"
+            "assert.throws(TypeError,()=>Object.defineProperty(a,'1',{value:2}));a[0]=2;"
+            "assert.sameValue(a.length,1);assert.sameValue(a[0],2);",
+            "let a=[1];Object.preventExtensions(a);a.length=3;"
+            "assert.throws(TypeError,()=>Object.defineProperty(a,1,{value:4}));"
+            "assert.sameValue(a.length,3);assert(!Object.hasOwn(a,1));",
+            "const a=Object.freeze([1,2]);assert(Object.isFrozen(a));"
+            "assert.throws(TypeError,()=>a.push(3));assert.throws(TypeError,()=>a.pop());"
+            "assert.compareArray(a,[1,2]);",
+            "const a=Array(3);assert(Array.isArray(a));assert(!Array.isArray({}));"
+            "assert.sameValue(a.length,3);assert(!Object.hasOwn(a,0));"
+            "assert.compareArray(new Array(2,3),[2,3]);assert.compareArray(Array.of(3),[3]);",
+            "assert.throws(RangeError,()=>new Array(0+999999999*5));const a=new Array('3');"
+            "assert.sameValue(a.length,1);assert.sameValue(a[0],'3');",
+            "let a=[1];let b=a;assert.sameValue(b.push(2,3),3);assert.sameValue(a.pop(),3);"
+            "assert.sameValue(b.shift(),1);assert.sameValue(a.unshift(4,5),3);"
+            "assert.compareArray(a,[4,5,2]);",
+            "let a=[1,,3,4];assert.sameValue(a.reverse(),a);assert.compareArray(a,[4,3,undefined,1]);"
+            "assert(!Object.hasOwn(a,2));",
+            "let a=[1,2,3];assert.sameValue(a.fill(7,1),a);assert.compareArray(a,[1,7,7]);"
+            "assert.sameValue(a.copyWithin(1,0),a);assert.compareArray(a,[1,1,7]);",
+            "let a=[1,,3,4];let b=a.splice(1,2,8,9,10);assert.compareArray(a,[1,8,9,10,4]);"
+            "assert.sameValue(b.length,2);assert(!Object.hasOwn(b,0));assert.sameValue(b[1],3);",
+            "let a=[1,2,3];assert.compareArray(a.splice(1),[2,3]);assert.compareArray(a,[1]);"
+            "assert.compareArray(a.splice(),[]);",
+            "let a=[1,,3];let b=a.slice(1);assert(!Object.hasOwn(b,0));assert.notSameValue(a,b);b[1]=7;"
+            "assert.sameValue(a[2],3);",
+            "let a=[1,2];let [...b]=a;assert.notSameValue(a,b);b[0]=3;assert.sameValue(a[0],1);"
+            "let [x,...c]=b;assert.sameValue(x,3);assert.compareArray(c,[2]);",
+            "let a=[1,2];function read(){this[1]=4;return 3;}Object.defineProperty(a,0,{get:read});"
+            "let [x,y]=a;assert.sameValue(x,3);assert.sameValue(y,4);",
+            "let a=[1,2];function get(){return 5;}Object.defineProperty(a,'1',{get:get});"
+            "assert.sameValue(a.pop(),5);assert.sameValue(a.length,1);",
+            "let a=[];function set(v){this.hit=v;}Object.defineProperty(a,0,{set:set});a[0]=8;"
+            "assert.sameValue(a.hit,8);assert.sameValue(a.length,1);",
+            "let a=[2,3];class A{add(x,y){return x+y;}}let f=new A().add;a[1]=8;"
+            "assert.sameValue(f.apply(null,a),10);",
+            "const a=Object.keys({x:1});assert(Array.isArray(a));a.push('y');"
+            "assert.compareArray(a,['x','y']);",
+            "let o={};let a=[];Object.defineProperty(o,'k',{value:a});"
+            "Object.defineProperty(o,'k',{value:a});"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'k',{value:[]}));",
+            "let order='';class D{get enumerable(){order+='e';return true;}"
+            "get configurable(){order+='c';return true;}get value(){order+='v';return 7;}"
+            "get writable(){order+='w';return true;}}const o={};Object.defineProperty(o,'x',new D());"
+            "assert.sameValue(order,'ecvw');assert.sameValue(o.x,7);o.x=8;assert.sameValue(o.x,8);",
+            "let called=0;function read(){called+=1;return this.n;}let d={n:5};"
+            "Object.defineProperty(d,'value',{get:read});let o={};Object.defineProperty(o,'x',d);"
+            "assert.sameValue(called,1);assert.sameValue(o.x,5);",
+            "let o={};let d={};function read(){this.writable=true;return 3;}"
+            "Object.defineProperty(d,'value',{get:read});Object.defineProperty(o,'x',d);o.x=4;"
+            "assert.sameValue(o.x,4);",
+            "let o={};function bad(){throw new RangeError();}let d={};"
+            "Object.defineProperty(d,'value',{get:bad});"
+            "assert.throws(RangeError,()=>Object.defineProperty(o,'x',d));"
+            "assert(!Object.hasOwn(o,'x'));",
+            "let n=0;class D{get get(){return 3;}get set(){n+=1;}}"
+            "assert.throws(TypeError,()=>Object.defineProperty({},'x',new D()));assert.sameValue(n,0);",
+            "let n=0;class D{get value(){return 4;}get get(){return undefined;}get set(){n+=1;}}"
+            "assert.throws(TypeError,()=>Object.defineProperty({},'x',new D()));assert.sameValue(n,1);",
+            "let o={};function read(){return this.x;}class D{get get(){return read;}}"
+            "Object.defineProperty(o,'y',new D());o.x=4;assert.sameValue(o.y,4);",
+            "let o={};let ds={a:{value:1}};function bad(){throw new SyntaxError();}"
+            "Object.defineProperty(ds,'b',{get:bad,enumerable:true});"
+            "assert.throws(SyntaxError,()=>Object.defineProperties(o,ds));"
+            "assert(!Object.hasOwn(o,'a'));",
+            "let o={};let ds={};function first(){delete this.b;return {value:2};}"
+            "Object.defineProperty(ds,'a',{get:first,enumerable:true});ds.b={value:3};"
+            "Object.defineProperties(o,ds);assert.sameValue(o.a,2);assert(!Object.hasOwn(o,'b'));",
+            "let o={};class D{get value(){Object.preventExtensions(o);return 4;}}"
+            "assert.throws(TypeError,()=>Object.defineProperty(o,'x',new D()));"
+            "assert(!Object.isExtensible(o));",
+            "let a=[1,2,3];class D{get value(){return '1';}}Object.defineProperty(a,'length',new D());"
+            "assert.compareArray(a,[1]);",
+            "let order='';const d={get value(){order+='v';return this.n;}"
+            ",n:3,get enumerable(){order+='e';return true;}};let o={};Object.defineProperty(o,'x',d);"
+            "assert.sameValue(o.x,3);assert.sameValue(order,'ev');"
+            "assert.compareArray(Object.keys(o),['x']);",
+            "const o={};let n=0;Object.defineProperties(o,{get x(){n+=1;return {get value(){return n;}}"
+            ";},get y(){n+=1;return {value:n};}});assert.sameValue(o.x,1);assert.sameValue(o.y,2);",
+            "let a=[];const d={get value(){a.push(1);throw new TypeError();}};"
+            "assert.throws(TypeError,()=>Object.defineProperty(a,2,d));assert.compareArray(a,[1]);",
+            "const d={set value(v){this.n=v;},get value(){return this.n;}};d.value=3;let o={};"
+            "Object.defineProperty(o,'x',d);assert.sameValue(o.x,3);",
+            "let n=0;const d={get value(){n+=1;return 2;},value:5};const o={};"
+            "Object.defineProperty(o,'x',d);assert.sameValue(o.x,5);assert.sameValue(n,0);",
+            "let a=[,undefined];assert(!(0 in a));assert(1 in a);assert('length' in a);"
+            "assert(a instanceof Array);assert(a instanceof Object);assert(!({} instanceof Array));",
+            "let a=[1,2,3];function read(){this[1]=7;return 4;}Object.defineProperty(a,0,{get:read});"
+            "assert.throws(TypeError,()=>a.shift());assert.sameValue(a[1],7);",
+            "let a=[1,2,3];function write(v){this[2]=v+1;}Object.defineProperty(a,0,{set:write});"
+            "a.copyWithin(0,1);assert.compareArray(a.slice(1),[3,3]);",
+            "let a=[1,2,3];function read(){this.length=0;return 1;}Object.defineProperty(a,0,{get:read}"
+            ");let [x,y,...z]=a;assert.sameValue(x,1);assert.sameValue(y,undefined);"
+            "assert.sameValue(z.length,0);",
+            "const a=[1,2,3];assert.compareArray(a.slice('1'),[2,3]);a.splice('1','1');"
+            "assert.compareArray(a,[1,3]);",
+            "let a=[1,2];let f=a.push;assert.throws(TypeError,()=>f(3));let b=[];f.call(b,4);"
+            "assert.compareArray(b,[4]);assert.compareArray(a,[1,2]);",
+            "function T(n){this.size=n;}let a=Array.of.call(T,1,2);assert(a instanceof T);"
+            "assert(!Array.isArray(a));assert.sameValue(a.length,2);assert.sameValue(a.size,2);"
+            "assert.sameValue(a[1],2);",
+            "function T(){throw new TypeError();}assert.throws(TypeError,()=>Array.of.call(T));",
+            "let a=[];function T(){return a;}assert.sameValue(Array.of.call(T,1,2),a);"
+            "assert.compareArray(a,[1,2]);",
+            "let o={};function T(){return o;}Object.defineProperty(o,1,{value:3});"
+            "assert.throws(TypeError,()=>Array.of.call(T,1,2));assert.sameValue(o[0],1);"
+            "assert.sameValue(o[1],3);assert(!Object.hasOwn(o,'length'));",
+            "let order='';let a=[1,2,3,4];function x(){order+='x';return 7;}function y(){order+='y';"
+            "return 8;}Object.defineProperties(a,{0:{get:x},1:{get:y}});a.copyWithin(2,0,2);"
+            "assert.sameValue(order,'xy');assert.compareArray(a.slice(2),[7,8]);",
+            "let a=[1,2,3,4];a.copyWithin(1,0,3);assert.compareArray(a,[1,1,2,3]);",
+            "let a=[1,2,3];function get(){this[2]=5;return 4;}Object.defineProperty(a,0,{get:get});"
+            "let [,y,z]=a;assert.sameValue(y,2);assert.sameValue(z,5);",
+            "let a=[];let o={get value(){return a;}};let x={};Object.defineProperty(x,'x',o);a.push(3);"
+            "assert.sameValue(x.x,a);assert.sameValue(x.x[0],3);",
         ]
         self.check_class_cases(cases)
 

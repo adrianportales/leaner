@@ -276,7 +276,7 @@ receiver. Class methods cannot be constructed with `new`.
 
 The [Object operations](../Lemma/Script/Objects.lean) use the
 [ordinary heap algorithms](../Lemma/Source/Heap/Object.lean) for plain
-objects, class instances, class constructors and their prototypes.
+objects, arrays, class instances, class constructors and their prototypes.
 
 - `Object.defineProperty` and `Object.defineProperties` accept data or
   accessor descriptors. Use declared functions or class methods for
@@ -303,11 +303,60 @@ on non-extensible receivers. The [ECMAScript 2025 default](https://tc39.es/ecma2
 and Node 24 permit this addition. Existing private fields remain writable
 after freezing.
 
-The subset supports descriptor reads on primitive strings and dense
-arrays. Array writes, Symbol keys, proxies, object-to-primitive key
-conversion, and descriptor inputs that require invoking a getter during
-conversion remain unsupported. `apply` accepts a dense array, `null` or
-`undefined` as its argument list.
+Descriptor conversion reads `enumerable`, `configurable`, `value`,
+`writable`, `get` and `set` in that order. Each read can call an own or
+inherited getter. Earlier getters can change which later fields exist.
+A non-callable accessor other than `undefined` throws immediately. Mixing
+data and accessor fields throws after the last field has been read.
+
+```js
+const descriptor = {
+  get value() { this.writable = true; return 3; }
+};
+const obj = {};
+Object.defineProperty(obj, "x", descriptor);
+obj.x += 1;
+console.log(obj.x); // 4
+```
+
+`Object.defineProperties` collects the source's own keys, checks each
+key's enumerability when visited, and converts all selected descriptors
+before applying any of them. A conversion error preserves getter side
+effects. A later definition error also preserves earlier definitions.
+Symbol keys, proxies and implicit conversion of object keys remain
+unsupported. Descriptor reads also work on primitive strings.
+
+### Arrays
+
+[arrays.js](../examples/runtime/arrays.js) prints `5`, `false`, `7` and
+`true`. Both names refer to the same array. After a push, a descriptor
+getter reads its length and supplies a value for index 4. Index 3 is
+still absent. Reading a hole produces `undefined`, while `Object.hasOwn`
+and `in` distinguish a hole from a stored `undefined`.
+
+- Literals, `Array`, `new Array`, `Array.of`, array rest and the key lists
+  from `Object.keys` and `Object.getOwnPropertyNames` allocate fresh arrays.
+  Use `Array.isArray` to check the type and `Object.is` to compare identity.
+  `Array.of.call(C, ...)` calls a declared constructor with the item count,
+  defines the indices on its result and sets the length last.
+- A write to an index from 0 through 4294967294 can grow the length.
+  Deleting an element leaves the length unchanged. Invalid numeric lengths
+  throw `RangeError`. Shrinking deletes indices in descending order and
+  stops just above the first non-configurable index it encounters.
+- `push`, `pop`, `shift`, `unshift`, `reverse`, `fill`, `copyWithin` and
+  `splice` mutate the receiver. `slice` returns a shallow copy. Indexed reads
+  and writes can run accessors. A refused method write or deletion throws
+  even in sloppy mode. Completed changes survive the exception.
+- `apply` accepts an array, `null` or `undefined`. It snapshots array length
+  before reading the arguments. Destructuring follows the live length
+  until the iterator is exhausted.
+
+Operations that build an index traversal plan are limited to input
+lengths of 16,384. Sparse storage, direct indexed access, `push` and `pop`
+do not have this limit. The usual execution budget still applies.
+Custom constructors on arrays used by `slice` or `splice`, general
+array-like receivers, `Array.prototype` access,
+`sort` and `join` are outside this subset.
 
 ### Lexical scope
 
@@ -345,22 +394,24 @@ console.log(details.name);
 console.log(a *= units);
 ```
 
-Array patterns consume dense arrays or strings. Commas can skip elements,
+Array patterns consume arrays or strings. Commas can skip elements,
 and a final `...target` collects the remainder. Strings iterate by Unicode
 code point, while indexed reads use UTF-16 code units. Object patterns
 support shorthand names, aliases, nested patterns and a final `...name`
 for remaining own fields. Defaults run only for `undefined`, in order,
-so a later default can use an earlier binding. All source elements are
-evaluated before any pattern assignment. Parameter defaults run before
+so a later default can use an earlier binding. Literal elements are evaluated
+before pattern assignment. Indexed getters run as the pattern advances. Parameter defaults run before
 the function's body scope is entered.
 
-Array literals contain comma-separated expressions. Plain object literals
-accept shorthand names or static keys followed by a colon and expression.
-Keys can be names, decimal integers or strings without surrogate units.
-Plain objects support property writes through aliases and computed keys.
-The subset excludes sparse and spread literals, computed object literal keys,
-custom iterators, general prototype mutation, array writes, implicit object conversion, aggregate
-console output and destructuring embedded in a larger expression.
+Array literals allow elisions such as `[1,,3]`. Plain object literals
+accept shorthand names, static keys followed by a colon and expression,
+and getters and setters with static keys. Keys can be names, decimal
+integers or strings without surrogate units. Plain objects support
+property writes through aliases and computed keys. The subset excludes
+spread literals, computed object literal keys, private names or `super`
+inside literal accessors, custom iterators, general prototype mutation,
+implicit object conversion, aggregate console output and destructuring
+embedded in a larger expression.
 
 ### Control flow
 

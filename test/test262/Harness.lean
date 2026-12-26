@@ -48,21 +48,26 @@ private def same (a b : Datum) : Except String Bool :=
   | some result => .ok result
   | none => .error "unsupported"
 
-private def compareItems : List Datum → List Datum → Except String Bool
-  | [], [] => .ok true
-  | x :: xs, y :: ys => do
+private def compareArrays (heap : ClassHeap) (a b : Datum) : Except String Bool := do
+  let some len := heap.arrayLength a | throw "unsupported"
+  let some other := heap.arrayLength b | throw "unsupported"
+  if len != other then return false
+  if len > Arrays.scanLimit then throw "limit"
+  for i in [:len] do
+    let key := toString i
+    let .value x := heap.lookup a key | throw "unsupported"
+    let .value y := heap.lookup b key | throw "unsupported"
     if !(← same x y) then return false
-    compareItems xs ys
-  | _, _ => .ok false
+  return true
 
-private def check (name : String) (args : List Datum) : Except String Bool := do
+private def check (heap : ClassHeap) (name : String) (args : List Datum) : Except String Bool := do
   match name, args with
   | "$DONOTEVALUATE", _ => return false
   | "assert", .primitive (.bool true) :: _ => return true
   | "assert", _ => return false
   | "assert.sameValue", x :: y :: _ => same x y
   | "assert.notSameValue", x :: y :: _ => return !(← same x y)
-  | "assert.compareArray", .array xs :: .array ys :: _ => compareItems xs ys
+  | "assert.compareArray", a :: b :: _ => compareArrays heap a b
   | _, _ => throw "unsupported"
 
 private def diagnostic (d : Diagnostic) : String :=
@@ -87,7 +92,7 @@ private def standardGlobal (name : String) : Bool :=
 private def missing (e : Term) (env : Scope) (ds : List Decl) (k : List Kont) : Bool :=
   match e with
   | .ref _ name | .call _ name _ | .assign _ name .. =>
-    name != "Object" && (env.lookup name).isNone && (resolveCtor env ds name).isNone &&
+    name != "Object" && name != "Array" && (env.lookup name).isNone && (resolveCtor env ds name).isNone &&
       (standardGlobal name || !k.any (· matches .hostGuard .. | .handler ..))
   | _ => false
 
@@ -145,7 +150,7 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
     let guardFrame := Kont.hostGuard expected env.strict next :: k
     match target with
     | .nonCallable => execute ds fuel (assertion env k)
-    | .method fn => execute ds fuel (.value (.array []) env
+    | .method fn => execute ds fuel (.value (.values []) env
         (.invokeValue ⟨0, 0⟩ fn (.primitive .undefined) :: guardFrame))
     | .named d => execute ds fuel (.value (.primitive .undefined) env (.invoke (some d) :: guardFrame))
     | .anonymous body ownStrict =>
@@ -153,7 +158,7 @@ private def execute (ds : List Decl) : Nat → Control → Except String Realm
       let inner := { env with locals, strict := env.strict || ownStrict }
       execute ds fuel (.ready body inner (.leave [] :: guardFrame))
   | fuel + 1, .hostCall name args next env k => do
-    unless ← check name args do
+    unless ← check env.heap name args do
       if name == "$DONOTEVALUATE" then throw "assertion"
       return ← execute ds fuel (assertion env k)
     execute ds fuel (.ready next env k)

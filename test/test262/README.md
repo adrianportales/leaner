@@ -80,7 +80,9 @@ evaluating their JavaScript bodies. Direct statement calls support
 `assert`, `assert.sameValue`, `assert.notSameValue`, `assert.compareArray`, `assert.throws`
 and `$DONOTEVALUATE`. Arguments, including messages, run left to right.
 Comparisons preserve NaN equality and the sign of zero. Array comparison
-covers dense arrays of primitives. A failed check throws a catchable
+reads stored data elements by index, treats holes as `undefined` and
+compares object elements by identity. Accessor elements and lengths
+above 16,384 are unsupported by this comparison. A failed check throws a catchable
 `Test262Error`. The native override omits its diagnostic text and tracks
 its origin, so an uncaught assertion cannot satisfy a negative test.
 Only a test's explicit `Test262Error` can match that runtime negative.
@@ -107,8 +109,8 @@ Built-ins include `Error`, `EvalError`, `RangeError`, `ReferenceError`,
 `SyntaxError`, `TypeError` and `URIError`. A custom function named
 `TypeError` has a different identity from the built-in. The script's own
 handlers and finalizers run before an escaping throw reaches the assertion.
-`assert.sameValue` compares constructed instances and plain objects by
-identity across includes. For `assert.throws`, a normal return or a different
+`assert.sameValue` compares constructed instances, arrays and plain objects
+by identity across includes. Aliases share array mutations within a variant. For `assert.throws`, a normal return or a different
 error fails the assertion. An exception in the message argument occurs
 before invocation.
 Missing standard globals and unsupported operations cannot satisfy the assertion.
@@ -123,8 +125,8 @@ assert.throws(TypeError, () => {
 assert.sameValue(count, 1);
 ```
 
-Modules, async, non-raw parse negatives, unsupported host flags, identity
-for array literals and the full `$262` API remain outside this
+Modules, async, non-raw parse negatives, unsupported host flags
+and the full `$262` API remain outside this
 subset. See `summary.json` for separate totals by mode and `variants.jsonl`
 for individual blockers. The parser probe uses the ordinary CLI grammar,
 so a host assertion can execute even when the probe reports unsupported.

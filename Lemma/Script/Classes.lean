@@ -12,6 +12,7 @@ structure ClassInfo where
   members : List (Member Stmt)
   binding : Option String
   captured : Bindings
+  strict : Bool
 
 def ClassInfo.initializers (info : ClassInfo) (isStatic : Bool) : List Stmt :=
   info.members.filterMap fun
@@ -66,7 +67,7 @@ def capture (heap : ClassHeap) : Bindings → Bindings × ClassHeap
     (.vector name values rest, heap)
   | .bind name writable value outer =>
     let (rest, heap) := capture heap outer
-    if name == "this" || name.startsWith "@" || (value matches some (.cell _)) ||
+    if name == "this" || name.toList.head? == some '@' || (value matches some (.cell _)) ||
         (!writable && value.isSome) then
       (.bind name writable value rest, heap)
     else
@@ -154,6 +155,50 @@ def decode (heap : ClassHeap) : Heap.Val → Option Datum
   | .prim p => some (.primitive p)
   | .obj id => heap.refs[id]?
   | .sym _ => none
+
+def arrayLength (heap : ClassHeap) (v : Datum) : Option Nat := do
+  let a ← v.address
+  let o := heap.objectAt a
+  guard o.isArray
+  let some (.data (.prim (.number n)) ..) := o.getOwn .length | failure
+  return n.toUint32
+
+-- ArrayCreate permits large sparse lengths without allocating the holes.
+def newArray (heap : ClassHeap) (serial length : Nat) : ClassHeap :=
+  heap.putObject (.object serial) (.array none length)
+
+def arrayLiteral (heap : ClassHeap) (serial : Nat) (items : List (Option Datum)) : ClassHeap := Id.run do
+  let mut h := heap
+  let mut entries := []
+  for item in items, i in [:items.length] do
+    if let some v := item then
+      let (val, next) := h.encode v
+      h := next
+      entries := (Heap.Key.name (toString i), Heap.Property.data val true true true) :: entries
+  let obj := Heap.Object.array none items.length
+  return h.putObject (.object serial) { obj with properties := obj.properties ++ entries.reverse }
+
+-- Array length assignment converts primitives before the heap operation.
+-- Keep the resulting heap on refusal: shrinking may have already deleted
+-- higher indices before meeting a non-configurable element.
+def defineChecked (heap : ClassHeap) (a : Address) (key : String) (d : Heap.Descriptor) :
+    Except (Option Fault) (ClassHeap × Bool) := do
+  let obj := heap.objectAt a
+  let mut desc := d
+  if obj.isArray && key == "length" then
+    if let some val := d.value then
+      let n ← match val with
+        | .prim (.number n) => pure n
+        | .prim (.string units) => pure (StringNumeric.toNumber units)
+        | .prim (.bool b) => pure (JS.Number.ofNat (if b then 1 else 0))
+        | .prim .null => pure JS.Number.zero
+        | .prim .undefined => throw (some .rangeError)
+        | .prim (.bigint _) => throw (some .typeError)
+        | _ => throw none
+      let .ok length := Heap.arrayLength n | throw (some .rangeError)
+      desc := { d with value := some (.nat length) }
+  let (updated, ok) := obj.define (.name key) desc
+  return (heap.putObject a updated, ok)
 
 def define (heap : ClassHeap) (a : Address) (key : String) (d : Heap.Descriptor) :
     Option ClassHeap := do

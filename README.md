@@ -17,6 +17,8 @@ expression with a computed method name. [Team score](examples/runtime/score.js)
 combines private methods and accessors with writes through `super`.
 [Property descriptors](examples/runtime/descriptors.js) shows how a detached
 method updates a non-extensible object before it is frozen.
+[Arrays](examples/runtime/arrays.js) shows how aliases share mutations and
+how a descriptor getter can supply the value at a new index.
 Loops and imports are still unsupported.
 
 ## Run a script

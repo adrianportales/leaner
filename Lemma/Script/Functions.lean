@@ -11,14 +11,20 @@ inductive Key (α : Type) where
   | privateName (name : String)
   deriving Repr
 
+inductive LiteralKind where
+  | object | array | arguments
+  deriving Repr
+
 inductive Term where
+  | accessor (span : Span) (index : Nat) (key : String) (setter strict : Bool)
+  | hasProperty (span : Span) (lhs rhs : Term)
   | classExpr (span : Span) (index : Nat) (inferred : String)
   | newExpr (span : Span) (callee args : Term)
   | privateIn (span : Span) (key : String) (rhs : Term)
   | number (span : Span) (n : Nat)
   | boolean (span : Span) (b : Bool)
   | string (span : Span) (units : List UInt16)
-  | literal (span : Span) (array : Bool) (items : List (String × Term))
+  | literal (span : Span) (kind : LiteralKind) (items : List (String × Term))
   | property (span : Span) (base : Term) (key : Key Term)
   | undefinedLit (span : Span)
   | nullLit (span : Span)
@@ -39,7 +45,7 @@ inductive Term where
   deriving Repr
 
 def Term.span : Term → Span
-  | .delete s .. | .classExpr s .. | .newExpr s .. | .privateIn s .. => s
+  | .accessor s .. | .hasProperty s .. | .delete s .. | .classExpr s .. | .newExpr s .. | .privateIn s .. => s
   | .number s _ | .boolean s _ | .string s _ | .ref s _ | .group s _ | .neg s _
   | .literal s .. | .property s .. | .receiver s | .superProperty s .. | .fieldAssign s .. | .superCall s .. | .methodCall s .. | .construct s .. | .instanceOf s ..
   | .undefinedLit s | .nullLit s | .assign s .. | .call s .. | .binary s .. => s
@@ -185,7 +191,7 @@ mutual
                 let (_, tail) ← expect .rparen "')'" tail
                 pure (expr, tail)
             if (peek tail).kind != .lparen then
-              pure (.newExpr ⟨t.span.start, callee.span.stop⟩ callee (.literal t.span true []), tail)
+              pure (.newExpr ⟨t.span.start, callee.span.stop⟩ callee (.literal t.span .arguments []), tail)
             else
               let (args, tail) ← arguments fuel (peek tail).span (tail.drop 1) []
               pure (.newExpr ⟨t.span.start, args.span.stop⟩ callee args, tail)
@@ -196,7 +202,7 @@ mutual
             if (peek tail).kind != .lparen then
               if (peek tail).kind == .dot || (peek tail).kind == .lbracket then
                 throw ⟨.unsupported, t.span, "member constructor"⟩
-              pure (.construct ⟨t.span.start, (peek rest).span.stop⟩ name (.literal t.span true []), tail)
+              pure (.construct ⟨t.span.start, (peek rest).span.stop⟩ name (.literal t.span .arguments []), tail)
             else
               let (args, tail) ← arguments fuel (peek tail).span (tail.drop 1) []
               pure (.construct ⟨t.span.start, args.span.stop⟩ name args, tail)
@@ -249,13 +255,13 @@ mutual
     | 0, _, ts, _ => .error (exhausted ts)
     | fuel + 1, start, ts, rev => do
       if (peek ts).kind == .rparen then
-        return (.literal ⟨start.start, (peek ts).span.stop⟩ true rev.reverse, ts.drop 1)
+        return (.literal ⟨start.start, (peek ts).span.stop⟩ .arguments rev.reverse, ts.drop 1)
       if (peek ts).kind == .spread then throw ⟨.unsupported, (peek ts).span, "spread argument"⟩
       let (arg, ts) ← term fuel 0 ts
       let rev := ("", arg) :: rev
       if (peek ts).kind == .comma then return ← arguments fuel start (ts.drop 1) rev
       let (close, ts) ← expect .rparen "')'" ts
-      return (.literal ⟨start.start, close.span.stop⟩ true rev.reverse, ts)
+      return (.literal ⟨start.start, close.span.stop⟩ .arguments rev.reverse, ts)
 
   private def more : Nat → Nat → Term → List Token → Except Diagnostic (Term × List Token)
     | 0, _, _, ts => .error (exhausted ts)
@@ -267,6 +273,9 @@ mutual
           more fuel prec (.methodCall ⟨left.span.start, args.span.stop⟩ left name args false) tail
         else
           more fuel prec (.property ⟨left.span.start, last.span.stop⟩ left name) tail
+      else if prec == 0 && (peek ts).kind == .inKw then
+        let (rhs, rest) ← term fuel 1 (ts.drop 1)
+        more fuel prec (.hasProperty ⟨left.span.start, rhs.span.stop⟩ left rhs) rest
       else if prec == 0 && (peek ts).kind == .instanceOfKw then
         let (rhs, rest) ← term fuel 1 (ts.drop 1)
         more fuel prec (.instanceOf ⟨left.span.start, rhs.span.stop⟩ left rhs) rest
@@ -294,9 +303,19 @@ mutual
     | fuel + 1, start, array, ts, acc => do
       let t := peek ts
       if t.kind == closeKind array then
-        return (.literal ⟨start.start, t.span.stop⟩ array acc.reverse, ts.drop 1)
-      if t.kind == .spread || (array && t.kind == .comma) then
-        throw ⟨.unsupported, t.span, "spread or sparse literal"⟩
+        let kind := if array then LiteralKind.array else LiteralKind.object
+        return (.literal ⟨start.start, t.span.stop⟩ kind acc.reverse, ts.drop 1)
+      if array && t.kind == .comma then
+        -- A hole counts towards length but has no own property.
+        return ← items fuel start true (ts.drop 1) (("hole", .undefinedLit t.span) :: acc)
+      if t.kind == .spread then throw ⟨.unsupported, t.span, "spread literal"⟩
+      if let .accessorBody index key setter strict := t.kind then
+        if array then throw ⟨.syntaxError, t.span, "unexpected accessor"⟩
+        let sep := peek (ts.drop 1)
+        unless sep.kind == .comma || sep.kind == .rbrace do
+          throw ⟨.syntaxError, sep.span, "expected comma or end of literal"⟩
+        let value := Term.accessor t.span index key setter strict
+        return ← items fuel start false (ts.drop (if sep.kind == .comma then 2 else 1)) ((key, value) :: acc)
       let key ← if array then pure "" else staticKey t
       if !array then
         let following := (peek (ts.drop 1)).kind
@@ -338,7 +357,7 @@ mutual
       let t := peek ts
       if t.kind == closeKind array then return (rev.reverse, ts.drop 1)
       if array && t.kind == .comma then
-        return ← entries fuel array (ts.drop 1) (index + 1) keys rev
+        return ← entries fuel array (ts.drop 1) (index + 1) keys (.pop :: .element index :: rev)
       if t.kind == .spread then
         let action := if array then Action.arrayRest index else Action.objectRest keys
         let (target, rest) ← pattern fuel (ts.drop 1)
@@ -732,14 +751,61 @@ private def members (derived : Bool) : Nat → List Token → List (Member Stmt 
       | _ => .field isStatic key init
     members derived fuel tail (field :: rev)
 
+-- Recognize literal accessors only in expression positions. A class body
+-- follows its name or the class keyword and has no comma separators.
+private def literalPosition : List Token → Bool
+  | ⟨.comma, _, _⟩ :: _ => true
+  | ⟨.lbrace, _, _⟩ :: prev :: _ =>
+    (prev.kind matches .assign | .lparen | .comma | .colon | .lbracket | .returnKw | .throwKw | .compound _)
+  | _ => false
+
+-- Like classes, accessor bodies can contain more literals. Parse inside out
+-- so the expression parser only needs a reference to the validated body.
+private def literalAccessor (t : Token) (ts : List Token) (index : Nat) (setter : Bool) :
+    Except Diagnostic (Token × ClassSpec × List Token) := do
+  let key ← staticKey (peek ts)
+  let fuel := ts.length
+  let (param, count, tail) ← parameters fuel (ts.drop 2) 0 []
+  unless (if setter then count == 1 else param.isEmpty) do
+    throw ⟨.syntaxError, t.span, "invalid accessor parameter count"⟩
+  unless (names param).Nodup do throw ⟨.syntaxError, t.span, "duplicate parameter"⟩
+  let (_, tail) ← expect .lbrace "'{'" tail
+  let (strict, tail) := directives tail
+  if strict && param.any (fun a => !(a matches .element _ | .pop | .bind ..)) then
+    throw ⟨.syntaxError, t.span, "strict directive with non-simple parameters"⟩
+  let (body, tail) ← blockBody fuel true tail []
+  let (close, rest) ← expect .rbrace "'}'" tail
+  checkBindings body (names param)
+  for token in ts do
+    if token.span.start >= close.span.start then break
+    if token.kind matches .superKw | .privateName _ then
+      throw ⟨.unsupported, token.span, "super or private name in literal accessor"⟩
+  if strict then strictNames (ts.drop 1) close.span.stop
+  else if let .error err := strictNames (ts.drop 1) close.span.stop then
+    throw ⟨.unsupported, err.span, "context-dependent strict accessor"⟩
+  let item := Member.accessor false setter (Key.named key) param body
+  let kind := Kind.accessorBody index key setter strict
+  return (⟨kind, ⟨t.span.start, close.span.stop⟩, t.lineBreakBefore⟩, ⟨none, none, [item], []⟩, rest)
+
 -- Compile nested class bodies first. Expressions keep a stable index into
 -- the script's parsed templates. Evaluation allocates a fresh class each time.
 private def classTemplates (tokens : List Token) (offset : Nat) :
     Except Diagnostic (List Token × Array ClassSpec) := do
-  if !tokens.any (·.kind == .classKw) then return (tokens, #[])
+  if !tokens.any (fun t => t.kind matches .classKw | .ident "get" | .ident "set") then
+    return (tokens, #[])
   let mut ts := []
   let mut templates : Array ClassSpec := #[]
-  for t in tokens.reverse do
+  let rev := tokens.reverse
+  let mut before := rev
+  for t in rev do
+    before := before.drop 1
+    if (t.kind matches .ident "get" | .ident "set") && literalPosition before &&
+        ((peek ts).kind matches .ident _ | .number _ | .stringLiteral ..) &&
+        (peek (ts.drop 1)).kind == .lparen then
+      let (token, spec, rest) ← literalAccessor t ts (offset + templates.size) (t.kind == .ident "set")
+      templates := templates.push spec
+      ts := token :: rest
+      continue
     if t.kind != .classKw then
       ts := t :: ts
       continue

@@ -23,12 +23,13 @@ def Constructor.nativeBase : Constructor → Option Fault
   | .classId _ _ base => base
   | _ => none
 
--- Ordinary objects are references. Array literals still carry their values.
+-- Script arrays and ordinary objects both use object identities. Internal
+-- argument and string iteration lists never escape as script values.
 inductive Datum where
   -- Internal indirection for local bindings captured by class expressions.
   | cell (index : Nat)
   | primitive (value : Value)
-  | array (items : List Datum)
+  | values (items : List Datum)
   | object (serial : Nat)
   | prototype (owner : Constructor)
   | builtin (name : String)
@@ -42,7 +43,6 @@ abbrev Bindings := Env Datum
 namespace Datum
 
 -- Stable identity for references in descriptors and the Test262 host.
--- Array identity is not represented by this value type.
 def same (a b : Datum) : Option Bool :=
   match a, b with
   | .primitive x, .primitive y => some (decide (x = y))
@@ -52,7 +52,7 @@ def same (a b : Datum) : Option Bool :=
     some (a == b && x == y && s == t && p == q && f == g)
   | .constructed _ x _, .constructed _ y _ | .object x, .object y
   | .boundFn x .., .boundFn y .. => some (x == y)
-  | .array _, .array _ => none
+  | .values _, .values _ => none
   | _, _ => some false
 
 def truthy : Datum → Bool
@@ -74,7 +74,7 @@ private def points : List UInt16 → List Datum → List Datum
     else points (b :: tail) (.primitive (.string [a]) :: acc)
 
 def elements? : Datum → Option (List Datum)
-  | .array xs => some xs
+  | .values xs => some xs
   | .primitive (.string units) => some (points units [])
   | _ => none
 
@@ -111,10 +111,6 @@ def property (v : Datum) (key : String) : Option Datum := do
       -- Implementation-dependent messages and stacks are not modeled.
       if key == "message" || key == "stack" then failure
   | .object _ | .prototype _ => pure ()
-  | .array xs =>
-    if key == "length" then return .primitive (.number (.ofNat xs.length))
-    if let some n := index? key then return xs[n]?.getD (.primitive .undefined)
-    failure
   | .primitive (.string units) =>
     if key == "length" then return .primitive (.number (.ofNat units.length))
     if let some n := index? key then
@@ -127,7 +123,6 @@ def property (v : Datum) (key : String) : Option Datum := do
 def excluding (v : Datum) (keys : List String) : List (String × Datum) :=
   let fields : List (String × Datum) := match v with
     | .constructed (.declared _) _ fields | .constructed .test262 _ fields => fields
-    | .array xs => xs.zipIdx.map fun (x, i) => (toString i, x)
     | .primitive (.string units) =>
       units.zipIdx.map fun (u, i) => (toString i, .primitive (.string [u]))
     | _ => []

@@ -64,6 +64,12 @@ test('the standalone executable reads scripts with an empty environment', t => {
   script(readFileSync(join(root, 'examples/runtime/private-counter.js')), '7\n1\ntrue\nfalse\n');
   script('console.log(1);class C{#x;static #x;}', '', 1, /syntax error/);
   script(readFileSync(join(root, 'examples/runtime/descriptors.js')), '5\nfalse\nfalse\ntrue\n');
+  script(readFileSync(join(root, 'examples/runtime/arrays.js')), '5\nfalse\n7\ntrue\n');
+  script('let a=[1,2];Object.freeze(a);a[0]=4;console.log(a[0]);', '1\n');
+  script('"use strict";let a=Object.freeze([1]);a[0]=4;', '', 1, /typeError/);
+  script("let a=[];a.length='1.5';", '', 1, /rangeError/);
+  script("let a=[1,2,3];Object.defineProperty(a,1,{configurable:false});a.length=0;" +
+    "console.log(a.length);console.log(Object.hasOwn(a,2));", '2\nfalse\n');
   script('const o=Object.freeze({a:1});o.a=2;console.log(o.a);', '1\n');
   script('"use strict";const o=Object.freeze({a:1});o.a=2;', '', 1, /typeError/);
   script('let o=Object.seal({x:2});console.log(delete o.x);', 'false\n');

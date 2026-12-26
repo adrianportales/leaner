@@ -131,6 +131,16 @@ example : file "class C{f(){return this;}}let f=new C().f;console.log(f());" =
 example : file "class C{#x=1;f(){return this.#x+=1;}}let c=Object.freeze(new C());console.log(c.f());" =
     some ⟨[.log (.ofNat 2)], .normal⟩ := by decide +kernel
 
+-- Aliases share indexed writes. A hole is distinct from an own undefined.
+example : file "let a=[];let b=a;b.push(1,3);console.log(a.length);" =
+    some ⟨[.log (.ofNat 2)], .normal⟩ := by decide +kernel
+example : file "let a=[,];console.log(0 in a);" =
+    some ⟨[.boolean false], .normal⟩ := by decide +kernel
+example : file "let a=[];a.length=undefined;" =
+    some ⟨[], .threw .rangeError⟩ := by decide +kernel
+example : file "let o={};Object.defineProperty(o,'x',{get value(){return 2;}});console.log(o.x);" =
+    some ⟨[.log (.ofNat 2)], .normal⟩ := by decide +kernel
+
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =
     some ⟨[.boolean true], .exhausted⟩ := by decide +kernel
