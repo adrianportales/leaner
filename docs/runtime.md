@@ -21,9 +21,8 @@ Declaration ::= "function" Name "(" Target? ")" Block
              | "class" Name ("extends" Name)? "{" Member* "}"
 ClassExpr  ::= "class" Name? ("extends" Name)? "{" Member* "}"
 Member     ::= ";" | "static" Block
-             | "static"? PrivateName ("=" Expr)? ";"
-             | "static"? Key ("=" Expr)? ";"
-             | "static"? ("get" | "set")? Key "(" Parameters? ")" Block
+             | "static"? (Key | PrivateName) ("=" Expr)? ";"
+             | "static"? ("get" | "set")? (Key | PrivateName) "(" Parameters? ")" Block
 Parameters ::= Parameter ("," Parameter)* ","?
 Parameter  ::= Target ("=" Expr)?
 Arguments  ::= "(" (Expr ("," Expr)* ","?)? ")"
@@ -46,13 +45,14 @@ Statement  ::= ";" | Block | "console" "." "log" "(" Expr ")" ";"
              | "return" Expr? ";"  (inside a function only)
 Catch      ::= "catch" ("(" Target ")")? Block
 Finally    ::= "finally" Block
-Expr       ::= (Name | Atom Access+) AssignOp Expr | Sum ("instanceof" Sum)* | PrivateName "in" Sum
+Expr       ::= (Name | Atom Access+ | "super" ("." Name | "[" Expr "]")) AssignOp Expr
+             | Sum ("instanceof" Sum)* | PrivateName "in" Sum
 AssignOp   ::= "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**="
              | "<<=" | ">>=" | ">>>=" | "&=" | "|=" | "^=" | "&&=" | "||=" | "??="
 Sum        ::= Product ("+" Product)*
 Product    ::= Unary ("*" Unary)*
 Unary      ::= "!" Unary | Atom Access*
-Access     ::= ("." Name | "[" Expr "]") Arguments? | "." PrivateName
+Access     ::= ("." (Name | PrivateName) | "[" Expr "]") Arguments?
 Atom       ::= Decimal | StringLiteral | "(" Expr ")" | "true" | "false" | "null"
              | Name | Name "(" Expr? ")" | ArrayLiteral | ObjectLiteral | ClassExpr
              | "new" (Name | ClassExpr | "(" Expr ")") Arguments?
@@ -214,10 +214,39 @@ The supported keys are primitive values convertible to strings without
 surrogate code units. Symbols and object-to-primitive key conversion are
 unsupported.
 
-Private methods and accessors, async and generator methods, spread
-arguments, rest parameters, detached method calls, prototype mutation and
-writes through `super` remain unsupported. Field writes require a constructed
-receiver or a class. Plain object and array literals remain immutable.
+### Private methods, accessors and super writes
+
+[score.js](../examples/runtime/score.js) uses a private getter and setter
+to update the parent class's score. A private method adds a bonus through
+`super.points += amount`. The two plays and the final score print
+`4`, `7` and `7`.
+
+Private methods and accessors are available before the first instance
+field initializer runs. Their static counterparts are available before
+static fields and blocks run. A getter and setter may share one private
+name if both are static or both are instance members. Other duplicate
+private names are syntax errors. A private brand check such as `#total in obj`
+never invokes the getter. Calling a method on the wrong receiver, writing
+to a private method, or using a missing half of a private accessor throws
+a `TypeError`. A private field or getter can also supply a class method for
+a call such as `this.#fn()`.
+
+If a base constructor returns an existing plain object, private methods,
+accessors and fields of the derived class attach to that object. Aliases
+share the private members. Object rest creates a fresh object without them.
+Adding the same private member twice throws a `TypeError`.
+
+Both `super.x = value` and `super[key] += amount` start lookup at the
+parent of the class defining the method. A parent setter runs with the
+current receiver as `this`. For a writable data property the write updates
+or creates a field on the receiver. A compound assignment evaluates its
+key once, reads the parent property, evaluates the right side and writes
+the result. Logical assignments can skip the right side and the write.
+Private names on `super` are syntax errors.
+
+Async and generator methods, spread arguments, rest parameters, detached
+method calls and prototype mutation remain unsupported. Field writes require
+a constructed receiver or a class. Plain object and array literals remain immutable.
 Explicit semicolons are required between fields.
 
 ### Lexical scope

@@ -47,8 +47,9 @@ private def same (a b : Datum) : Except String Bool :=
   match a, b with
   | .primitive x, .primitive y => .ok (decide (x = y))
   | .ctor x, .ctor y => .ok (x == y)
-  | .methodRef a x s, .methodRef b y t => .ok (a == b && x == y && s == t)
-  | .constructed _ x _, .constructed _ y _ => .ok (x == y)
+  | .methodRef a x s p, .methodRef b y t q => .ok (a == b && x == y && s == t && p == q)
+  | .constructed _ x _, .constructed _ y _ | .object x _, .object y _ => .ok (x == y)
+  | .object .., _ | _, .object .. => .ok false
   | .primitive _, _ | _, .primitive _ | .ctor _, _ | _, .ctor _
   | .constructed .., _ | _, .constructed .. | .methodRef .., _ | _, .methodRef .. => .ok false
   | _, _ => .error "unsupported"
@@ -105,7 +106,7 @@ private def assertion (env : Scope) (k : List Kont) : Control :=
 
 private def matchesExpected (expected : Constructor) : Datum → Bool
   | .constructed id .. => id == expected
-  | .object fields => fields.find? (·.1 == "constructor") |>.any fun
+  | .object _ fields => fields.find? (·.1 == "constructor") |>.any fun
     | (_, .ctor id) => id == expected
     | _ => false
   | _ => false

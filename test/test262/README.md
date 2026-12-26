@@ -94,14 +94,18 @@ functions, classes with explicit or default constructors and the native
 updates persist across includes in one variant. Each new variant starts
 with an empty class store. The runner keeps parsed class bodies from earlier
 includes available to their functions. Repeated evaluation of a class
-expression produces a fresh constructor and distinct private fields.
+expression produces a fresh constructor and distinct private names.
+Private methods and accessors share the declaring class's identity.
+The harness compares method references by owner, key, static or instance
+placement and public or private visibility.
 Built-ins include `Error`, `EvalError`, `RangeError`, `ReferenceError`,
 `SyntaxError`, `TypeError` and `URIError`. A custom function named
 `TypeError` has a different identity from the built-in. The script's own
 handlers and finalizers run before an escaping throw reaches the assertion.
-`assert.sameValue` compares constructed instances by identity across includes.
-A normal return or a different error fails
-the assertion. An exception in the message argument occurs before invocation.
+`assert.sameValue` compares constructed instances and plain objects by
+identity across includes. For `assert.throws`, a normal return or a different
+error fails the assertion. An exception in the message argument occurs
+before invocation.
 Missing standard globals and unsupported operations cannot satisfy the assertion.
 
 ```js
@@ -115,7 +119,7 @@ assert.sameValue(count, 1);
 ```
 
 Modules, async, non-raw parse negatives, unsupported host flags, identity
-for ordinary object and array literals and the full `$262` API remain outside this
+for array literals and the full `$262` API remain outside this
 subset. See `summary.json` for separate totals by mode and `variants.jsonl`
 for individual blockers. The parser probe uses the ordinary CLI grammar,
 so a host assertion can execute even when the probe reports unsupported.

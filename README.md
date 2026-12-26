@@ -13,7 +13,8 @@ negation, block-scoped `let` and `const`, destructuring, compound assignment,
 [Classes](examples/runtime/classes.js) support constructors, `super()`,
 public and private fields, accessors, instance and static methods, and static
 blocks. [Private counter](examples/runtime/private-counter.js) uses a class
-expression with a computed method name.
+expression with a computed method name. [Team score](examples/runtime/score.js)
+combines private methods and accessors with writes through `super`.
 Loops and imports are still unsupported.
 
 ## Run a script

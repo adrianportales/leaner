@@ -96,7 +96,7 @@ class SuiteTests(unittest.TestCase):
             case("const x=1;x=2;", negative=dict(phase="runtime", type="TypeError"))
             self.assertEqual([status for status, _ in run_harness(rows)], [
                 "passed", "passed", "unsupported", "failed", "failed", "failed",
-                "passed", "failed", "passed", "passed", "passed", "unsupported",
+                "passed", "failed", "passed", "passed", "passed", "failed",
                 "unsupported", "failed", "passed", "failed", "unsupported", "passed",
             ])
 
@@ -196,11 +196,15 @@ class SuiteTests(unittest.TestCase):
             folder = Path(tmp) / "harness"
             folder.mkdir()
             (folder / "base.js").write_text(
-                "class A{n=1;add(x){this.n+=x;}}let first=new A();"
+                "class A{n=1;#sum(x){return this.n+x;}add(x){this.n=this.#sum(x);}"
+                "get #total(){return this.n;}get total(){return this.#total;}}"
+                "let first=new A();let data={};"
                 "function make(){return class{#n=3;read(){return this.#n;}};}")
-            (folder / "use.js").write_text("first.add(4);class B extends A{constructor(){super();this.n+=1;}}")
+            (folder / "use.js").write_text(
+                "first.add(4);const alias=data;class B extends A{constructor(){super();this.n+=1;}}")
             (Path(tmp) / "after.js").write_text(
                 "assert.sameValue(first.n,5);assert.sameValue(new B().n,2);assert.notSameValue(first,new A());"
+                "assert.sameValue(alias,data);assert.notSameValue(data,{});assert.sameValue(first.total,5);"
                 "let C=make();assert.sameValue(new C().read(),3);")
             (Path(tmp) / "fresh.js").write_text("assert.sameValue(first.n,1);")
             rows = [dict(path="after.js", mode="strict", includes=["base.js", "use.js"], negative=None),
@@ -252,6 +256,88 @@ class SuiteTests(unittest.TestCase):
             "assert.sameValue(new class{field=42;}().field,42);",
             "let key='x';let C=class{[key](){return 3;}};key='y';assert.sameValue(new C().x(),3);",
         ]
+        self.check_class_cases(cases)
+
+    def test_private_calls_and_super_writes(self):
+        cases = [
+            "class A{x=this.#sum(2,3);#sum(x,y){return x+y;}f(){return this.#sum;}}let a=new A();"
+            "assert.sameValue(a.x,5);assert.sameValue(a.f().name,'#sum');"
+            "assert.sameValue(a.f(),new A().f());",
+            "class A{static x=this.#m();static #m(){return this;}static has(o){return #m in o;}"
+            "static f(){return this.#m();}}class B extends A{}assert.sameValue(A.x,A);assert(A.has(A));"
+            "assert(!A.has(B));assert.throws(TypeError,()=>B.f());",
+            "class A{#m(){return 1;}read(){return this.#m();}}class B extends A{#m(){return 2;}"
+            "other(){return this.#m();}}let b=new B();assert.sameValue(b.read(),1);"
+            "assert.sameValue(b.other(),2);",
+            "class A{#m(){return this;}static f(o){return o.#m(effect+=1);}}let effect=0;"
+            "assert.throws(TypeError,()=>A.f({}));assert.sameValue(effect,0);",
+            "class A{#m(){}set(){this.#m=effect+=1;}}let effect=0;"
+            "assert.throws(TypeError,()=>new A().set());assert.sameValue(effect,1);",
+            "class A{#m(){}['#m'](){}f(){return this.#m;}}let a=new A();"
+            "assert.notSameValue(a.f(),a['#m']);",
+            "function make(){return class{#f(){return this;}static read(o){return o.#f();}};}"
+            "let A=make();let B=make();let a=new A();assert.sameValue(A.read(a),a);"
+            "assert.throws(TypeError,()=>B.read(a));",
+            "class A{x=2;set #v(n){this.x=n*2;return 0;}get #v(){return this.x;}f(){return this.#v+=3;}"
+            "}let a=new A();assert.sameValue(a.f(),5);assert.sameValue(a.x,10);",
+            "class A{static{this.#v=4;}static get #v(){return this.x;}static set #v(n){this.x=n;}"
+            "static f(){return this.#v;}}assert.sameValue(A.f(),4);",
+            "class A{get #v(){return 4;}write(){this.#v=3;}}"
+            "assert.throws(TypeError,()=>new A().write());",
+            "class A{set #v(n){}read(){return this.#v;}has(){return #v in this;}}let a=new A();"
+            "assert(a.has());assert.throws(TypeError,()=>a.read());",
+            "class A{get #x(){throw 2;}static has(o){return #x in o;}static read(o){return o.#x;}}"
+            "assert(A.has(new A()));assert(!A.has({}));assert.throws(TypeError,()=>A.read({}));",
+            "class A{get #x(){return 7;}set #x(n){throw 1;}f(){return this.#x||=missing();}}"
+            "assert.sameValue(new A().f(),7);",
+            "class A{#m(){return this;}get #fn(){return this.#m;}f(){return this.#fn();}}let a=new A();"
+            "assert.sameValue(a.f(),a);",
+            "class A{#f=this.#m;#m(x){return x+1;}run(){return this.#f(2);}}"
+            "assert.sameValue(new A().run(),3);",
+            "class A{#n=1;f(){this.#n(effect+=1);}}let effect=0;"
+            "assert.throws(TypeError,()=>new A().f());assert.sameValue(effect,1);",
+            "class A{get x(){return this.n;}set x(n){this.n=n;}}class B extends A{n=4;x=10;"
+            "#f(){return super.x+=2;}run(){return this.#f();}}let b=new B();"
+            "assert.sameValue(b.run(),6);assert.sameValue(b.n,6);assert.sameValue(b.x,10);",
+            "class A{}class B extends A{set x(n){throw 1;}f(){return super.x=7;}}let b=new B();"
+            "assert.sameValue(b.f(),7);assert.sameValue(b.x,7);",
+            "class A{get x(){return 1;}}class B extends A{x=3;f(){super.x=4;}}"
+            "assert.throws(TypeError,()=>new B().f());",
+            "class A{static n=2;}class B extends A{static inc(){return super.n+=1;}}class C extends B{}"
+            "assert.sameValue(C.inc(),3);assert.sameValue(C.n,3);assert.sameValue(B.n,2);"
+            "assert.sameValue(A.n,2);",
+            "class A{static set x(n){this.n=n;}}class B extends A{static{super.x=5;}}"
+            "assert.sameValue(B.n,5);",
+            "class A{static x=1;}class B extends A{static set x(n){throw 1;}static f(){super.x=4;}}"
+            "assert.throws(TypeError,()=>B.f());",
+            "let order='';function key(){order+='k';return 'x';}function rhs(){order+='r';return 4;}"
+            "class A{get x(){order+='g';return 2;}set x(n){order+='s';this.y=n;}}"
+            "class B extends A{f(){return super[key()]+=rhs();}}let b=new B();"
+            "assert.sameValue(b.f(),6);assert.sameValue(order,'kgrs');assert.sameValue(b.y,6);",
+            "class A{}class B extends A{x=4;f(){return super.x??=7;}}let b=new B();"
+            "assert.sameValue(b.f(),7);assert.sameValue(b.x,7);",
+            "class A{get x(){return 0;}}class B extends A{f(){return super.x&&=missing();}}"
+            "assert.sameValue(new B().f(),0);",
+            "class A{}class B extends A{constructor(){super.x=effect+=1;super();}}let effect=0;"
+            "assert.throws(ReferenceError,()=>new B());assert.sameValue(effect,0);",
+            "class A{#m(){return 1;}static make(){return class{read(o){return o.#m();}};}}"
+            "let R=A.make();assert.sameValue(new R().read(new A()),1);",
+            "class Base{constructor(o){return o;}}class B extends Base{#x=3;#m(){return this.#x;}"
+            "get #y(){return this.#m();}static read(o){return o.#y;}}const a={};const b=new B(a);"
+            "assert.sameValue(a,b);assert.sameValue(B.read(a),3);assert.throws(TypeError,()=>B.read({}"
+            "));assert.throws(TypeError,()=>new B(a));",
+            "class Base{constructor(o){return o;}}class B extends Base{#m(){}"
+            "static has(o){return #m in o;}}let a=new B({});let {...b}=a;assert(B.has(a));"
+            "assert(!B.has(b));assert.notSameValue(a,b);assert.throws(TypeError,()=>new B(a));",
+            "class A{static #x=1;static get #y(){return this.#x;}static set #y(n){this.#x=n;}"
+            "static f(){return this.#y+=1;}}class B extends A{}assert.sameValue(A.f(),2);"
+            "assert.throws(TypeError,()=>B.f());",
+            "class A{set x(n){throw new RangeError();}}class B extends A{f(){super.x=1;}}"
+            "assert.throws(RangeError,()=>new B().f());",
+        ]
+        self.check_class_cases(cases)
+
+    def check_class_cases(self, cases):
         with tempfile.TemporaryDirectory() as tmp, patch("suite.ROOT", Path(tmp)), patch("suite.DEFAULTS", {}):
             rows = []
             for i, source in enumerate(cases):

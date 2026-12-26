@@ -29,9 +29,9 @@ inductive Datum where
   | cell (index : Nat)
   | primitive (value : Value)
   | array (items : List Datum)
-  | object (fields : List (String × Datum))
+  | object (serial : Nat) (fields : List (String × Datum))
   | ctor (identity : Constructor)
-  | methodRef (owner : Constructor) (key : String) (isStatic : Bool)
+  | methodRef (owner : Constructor) (key : String) (isStatic isPrivate : Bool)
   | constructed (identity : Constructor) (serial : Nat) (fields : List (String × Datum))
 
 abbrev Bindings := Env Datum
@@ -66,10 +66,19 @@ private def index? (key : String) : Option Nat := do
   guard (toString n == key)
   return n
 
--- Return none when a lookup would need a prototype supplied by the host.
+-- An ordinary missing property is undefined unless it could be supplied
+-- by an unmodeled prototype.
+def missingProperty (key : String) : Option Datum := do
+  if ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty",
+      "toLocaleString", "propertyIsEnumerable", "isPrototypeOf", "__defineGetter__",
+      "__defineSetter__", "__lookupGetter__", "__lookupSetter__"].contains key then
+    failure
+  return .primitive .undefined
+
 def property (v : Datum) (key : String) : Option Datum := do
   match v with
-  | .methodRef _ name _ =>
+  | .methodRef _ keyName _ isPrivate =>
+    let name := if isPrivate then "#" ++ keyName else keyName
     if key == "name" then return .primitive (.string (name.toList.map (·.toNat.toUInt16)))
     failure
   | .ctor identity =>
@@ -83,7 +92,7 @@ def property (v : Datum) (key : String) : Option Datum := do
       if key == "name" then return .primitive (.string (fault.constructorName.toList.map (·.toNat.toUInt16)))
       -- Implementation-dependent messages and stacks are not modeled.
       if key == "message" || key == "stack" then failure
-  | .object fields =>
+  | .object _ fields =>
     if let some (_, value) := fields.find? (·.1 == key) then return value
   | .array xs =>
     if key == "length" then return .primitive (.number (.ofNat xs.length))
@@ -96,20 +105,16 @@ def property (v : Datum) (key : String) : Option Datum := do
       return .primitive .undefined
     failure
   | _ => failure
-  if ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty",
-      "toLocaleString", "propertyIsEnumerable", "isPrototypeOf", "__defineGetter__",
-      "__defineSetter__", "__lookupGetter__", "__lookupSetter__"].contains key then
-    failure
-  return .primitive .undefined
+  missingProperty key
 
-def excluding (v : Datum) (keys : List String) : Datum :=
+def excluding (v : Datum) (keys : List String) : List (String × Datum) :=
   let fields : List (String × Datum) := match v with
-    | .object fields | .constructed (.declared _) _ fields | .constructed .test262 _ fields => fields
+    | .object _ fields | .constructed (.declared _) _ fields | .constructed .test262 _ fields => fields
     | .array xs => xs.zipIdx.map fun (x, i) => (toString i, x)
     | .primitive (.string units) =>
       units.zipIdx.map fun (u, i) => (toString i, .primitive (.string [u]))
     | _ => []
-  .object (fields.filter fun entry => !keys.contains entry.1)
+  fields.filter fun entry => !keys.contains entry.1
 
 end Datum
 end Lemma.Script.Functions

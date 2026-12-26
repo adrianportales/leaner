@@ -27,7 +27,7 @@ inductive Term where
   | group (span : Span) (inner : Term)
   | neg (span : Span) (inner : Term)
   | call (span : Span) (name : String) (arg : Term)
-  | fieldAssign (span : Span) (base : Term) (key : Key Term) (op : AssignOp) (rhs : Term)
+  | fieldAssign (span : Span) (base : Term) (key : Key Term) (op : AssignOp) (rhs : Term) (fromSuper : Bool)
   | superProperty (span : Span) (key : Key Term)
   | receiver (span : Span)
   | superCall (span : Span) (args : Term)
@@ -65,12 +65,18 @@ def names (p : Pattern) : List String :=
 
 inductive Member (α : Type) (κ : Type := String) where
   | constructor (param : Pattern) (body : List α)
+  -- Access is none for a method, false for a getter and true for a setter.
+  | privateFn (isStatic : Bool) (name : String) (access : Option Bool) (param : Pattern) (body : List α)
   | privateField (isStatic : Bool) (name : String) (init : Term)
   | accessor (isStatic setter : Bool) (key : κ) (param : Pattern) (body : List α)
   | method (isStatic : Bool) (key : κ) (param : Pattern) (body : List α)
   | field (isStatic : Bool) (key : κ) (init : Term)
   | staticBlock (span : Span) (body : List α)
   deriving Repr
+
+def Member.privateName? : Member α κ → Option String
+  | .privateField _ name _ | .privateFn _ name .. => some name
+  | _ => none
 
 inductive Stmt where
   | initPrivate (span : Span) (key : String) (rhs : Term)
@@ -264,9 +270,10 @@ mutual
         let op := (peek ts).kind.assignment?.getD .set
         if let .property _ base key := left then
           let (rhs, rest) ← term fuel 0 (ts.drop 1)
-          return (.fieldAssign ⟨left.span.start, rhs.span.stop⟩ base key op rhs, rest)
-        if left matches .superProperty .. then
-          throw ⟨.unsupported, left.span, "super property assignment"⟩
+          return (.fieldAssign ⟨left.span.start, rhs.span.stop⟩ base key op rhs false, rest)
+        if let .superProperty span key := left then
+          let (rhs, rest) ← term fuel 0 (ts.drop 1)
+          return (.fieldAssign ⟨span.start, rhs.span.stop⟩ (.receiver span) key op rhs true, rest)
         let .ref _ name := left
           | throw ⟨.syntaxError, left.span, "invalid assignment target"⟩
         let (rhs, rest) ← term fuel 0 (ts.drop 1)
@@ -669,9 +676,12 @@ private def members (derived : Bool) : Nat → List Token → List (Member Stmt 
     let (key, ts) ← match (peek ts).kind with
       | .privateName name => do
         if name == "constructor" then throw ⟨.syntaxError, t.span, "invalid private name"⟩
-        if rev.any (fun m => match m with
-          | .privateField _ other _ => other == name
-          | _ => false) then throw ⟨.syntaxError, t.span, "duplicate private name"⟩
+        -- Only complementary accessors of the same kind may share a name.
+        for previous in rev do
+          if previous.privateName? == some name then
+            if let .privateFn flag _ (some setter) .. := previous then
+              if flag == isStatic && access == some (!setter) then continue
+            throw ⟨.syntaxError, t.span, "duplicate private name"⟩
         pure (Key.privateName name, ts.drop 1)
       | .lbracket => do
         let (expr, tail) ← term (2 * fuel) 0 (ts.drop 1)
@@ -682,7 +692,6 @@ private def members (derived : Bool) : Nat → List Token → List (Member Stmt 
     if isStatic && (key matches .named "prototype") then
       throw ⟨.syntaxError, t.span, "static prototype member"⟩
     if (peek ts).kind == .lparen then
-      if key matches .privateName _ then throw ⟨.unsupported, t.span, "private method or accessor"⟩
       let ctor := !isStatic && (key matches .named "constructor")
       if ctor && access.isSome then throw ⟨.syntaxError, t.span, "constructor accessor"⟩
       if ctor && rev.any (· matches .constructor ..) then
@@ -700,9 +709,10 @@ private def members (derived : Bool) : Nat → List Token → List (Member Stmt 
       let (close, tail) ← expect .rbrace "'}'" tail
       classRegion ts close.span.stop (ctor && derived)
       checkBindings body (names param)
-      let item := match access with
-        | some setter => Member.accessor isStatic setter key param body
-        | none => if ctor then .constructor param body else .method isStatic key param body
+      let item := match key, access with
+        | .privateName name, _ => Member.privateFn isStatic name access param body
+        | _, some setter => .accessor isStatic setter key param body
+        | _, none => if ctor then .constructor param body else .method isStatic key param body
       return ← members derived fuel tail (item :: rev)
     if access.isSome then throw ⟨.syntaxError, t.span, "expected accessor parameters"⟩
     if key matches .named "constructor" then throw ⟨.syntaxError, t.span, "constructor field"⟩
@@ -742,9 +752,7 @@ private def classTemplates (tokens : List Token) (offset : Nat) :
     strictNames region (peek tail).span.start
     unless (peek tail).kind == .lbrace do throw ⟨.unsupported, t.span, "complex class heritage"⟩
     let (items, close, rest) ← members base.isSome ts.length (tail.drop 1) []
-    let privateNames := items.filterMap fun
-      | .privateField _ key _ => some key
-      | _ => none
+    let privateNames := items.filterMap Member.privateName?
     -- Nested classes may use private names declared by enclosing classes,
     -- even if the outer declaration follows the nested class expression.
     let mut free := []

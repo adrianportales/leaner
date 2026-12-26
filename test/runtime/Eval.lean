@@ -105,6 +105,19 @@ example : file "let i=0;class A{static n=i;[i+=1]=2;}console.log(A.n);console.lo
 example : file "class A{#x;#x;}" = none := by decide +kernel
 example : file "class A{read(){return this.#x;}}" = none := by decide +kernel
 
+-- Methods are installed before fields. A private setter receives the
+-- current receiver, and the assignment expression retains the RHS.
+example : file "class C{x=this.#m();#m(){return 2;}}console.log(new C().x);" =
+    some ⟨[.log (.ofNat 2)], .normal⟩ := by decide +kernel
+example : file "class C{set #v(n){this.x=n;}f(){return this.#v=4;}}console.log(new C().f());" =
+    some ⟨[.log (.ofNat 4)], .normal⟩ := by decide +kernel
+example : file "class C{get #v(){return 2;}f(){this.#v=1;}}new C().f();" =
+    some ⟨[], .threw .typeError⟩ := by decide +kernel
+example : file "class A{set x(n){this.y=n;}}class B extends A{f(){super.x=3;}}let b=new B();b.f();console.log(b.y);" =
+    some ⟨[.log (.ofNat 3)], .normal⟩ := by decide +kernel
+example : file "class A{#m(){}#m(){}}" = none := by decide +kernel
+example : file "class A{static get #x(){}set #x(n){}}" = none := by decide +kernel
+
 -- Calls save the caller and the event prefix survives a short budget.
 example : file "console.log(true);console.log(false);" 5 =
     some ⟨[.boolean true], .exhausted⟩ := by decide +kernel
